@@ -163,6 +163,8 @@ export class ClientGame {
       this.hud.fadeIn();
       this.r.setViewmodel(me.species, this.myTeam());
       this.hud.spawned(me.species, this.myTeam());
+      // The first Conquest battle on this device: a word on how it works.
+      if (this.mode === 'conquest') { let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {} if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it. Hold more banners than they do to drain their tickets. Knocked out, pick where to come back.', 7000), 6500); }
       play('spawn', null, 0.7);
       return;
     }
