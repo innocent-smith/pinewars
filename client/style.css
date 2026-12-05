@@ -463,3 +463,4 @@ body.touch #minimap { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 88px)
   .mode-seg button b { font-size: 17px; }
   .mode-seg button small { display: none; }
 }
+#res-chart { display: block; width: min(560px, 100%); height: auto; margin: 2px auto 8px; }

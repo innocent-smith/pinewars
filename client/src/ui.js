@@ -263,6 +263,7 @@ export class UI {
       return r >= 0 ? `${atk} took the banner in ${fmtTime(r)}` : `${atk} didn't take the banner${over.best ? ` (got ${over.best[i]}% of the way)` : ''}`;
     });
     $('#res-sub').textContent = parts.join('. ') + '.';
+    this.ticketChart(cq ? over : null);
     this.fillBoard($('#res-board'), over.board.map((b) => [b.id, b.k, b.d, b.w, b.c, b.m]), new Map(over.roster.map((p) => [p.id, p])), me);
     // Awards: who fought, wrecked and held the banner the most.
     const who = new Map(over.roster.map((p) => [p.id, p]));
@@ -274,6 +275,29 @@ export class UI {
     };
     $('#res-awards').innerHTML = award('Best brawler', best('k'), (b) => `${b.k} knockouts`) + award('Best wrecker', best('w'), (b) => `${b.w} wood broken`) + award('Banner bearer', best('c'), (b) => `${b.c}s on the banner`) + ((best('m')?.m || 0) > 0 ? award('Best carpenter', best('m'), (b) => `${b.m} wood mended`) : '') + ((best('u')?.u || 0) > 0 ? award('Best friend', best('u'), (b) => `${b.u} friend${b.u > 1 ? 's' : ''} got back up`) : '');
     this.overlay('results', true);
+  }
+
+  // Conquest: both sides' tickets over the battle, inked on paper.
+  ticketChart(over) {
+    const cv = $('#res-chart');
+    const h = over && over.hist;
+    cv.hidden = !(h && h.length > 2);
+    if (cv.hidden) return;
+    const x = cv.getContext('2d'), W = cv.width, H = cv.height, pad = 12, top = Math.max(over.tickets0 || 0, ...h.map((r) => Math.max(r[1], r[2])), 1), end = Math.max(...h.map((r) => r[0]), 1);
+    x.clearRect(0, 0, W, H);
+    const px = (t) => pad + (t / end) * (W - pad * 2), py = (v) => H - pad - (v / top) * (H - pad * 2);
+    x.strokeStyle = 'rgba(42,29,21,.25)'; x.lineWidth = 1; x.setLineDash([3, 4]);
+    for (const k of [0.5, 1]) { x.beginPath(); x.moveTo(pad, py(top * k)); x.lineTo(W - pad, py(top * k)); x.stroke(); }
+    x.setLineDash([]);
+    x.strokeStyle = '#2a1d15'; x.lineWidth = 2; x.beginPath(); x.moveTo(pad, H - pad); x.lineTo(W - pad, H - pad); x.stroke();
+    for (const t of [0, 1]) {
+      x.strokeStyle = TEAM_COL[t]; x.lineWidth = 3.2; x.lineJoin = 'round'; x.beginPath();
+      h.forEach((r, i) => { const X = px(r[0]), Y = py(r[1 + t]); if (i) x.lineTo(X, Y); else x.moveTo(X, Y); });
+      x.stroke();
+      const last = h[h.length - 1];
+      x.fillStyle = TEAM_COL[t]; x.font = '800 15px "Alegreya Sans", sans-serif'; x.textAlign = 'right';
+      x.fillText(`${TEAM_NAME[t]} ${last[1 + t]}`, W - pad, Math.max(14, Math.min(H - 16, py(last[1 + t]) - 6 + (t ? 12 : 0))));
+    }
   }
 
   fillBoard(table, rows, roster, me) {

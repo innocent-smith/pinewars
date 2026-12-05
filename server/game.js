@@ -667,6 +667,9 @@ export class Game {
     });
     // Short of banners: that side's tickets drain away.
     if (held[0] !== held[1]) { const lose = held[0] > held[1] ? 1 : 0; this.tickets[lose] = Math.max(0, this.tickets[lose] - CQ.bleed * Math.abs(held[0] - held[1]) * dt); }
+    // How the tickets went, every five seconds, for the results.
+    if (!this.cqHist) this.cqHist = [];
+    if (this.tickN % 150 === 0) this.cqHist.push([Math.round(CQ.time - this.phaseT), Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])]);
     this.held = held;
     const out = this.tickets[0] <= 0 ? 0 : this.tickets[1] <= 0 ? 1 : -1;
     if (out >= 0 || this.phaseT <= 0) this.endConquest(out >= 0 ? 1 - out : this.tickets[0] > this.tickets[1] + 0.5 ? 0 : this.tickets[1] > this.tickets[0] + 0.5 ? 1 : -1);
@@ -677,6 +680,7 @@ export class Game {
     this.phaseT = ROUND.matchEnd;
     this.cqWinner = winner;
     this.results = [Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])];
+    (this.cqHist ||= []).push([Math.round(CQ.time - this.phaseT), this.results[0], this.results[1]]);
     this.events.push(['round', 0, winner]);
   }
 

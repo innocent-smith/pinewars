@@ -22,7 +22,7 @@ const files = [];
 const shot = async (name) => { await p.evaluate(() => new Promise((res) => { let n = 0; const f = () => (++n >= 3 ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); })); const f = `tools/scratch/out/cqe-${tag}-${name}.png`; await p.screenshot({ path: f }); files.push(f); };
 const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);
 await dev({ live: 1 }); await p.waitForTimeout(3000);
-await dev({ tickets: [40, 2] });
+await p.waitForTimeout(16000); await dev({ tickets: [60, 30] }); await p.waitForTimeout(12000); await dev({ tickets: [35, 2] });
 await p.waitForTimeout(6000);
 await shot('banner');
 await p.waitForFunction(() => !document.querySelector('#results').hidden, null, { timeout: 90000 });
