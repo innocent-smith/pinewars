@@ -861,7 +861,7 @@ export const SWINGS = {
     C: sweep(), L: leap(),
   },
 };
-export const SWING_KEYS = ['A', 'B', 'C', 'L'];
+export const SWING_KEYS = ['A', 'B', 'C', 'L', 'A']; // (a riposte, step 4, is a quick first blow)
 // A maul's head (a pick's, a sword's edge) is turned about its haft so that it meets the blow face first. Each swing has the axle it
 // turns on; the head, along the weapon's local Y, lies across that and the haft. The badger's come from the planes its
 // blows are swung in; the others' are measured from the swings as they play (tools/scratch/face-audit.mjs prints them):

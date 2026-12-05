@@ -2,7 +2,7 @@
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
 import { World, circleRect, rayCyl, barBox } from '../shared/physics.js';
-import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
@@ -279,7 +279,7 @@ export class Game {
   fwd(st) { const cp = Math.cos(st.pitch); return [-Math.sin(st.yaw) * cp, Math.sin(st.pitch), -Math.cos(st.yaw) * cp]; }
 
   // ---- melee ----
-  // kind: 1..3 the steps of a combo (3 is the heavy sweep), 4 a lunge.
+  // kind: 1..3 the steps of a combo (3 is the heavy sweep), 4 a lunge, 5 a riposte.
   strike(P, kind = 1) {
     const st = P.st, sp = SPECIES[st.species], w = sp.weapon;
     const L = lungeFor(w);
@@ -308,7 +308,8 @@ export class Game {
       targets.push([d, Q, q]);
     }
     targets.sort((a, b) => a[1].st.down - b[1].st.down || a[0] - b[0]); // whoever's still standing first
-    let landed = false;
+    let landed = false, clean = false, guarded = false;
+    const heavy = kind === 3 || kind === 4;
     for (const [, Q, seen] of targets.slice(0, cleave)) {
       let dmg = w.dmg * c.dmg;
       const q = Q.st;
@@ -317,11 +318,15 @@ export class Game {
       const ax = st.x - seen.x, az = st.z - seen.z, al = Math.hypot(ax, az) || 1;
       const facing = (tfx * ax + tfz * az) / al;
       if (w.backstab && facing < -0.3 && !q.down) dmg *= w.backstab;
-      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy: kind >= 3, from: [st.x, st.z] });
+      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy, melee: true, rip: kind === 5, from: [st.x, st.z] });
       // The heavy blow and the lunge shove whoever they catch back a little.
-      if (kind >= 3 && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
+      if (heavy && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
       landed = true;
+      // (A blow that wears a guard right through has done its job.)
+      if (stopped && !q.guardOut) guarded = true; else clean = true;
     }
+    // Stopped by a guard and nobody else caught: the combo ends here, and the rest of the swing is sat out.
+    if (guarded && !clean) { st.foil = true; st.queued = false; if (P.bot) P.bot.onFoiled(); }
     // Also strike whatever wood is in front of us: the attackers' ram, if it's the defenders swinging, or the fort.
     const hit = this.world.raycast(ex, ey, ez, f[0], f[1], f[2], range + 0.4, { noTrees: true });
     const rt = P.team !== this.attackers() ? this.rayRamT(ex, ey, ez, f[0], f[1], f[2], hit ? hit.t : range + 0.4) : null;
@@ -359,12 +364,13 @@ export class Game {
   }
 
   // o: { facing (1 = they're looking straight at where it came from; left out, it can't be guarded), head, heavy,
-  //      raw (what it takes off a guard), from [x, z] }. Returns whether it was guarded.
+  //      raw (what it takes off a guard), melee (a blow, which may be riposted), rip (a riposte), from [x, z] }.
+  //      Returns whether it was guarded.
   damage(Q, P, dmg, cause, o = {}) {
     if (!Q.alive) return false;
     const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
     dmg = Math.round(dmg * boost);
-    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0]);
+    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0, o.rip ? 1 : 0]);
     // On the ground: a moment's grace, then what comes may finish them.
     if (q.down) {
       if (this.time - Q.downAt < DOWN.grace) return false;
@@ -381,6 +387,8 @@ export class Game {
       q.guardT = GUARD.wait;
       hit(0, 1, 0, Math.round(was - q.guard));
       if (q.guard <= 0) { q.guardOut = true; q.blocking = false; this.events.push(['gb', Q.id, P ? P.id : 0]); }
+      // A blow met and held: a moment to hit straight back.
+      else if (o.melee && sp.weapon.kind === 'melee') q.ripT = RIPOSTE.window; // (a crossbow can't answer)
       if (Q.bot) Q.bot.onHurt(P, o, true);
       return true;
     }

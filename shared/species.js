@@ -64,11 +64,18 @@ export const LUNGE = { hold: 0.26, full: 0.6, wind: 0.13, rec: 0.55, speed: 13, 
 // overhead and bring it down as they land. `vy` is the spring; the blow falls just before landing.
 export const LEAP = { wind: 0.42, rec: 0.6, vy: 5.4, speed: 8.5, dmgMin: 1.3, dmgMax: 1.9, range: 0.5, arc: 1.2, cleave: 1 };
 export const lungeFor = (w) => (w.leap ? LEAP : LUNGE);
-// Wind-up, recovery and chain point for a combo step (0..2) or the lunge (3).
+// Hitting back. A blow stopped by a guard (and landing on nobody else) ends that combo: no chaining on from it, so
+// the one who swung sits out the rest of the swing. Whoever guarded it has `window` seconds in which a press of the
+// attack button, guard still up or not, answers with a riposte: the first blow of a combo, but quicker (`wind` x the
+// weapon's own wind-up). A combo goes on from it as from a first blow.
+export const RIPOSTE = { window: 0.6, wind: 0.55 };
+// The combo step a press during this one carries on into, or -1 if it ends here. (4 is the riposte.)
+export const nextStep = (step) => (step === 4 ? 1 : step < 2 ? step + 1 : -1);
+// Wind-up, recovery and chain point for a combo step (0..2), the lunge (3) or a riposte (4).
 export function swingDef(w, step) {
   if (step === 3) { const L = lungeFor(w); return { windup: L.wind, recover: L.rec, chain: 9 }; }
-  const c = COMBO[step] || COMBO[0];
-  const windup = w.windup * c.wind, recover = w.recover * c.rec;
+  const c = COMBO[step === 4 ? 0 : step] || COMBO[0];
+  const windup = w.windup * c.wind * (step === 4 ? RIPOSTE.wind : 1), recover = w.recover * c.rec;
   return { windup, recover, chain: windup + recover * c.chain };
 }
 

@@ -369,8 +369,11 @@ export class UI {
     if (!this.told.has(sp)) {
       this.told.add(sp);
       const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
-      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, beaver: `${press === 'click' ? 'Click' : press} to loose a spray of sticks: deadly up close, weak far off. ${this.mode === 'touch' ? 'Skill' : this.mode === 'pad' ? 'X' : 'E'} throws up a barricade in front of you.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
-      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, sp === 'fox' || sp === 'beaver' ? 5200 : 4200), 1500);
+      let tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, beaver: `${press === 'click' ? 'Click' : press} to loose a spray of sticks: deadly up close, weak far off. ${this.mode === 'touch' ? 'Skill' : this.mode === 'pad' ? 'X' : 'E'} throws up a barricade in front of you.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
+      // Anyone with a guard and a melee weapon can hit back off it (the beaver's guard is for a crossbow).
+      const rip = s.block && s.weapon.kind === 'melee';
+      if (rip) tip += ` Block a blow, then ${press} to hit straight back.`;
+      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, (sp === 'fox' || sp === 'beaver' ? 5200 : 4200) + (rip ? 1400 : 0)), 1500);
     }
   }
 
@@ -627,7 +630,9 @@ export class UI {
         set('#hud-guard-fill', 'gk', k, (e, v) => { e.style.width = v + '%'; $('#guard-aim i').style.width = v + '%'; });
         set('#hud-guard', 'gOut', p.guardOut, (e, v) => { e.classList.toggle('out', v); $('#guard-aim').classList.toggle('out', v); $('#hud-guard-text').textContent = v ? 'Broken' : 'Block'; });
       }
-      set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5), (e, v) => { e.classList.toggle('on', v); });
+      set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5 || p.ripT > 0), (e, v) => { e.classList.toggle('on', v); });
+      // A blow just held on the guard: gold while the attack button will riposte.
+      set('#guard-aim', 'gRip', !!bl && !p.down && p.ripT > 0, (e, v) => { e.classList.toggle('rip', v); });
       const w = SPECIES[p.species].weapon;
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });

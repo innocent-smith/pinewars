@@ -25,7 +25,7 @@ function chop(tilt, keys) {
 // Camera space: +x right, +y up, -z forward.
 const SH_R = V(0.3, -0.42, 0.15), SH_L = V(-0.3, -0.42, 0.15);
 const UP = V(0, 1, 0), FWD = V(0, 0, -1), RIGHT = V(1, 0, 0);
-const VARIANT = ['A', 'B', 'C', 'L'];
+const VARIANT = ['A', 'B', 'C', 'L', 'A']; // (a riposte, step 4, is a quick first blow)
 
 // A heavy sweep: from cocked far back over the right shoulder, round through the middle at full
 // reach with the point toward the target, out to the far left.
