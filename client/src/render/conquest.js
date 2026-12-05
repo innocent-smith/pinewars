@@ -90,12 +90,12 @@ export function buildConquest(r, scene, map, worldMat) {
           vec3 col = k < 0.5 ? mix(uShallow, uMid, smoothstep(0.18, 0.32, k)) : mix(uMid, uDeep, smoothstep(0.68, 0.82, k));
           // Long pale streaks drifting downstream, quicker out in the deep.
           float sp = 0.6 + 0.9 * smoothstep(0.2, 1.3, d);
-          vec2 sq = vec2(q.x * 0.28 - uFlow * uTime * sp * 0.36, q.y * 1.7 + vn(q * 0.11) * 2.6);
+          vec2 sq = vec2(q.x * 0.2 - uFlow * uTime * sp * 0.26, q.y * 1.15 + vn(q * 0.09) * 2.2);
           float n = vn(sq) * 0.7 + vn(sq * 2.3 + 4.0) * 0.3;
           // Thin lines of current, drawn where the noise crosses a level (so they run with the flow), and a fainter
           // sheen between them.
           float lw = fwidth(n) * 1.1 + 0.003;
-          float line = (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.7))) + (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.56))) * 0.6;
+          float line = (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.7))) + (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.42))) * 0.35;
           float sheen = smoothstep(0.72, 0.8, n) * 0.25;
           float deepK = smoothstep(0.15, 0.5, d);
           col = mix(col, uFoam, min(1.0, line * 0.6 + sheen) * deepK);

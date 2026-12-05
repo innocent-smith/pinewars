@@ -48,7 +48,7 @@ function strokeTexture() {
 const BANK = new THREE.Color('#b88f5d'), BANK_DARK = new THREE.Color('#8e6842'), LIP = new THREE.Color('#6f8440');
 
 // near: [{ x, z, r, k, c }] spots where the ground is worn, shaded or strewn (round trees, under walls).
-export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = []) {
+export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [], tintFn = null) {
   const g = new THREE.PlaneGeometry(size, size, seg, seg);
   g.rotateX(-Math.PI / 2);
   const pos = g.getAttribute('position');
@@ -79,7 +79,7 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [])
   const nrm = g.getAttribute('normal');
   for (let i = 0; i < pos.count; i++) {
     const slope = 1 - nrm.getY(i);
-    if (slope < 0.02) continue;
+    if (slope < 0.02 && !tintFn) continue;
     const y = pos.getY(i), x = pos.getX(i), z = pos.getZ(i);
     c.setRGB(col[i * 3], col[i * 3 + 1], col[i * 3 + 2]);
     const lip = Math.min(1, Math.max(0, (slope - 0.015) / 0.035)) * (1 - Math.min(1, Math.max(0, (slope - 0.05) / 0.04)));
@@ -90,6 +90,7 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [])
       const earth = BANK.clone().lerp(BANK_DARK, strata * 0.55 + (N(x * 0.5 + 3, z * 0.5) - 0.5) * 0.4);
       c.lerp(earth, k * 0.92);
     }
+    if (tintFn) tintFn(x, z, y, c, slope);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));

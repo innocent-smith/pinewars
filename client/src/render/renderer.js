@@ -155,7 +155,15 @@ export class Renderer {
       for (const t of map.trees) near.push({ x: t.x, z: t.z, r: 3.4 * t.s, k: 0.5, c: shady }, { x: t.x, z: t.z, r: 2 * t.s, k: 0.75, c: needles });
       for (const q of map.rocks) near.push({ x: q.x, z: q.z, r: 1.9 * q.s, k: 0.5, c: earth });
       for (const p of world.pieces) if (['log', 'post', 'panel', 'crate', 'barrel', 'stakes', 'door'].includes(p.k) && p.y < groundHeight(p.x, p.z) + 0.6) near.push({ x: p.x, z: p.z, r: 1.7, k: 0.4, c: worn });
-      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near);
+      // By a river: dark wet mud along the waterline, pale stones in the shallows, a mossy lip above.
+      const W = map.water, mud = new THREE.Color('#5e4a36'), stones = new THREE.Color('#9b9483'), bed = new THREE.Color('#6d6a58');
+      const wetBank = W ? (x, z, y, c) => {
+        const d = y - W.level;
+        if (d < -0.5) c.lerp(bed, 0.7);
+        else if (d < 0.05) c.lerp(stones, 0.55 + Math.sin(x * 3.1 + z * 2.3) * 0.15);
+        else if (d < 0.45) c.lerp(mud, (1 - (d - 0.05) / 0.4) * 0.75);
+      } : null;
+      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near, wetBank);
       t.receiveShadow = true; scene.add(t);
     }
     this.road = road;
@@ -1034,7 +1042,7 @@ export class Renderer {
           d.t = Math.random() * 0.1;
           const a = yaw + (Math.random() - 0.5) * 2.6, r = 1.5 + Math.random() * 11;
           d.x = c.x + Math.sin(a) * r; d.z = c.z + Math.cos(a) * r;
-          d.y = groundHeight(d.x, d.z) + 0.03; d.s = 0.7 + Math.random() * 0.6;
+          d.y = Math.max(groundHeight(d.x, d.z), this.world.map.water ? this.world.map.water.level : -1e9) + 0.03; d.s = 0.7 + Math.random() * 0.6;
           // No splashes under a roof.
           if (this.world.raycast(d.x, d.y + 0.2, d.z, 0, 1, 0, 12, { noTrees: true })) d.y = -99;
         }
