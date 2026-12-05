@@ -249,18 +249,22 @@ function handle(m) {
       if (!$('#switch').hidden) ui.drawSwitch(room, game);
       break;
     }
-    case 'init':
-      ui.overlay('results', false);
-      if (!game.active) {
-        ui.show('game');
-        paused = false; ui.overlay('pause', false);
-        input.enabled = true;
-        if (coarse) goFullscreen(); else input.lock();
-        stopMusic(); startAmbience();
+    case 'init': {
+      // Another map's world takes a moment to build: put up the loading card first, so it isn't a frozen screen.
+      const id = m.map || 'pinehold';
+      if (id !== world.map.id) {
+        const first = !pendingInit;
+        pendingInit = m;
+        if (first) {
+          $('#loading p').textContent = id === 'brackenford' ? 'Painting the river…' : 'Painting the forest…';
+          $('#loading').classList.remove('gone');
+          requestAnimationFrame(() => requestAnimationFrame(() => { const mm = pendingInit; pendingInit = null; beginInit(mm); $('#loading').classList.add('gone'); }));
+        }
+        break;
       }
-      switchMap(m.map || 'pinehold');
-      game.init(m);
+      beginInit(m);
       break;
+    }
     case 's': if (game.active) game.onSnapshot(m); break;
     case 'over':
       endMatchView();
@@ -273,6 +277,20 @@ function handle(m) {
       }
       break;
   }
+}
+
+let pendingInit = null;
+function beginInit(m) {
+  ui.overlay('results', false);
+  if (!game.active) {
+    ui.show('game');
+    paused = false; ui.overlay('pause', false);
+    input.enabled = true;
+    if (coarse) goFullscreen(); else input.lock();
+    stopMusic(); startAmbience();
+  }
+  switchMap(m.map || 'pinehold');
+  game.init(m);
 }
 
 function endMatchView() {
