@@ -210,6 +210,8 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
     // A lunge (or the step into a heavy blow) carries you straight ahead.
     p.vx = -sy * p.lungeV; p.vz = -cy * p.lungeV;
   } else {
+    // Wading through the shallows is slow going too.
+    if (world.water && p.onGround && !p.deck && world.ground(p.x, p.z) < world.water.level - 0.05) speed *= 0.74;
     // Climbing a steep bank is slow going; the ramp is the quick way up.
     const wl = Math.hypot(wx, wz);
     if (p.onGround && wl > 0.1 && p.chargeT <= 0) {
