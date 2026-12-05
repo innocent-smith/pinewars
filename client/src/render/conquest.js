@@ -288,9 +288,10 @@ export function buildConquest(r, scene, map, worldMat) {
     x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
     x.fillStyle = '#fff';
     const px = (v) => ((v + W / 2) / W) * S;
-    for (const cell of map.caveCells) x.fillRect(px(cell.x - cell.s / 2) + 1, px(cell.z - cell.s / 2) + 1, (cell.s / W) * S - 2, (cell.s / W) * S - 2);
+    // (Each roofed cell a little larger than itself, so the tunnel walls are well inside the dark.)
+    for (const cell of map.caveCells) x.fillRect(px(cell.x - cell.s / 2 - 0.7), px(cell.z - cell.s / 2 - 0.7), ((cell.s + 1.4) / W) * S, ((cell.s + 1.4) / W) * S);
     const c2 = document.createElement('canvas'); c2.width = c2.height = S;
-    const x2 = c2.getContext('2d'); x2.filter = 'blur(2.5px)'; x2.drawImage(c, 0, 0);
+    const x2 = c2.getContext('2d'); x2.filter = 'blur(1.6px)'; x2.drawImage(c, 0, 0);
     const tex = new THREE.CanvasTexture(c2); tex.flipY = false; tex.colorSpace = THREE.NoColorSpace; tex.magFilter = THREE.LinearFilter;
     shared.cave.value = tex;
     shared.caveBox.value.set(-W / 2, -W / 2, W, 1);

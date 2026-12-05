@@ -932,6 +932,12 @@ export class ClientGame {
       cq = this.cqv;
       const flags = this.world.map.flags, P = this.pred;
       if (P && !P.down) flags.forEach((m, i) => { if (Math.hypot(P.x - m.x, P.z - m.z) <= m.r && Math.abs(P.y - m.y) <= (m.cave ? 2.2 : 2.8)) zone = i; });
+      // On a banner that's moving: a tick at every tenth of the way, rising as it comes our way, falling as it goes.
+      if (zone != null) {
+        const mine = this.myTeam(), c = cq[3 + zone * 4] / 100, by = cq[5 + zone * 4], k = mine === 1 ? c : -c, step = Math.floor((k + 1) * 10);
+        if (this.zoneLast === zone && step !== this.zoneStep && by >= 0) play('capTick', null, 0.55, by === mine ? 0.9 + (k + 1) * 0.35 : 0.75 + (k + 1) * 0.12);
+        this.zoneStep = step; this.zoneLast = zone;
+      } else this.zoneLast = null;
       // A dispute on the banner you're on sounds the alarm.
       const cont = zone != null && !!cq[4 + zone * 4];
       if (cont && !this.zoneCont) play('contested', null, 0.6);
@@ -945,8 +951,16 @@ export class ClientGame {
         return { x: (v.x * 0.5 + 0.5) * W, y: (-v.y * 0.5 + 0.5) * H, d };
       });
     }
+    // Friends on the little map.
+    let allies = null;
+    if (cq) {
+      const last = this.snaps[this.snaps.length - 1], mine = this.myTeam();
+      allies = [];
+      if (last) for (const row of last.players.values()) if (row[0] !== this.me && row[11] === mine && (row[7] & 1)) allies.push([row[1] / 100, row[3] / 100]);
+    }
+    const meAt = this.pred ? { x: this.pred.x, z: this.pred.z, yaw: this.yaw } : this.deathAt ? { x: this.deathAt.x, z: this.deathAt.z, yaw: this.deathAt.yaw } : null;
     this.hud.update({
-      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1,
+      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,

@@ -1,0 +1,109 @@
+// Conquest's little paper map: the river and its bridges, the crags, buildings and woods, the banners in the colours
+// of whoever holds them, friends as dots and you as an arrow. Turned so your own camp is at the bottom.
+import { TEAMS, INK } from './art/palette.js';
+
+const S = 220; // drawn size in pixels (shown smaller by CSS)
+
+export class Minimap {
+  constructor(el) {
+    this.el = el;
+    this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = S;
+    el.appendChild(this.cv);
+    this.x = this.cv.getContext('2d');
+    this.bg = null; this.map = null; this.at = 0;
+  }
+
+  // The part of the world shown: the field of play, a little beyond.
+  span(map) { return (map.bounds || 74) + 4; }
+
+  // Paint the ground once per map: earth and grass, worn paths, water, rock, buildings, trees.
+  paintBackground(map) {
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const x = c.getContext('2d'), img = x.createImageData(S, S), d = img.data, W = this.span(map);
+    const level = map.water ? map.water.level : -1e9;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const wx = ((i + 0.5) / S) * 2 * W - W, wz = ((j + 0.5) / S) * 2 * W - W;
+      const h = map.ground(wx, wz), k = (j * S + i) * 4;
+      let col;
+      if (h < level - 0.05) { const deep = Math.min(1, (level - h) / 1.3); col = [143 - deep * 60, 182 - deep * 50, 170 - deep * 30]; }
+      else {
+        const r = map.road ? map.road(wx, wz) : 0, lift = Math.max(-0.2, Math.min(0.25, h * 0.05));
+        col = [168 + lift * 120, 176 + lift * 100, 104 + lift * 60];
+        if (r > 0.2) { const t = Math.min(1, r); col = col.map((v, n) => v + ([206, 170, 112][n] - v) * t * 0.8); }
+      }
+      d[k] = col[0]; d[k + 1] = col[1]; d[k + 2] = col[2]; d[k + 3] = 255;
+    }
+    x.putImageData(img, 0, 0);
+    const px = (v) => ((v + W) / (2 * W)) * S;
+    // Rock, as blocks.
+    x.fillStyle = '#8c8272';
+    for (const cave of map.caves || []) for (const id of [...cave.cells, ...cave.roofs]) { const p = map.pieces[id]; x.fillRect(px(p.x - p.sx / 2), px(p.z - p.sz / 2), (p.sx / (2 * W)) * S + 0.5, (p.sz / (2 * W)) * S + 0.5); }
+    // Trees, as dark blots.
+    x.fillStyle = 'rgba(56, 84, 48, .55)';
+    for (const t of map.trees) { const r = Math.max(1.2, (t.s * 2.2 / (2 * W)) * S); x.beginPath(); x.arc(px(t.x), px(t.z), r, 0, 7); x.fill(); }
+    // Buildings and walls.
+    x.fillStyle = 'rgba(122, 82, 50, .9)';
+    for (const p of map.pieces) if (['panel', 'thatch', 'log', 'pillar', 'ruin'].includes(p.k)) x.fillRect(px(p.x - p.sx / 2), px(p.z - p.sz / 2), Math.max(1, (p.sx / (2 * W)) * S), Math.max(1, (p.sz / (2 * W)) * S));
+    // Bridges, with an inked edge.
+    for (const b of map.bridges || []) {
+      x.fillStyle = b.kind === 'wood' ? '#b98758' : '#c3b9a0';
+      const bx = px(b.x - b.w / 2 - 0.3), bz = px(b.z0), bw = ((b.w + 0.6) / (2 * W)) * S, bl = ((b.z1 - b.z0) / (2 * W)) * S;
+      x.fillRect(bx, bz, bw, bl); x.strokeStyle = INK; x.lineWidth = 1; x.strokeRect(bx, bz, bw, bl);
+    }
+    // The river's banks, inked.
+    if (map.river) {
+      x.strokeStyle = 'rgba(42,29,21,.55)'; x.lineWidth = 1.2;
+      for (const sg of [-1, 1]) {
+        x.beginPath();
+        for (let wx = -W; wx <= W; wx += 2) { const z = map.river.zAt(wx, sg * (map.river.halfW(wx) + 0.6)); if (wx === -W) x.moveTo(px(wx), px(z)); else x.lineTo(px(wx), px(z)); }
+        x.stroke();
+      }
+    }
+    // The camps.
+    for (const [t, pen] of (map.pens || []).entries()) {
+      x.strokeStyle = TEAMS[t].main; x.lineWidth = 2; x.setLineDash([3, 2]);
+      x.beginPath(); x.arc(px(pen.x), px(pen.z), (pen.r / (2 * W)) * S, 0, 7); x.stroke(); x.setLineDash([]);
+    }
+    return c;
+  }
+
+  // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]] }. Redrawn a few times a second.
+  draw(s, now) {
+    if (now - this.at < 110 && this.map === s.map) return;
+    this.at = now;
+    if (this.map !== s.map) { this.map = s.map; this.bg = this.paintBackground(s.map); }
+    const x = this.x, W = this.span(s.map), flip = s.team === 1;
+    const px = (wx, wz) => { let u = ((wx + W) / (2 * W)) * S, v = ((wz + W) / (2 * W)) * S; if (flip) { u = S - u; v = S - v; } return [u, v]; };
+    x.save();
+    x.clearRect(0, 0, S, S);
+    if (flip) { x.translate(S, S); x.rotate(Math.PI); }
+    x.drawImage(this.bg, 0, 0);
+    x.restore();
+    // Banners.
+    const v = s.cq;
+    (s.map.flags || []).forEach((f, i) => {
+      const own = v ? v[2 + i * 4] : -1, c = v ? v[3 + i * 4] / 100 : 0, cont = v && v[4 + i * 4];
+      const [u, w] = px(f.x, f.z), r = 9 + (cont ? Math.sin(now / 90) * 1.5 : 0);
+      x.beginPath(); x.arc(u, w, r, 0, 7); x.fillStyle = own >= 0 ? TEAMS[own].main : '#efe3c3'; x.fill();
+      // How far it's been pulled, round the rim.
+      if (Math.abs(c) > 0.02 && (own < 0 || Math.abs(c) < 0.999)) { x.beginPath(); x.arc(u, w, r + 2.2, -Math.PI / 2, -Math.PI / 2 + Math.abs(c) * Math.PI * 2); x.strokeStyle = TEAMS[c > 0 ? 1 : 0].main; x.lineWidth = 3; x.stroke(); }
+      x.beginPath(); x.arc(u, w, r, 0, 7); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
+      x.fillStyle = own >= 0 ? '#fbf1d8' : INK; x.font = '800 12px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText(f.id, u, w + 0.5);
+    });
+    // Friends.
+    x.fillStyle = TEAMS[s.team].main; x.strokeStyle = INK; x.lineWidth = 1.2;
+    for (const [ax, az] of s.allies || []) { const [u, w] = px(ax, az); x.beginPath(); x.arc(u, w, 3, 0, 7); x.fill(); x.stroke(); }
+    // You: an arrow the way you're facing.
+    if (s.me) {
+      const [u, w] = px(s.me.x, s.me.z);
+      // Facing (-sin yaw, -cos yaw) in the world; turned with the map.
+      let dx = -Math.sin(s.me.yaw), dz = -Math.cos(s.me.yaw); if (flip) { dx = -dx; dz = -dz; }
+      const a = Math.atan2(dz, dx);
+      x.save(); x.translate(u, w); x.rotate(a);
+      x.beginPath(); x.moveTo(8, 0); x.lineTo(-5, 5); x.lineTo(-2.5, 0); x.lineTo(-5, -5); x.closePath();
+      x.fillStyle = '#fbf1d8'; x.fill(); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
+      x.restore();
+    }
+  }
+}

@@ -2,6 +2,7 @@
 import { SPECIES, SPECIES_IDS, RESPAWN, KICK } from '../../shared/species.js';
 import { TEAMS } from './art/palette.js';
 import { Picker, TEAM_NAME } from './picker.js';
+import { Minimap } from './minimap.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -111,6 +112,11 @@ export class UI {
   // Tickets, the five banners, the time, the banner you're on, and markers over the banners in the world.
   updateCq(s, set) {
     const v = s.cq, flags = s.flags || [], start = s.tickets0 || Math.max(v[0], v[1], 1);
+    if (s.map) {
+      this.minimap ||= new Minimap($('#minimap'));
+      $('#minimap').hidden = false;
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies }, performance.now());
+    }
     for (const t of [0, 1]) {
       set(`#cq-n${t}`, 'cqn' + t, v[t], (e, x) => { e.textContent = x; });
       set(`#cq-b${t}`, 'cqb' + t, Math.round((v[t] / start) * 200), (e, x) => { e.style.width = Math.min(100, x / 2) + '%'; });
@@ -427,7 +433,7 @@ export class UI {
     const L = this.lastHud;
     const set = (sel, key, val, fn) => { if (L[key] !== val) { L[key] = val; fn($(sel), val); } };
     this.cqMode = !!s.cq;
-    set('#cq-top', 'cqOn', !!s.cq, (e, v) => { e.hidden = !v; document.body.classList.toggle('cq', v); if (!v) { $('#cq-zone').hidden = true; $('#cq-marks').innerHTML = ''; $('#dead-spawn').hidden = true; } });
+    set('#cq-top', 'cqOn', !!s.cq, (e, v) => { e.hidden = !v; document.body.classList.toggle('cq', v); if (!v) { $('#cq-zone').hidden = true; $('#cq-marks').innerHTML = ''; $('#dead-spawn').hidden = true; $('#minimap').hidden = true; } });
     if (s.cq) this.updateCq(s, set);
     const atk = s.myTeam === s.attackers;
     if (!s.cq) {
