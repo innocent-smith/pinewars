@@ -445,6 +445,34 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
 
+  // ---------------- torches, lit at dusk ----------------
+  // At both ends of every bridge, by the mill doors, and on the isle: the pinch points glow at night.
+  {
+    const posts = [], spots = [];
+    for (const b of map.bridges) for (const z of [b.z0 - 1.2, b.z1 + 1.2]) for (const sd of [-1, 1]) {
+      const x = b.x + sd * (b.w / 2 + 0.55);
+      if (groundHeight(x, z) < L + 0.2) continue;
+      spots.push([x, z]);
+    }
+    for (const m of map.mills) spots.push([m.x - 0.9 * m.s, m.wall + m.s * 5.6]);
+    for (const h of map.herons || []) spots.push([h.x * 0.55, h.z * 0.55 + 1.6 * Math.sign(h.x)]);
+    for (const [x, z] of spots) {
+      const y = groundHeight(x, z);
+      posts.push(painted(new THREE.CylinderGeometry(0.05, 0.07, 2.2, 6), MAT.woodDark, trs(x, y + 1.1, z)));
+      posts.push(painted(new THREE.CylinderGeometry(0.1, 0.06, 0.18, 6), '#3a2e26', trs(x, y + 2.22, z)));
+      const gr = new THREE.Group();
+      const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
+      flame.position.y = 0.05; flame.scale.setScalar(0.45);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      glow.position.y = 0.05; glow.scale.setScalar(3.2);
+      gr.add(flame, glow); gr.position.set(x, y + 2.35, z);
+      gr.userData = { flame, glow, ph: Math.random() * 6, lampY: 0 };
+      gr.visible = false;
+      scene.add(gr); r.torches.push(gr);
+    }
+    if (posts.length) scene.add(outlined(mergeGeometries(posts.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+  }
+
   // ---------------- the herons on the isle ----------------
   // Weathered stone birds on plinths: long legs, a body with folded wings, an S of a neck and a dagger of a beak,
   // greened with moss on everything that faces the sky.
