@@ -942,6 +942,18 @@ export class ClientGame {
         if (by >= 0 && now > (this.ropeAt || 0)) { const m = this.world.map.flags[zone]; this.ropeAt = now + 650 + Math.random() * 500; play('creak', [m.x, m.y + (m.cave ? 2.5 : 5), m.z], 0.45, 1.3 + Math.random() * 0.3); }
         this.zoneStep = step; this.zoneLast = zone;
       } else this.zoneLast = null;
+      // One of ours being pulled down: say so (again only once it's been left alone a while).
+      {
+        const mine = this.myTeam(), now = performance.now();
+        this.cqHit = this.cqHit || [];
+        this.world.map.flags.forEach((m, i) => {
+          const own = cq[2 + i * 4], by = cq[5 + i * 4];
+          if (own === mine && by === 1 - mine) {
+            if (!this.cqHit[i] || now - this.cqHit[i] > 12000) { if (zone !== i) { this.hud.toast(`${m.id}, ${m.name} is under attack!`, 2600); play('contested', null, 0.4); } }
+            this.cqHit[i] = now;
+          }
+        });
+      }
       // A side nearly out of tickets: say so, once at a quarter of what they started with and again near the end.
       const mine = this.myTeam(), start = this.tickets0 || 100;
       this.cqWarned = this.cqWarned || {};

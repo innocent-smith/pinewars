@@ -82,8 +82,11 @@ export class Minimap {
     // Banners.
     const v = s.cq;
     (s.map.flags || []).forEach((f, i) => {
-      const own = v ? v[2 + i * 4] : -1, c = v ? v[3 + i * 4] / 100 : 0, cont = v && v[4 + i * 4];
-      const [u, w] = px(f.x, f.z), r = 9 + (cont ? Math.sin(now / 90) * 1.5 : 0);
+      const own = v ? v[2 + i * 4] : -1, c = v ? v[3 + i * 4] / 100 : 0, cont = v && v[4 + i * 4], by = v ? v[5 + i * 4] : -1;
+      // Being pulled away from whoever holds it, or fought over: it throbs.
+      const hot = cont || (own >= 0 && by >= 0 && by !== own);
+      const [u, w] = px(f.x, f.z), r = 9 + (hot ? Math.sin(now / 90) * 1.8 : 0);
+      if (hot) { x.beginPath(); x.arc(u, w, r + 5 + Math.sin(now / 140) * 1.5, 0, 7); x.strokeStyle = 'rgba(176,50,28,.75)'; x.lineWidth = 2; x.stroke(); }
       x.beginPath(); x.arc(u, w, r, 0, 7); x.fillStyle = own >= 0 ? TEAMS[own].main : '#efe3c3'; x.fill();
       // How far it's been pulled, round the rim.
       if (Math.abs(c) > 0.02 && (own < 0 || Math.abs(c) < 0.999)) { x.beginPath(); x.arc(u, w, r + 2.2, -Math.PI / 2, -Math.PI / 2 + Math.abs(c) * Math.PI * 2); x.strokeStyle = TEAMS[c > 0 ? 1 : 0].main; x.lineWidth = 3; x.stroke(); }
