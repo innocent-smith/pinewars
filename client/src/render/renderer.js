@@ -133,8 +133,11 @@ export class Renderer {
   buildWorld(world) {
     const quality = this.quality;
     if (this.mapRoot) {
+      // Free everything the old map owned. (Anything shared that's drawn again is simply sent to the GPU again.)
       this.scene.remove(this.mapRoot);
-      this.mapRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      const mats = new Set();
+      this.mapRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) mats.add(m); });
+      for (const m of mats) { for (const k of ['map', 'alphaMap']) if (m[k] && m[k].isTexture && m[k] !== this.glowTex && m[k] !== this.fx.fireTex) m[k].dispose(); m.dispose(); }
       this.cq = null;
     }
     this.world = world;
@@ -603,6 +606,10 @@ export class Renderer {
 
   nameTag(name, team) { return nameTag(name, team, true); }
   dropAvatar(id) { const a = this.avatars.get(id); if (a) { if (a.trail) { a.trail.clear(); a.trail.owner = null; } this.scene.remove(a.group); a.c.skeleton.dispose(); this.avatars.delete(id);
+    // Its own bow and mallet are built for it alone (the body shares its model with others of its kind).
+    const own = new Set(a.c.meshes);
+    a.c.root.traverse((o) => { if (o.isMesh && !own.has(o) && o.geometry) o.geometry.dispose(); });
+    if (a.c.meshes[0] && a.c.meshes[0].material && !a.c.meshes[0].material.uniforms) a.c.meshes[0].material.dispose();
     // What was drawn just for this one (its name, health bar and glow) goes with it; models are shared.
     for (const o of [a.tag, a.hpBar, a.rally]) { const m = o && (o.material || o.sp?.material); if (m) { m.map?.dispose(); m.dispose(); } if (o && o === a.rally) o.geometry.dispose(); } } }
 

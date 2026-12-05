@@ -370,6 +370,7 @@ export function buildConquest(r, scene, map, worldMat) {
     const c2 = document.createElement('canvas'); c2.width = c2.height = S;
     const x2 = c2.getContext('2d'); x2.filter = 'blur(1.6px)'; x2.drawImage(c, 0, 0);
     const tex = new THREE.CanvasTexture(c2); tex.flipY = false; tex.colorSpace = THREE.NoColorSpace; tex.magFilter = THREE.LinearFilter;
+    if (shared.cave.value && shared.cave.value.isCanvasTexture) shared.cave.value.dispose();
     shared.cave.value = tex;
     shared.caveBox.value.set(-W / 2, -W / 2, W, 1);
     shared.caveRoof.value = map.caves[0].floor + 3.35;

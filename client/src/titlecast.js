@@ -30,7 +30,12 @@ export class TitleCast {
 
   close() {
     if (!this.list) return;
-    for (const a of this.list) { this.r.scene.remove(a.group); a.c.skeleton.dispose(); a.group.traverse((o) => { if (o.isSprite) { o.material.map?.dispose(); o.material.dispose(); } }); }
+    for (const a of this.list) {
+      this.r.scene.remove(a.group); a.c.skeleton.dispose();
+      // (The bodies share their kind's model; bows, mallets and shadows are each one's own.)
+      const shared = new Set(a.c.meshes);
+      a.group.traverse((o) => { if (o.isSprite) { o.material.map?.dispose(); o.material.dispose(); } else if (o.isMesh && !shared.has(o) && o.geometry) o.geometry.dispose(); });
+    }
     this.list = null;
   }
 
