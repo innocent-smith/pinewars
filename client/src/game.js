@@ -512,7 +512,13 @@ export class ClientGame {
         if (p) { const k = Math.max(0, 1 - Math.hypot(p.x - x, p.z - z) / 25); fx.shake(k); if (k > 0.2) this.input.rumble(k, k, 250); }
         break;
       }
-      case 'stick': fx.stickArrow(e[1] / 100, e[2] / 100, e[3] / 100, e[4] / 1000, e[5] / 1000, e[6] ?? -1); play('thunk', [e[1] / 100, e[2] / 100, e[3] / 100], 0.7); break;
+      case 'stick': {
+        const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100, W = this.world.map.water;
+        // Into the river: a little splash, and it's gone.
+        if (W && y < W.level + 0.05 && groundHeight(x, z) < W.level - 0.05) { fx.puff(x, W.level + 0.1, z, { size: 0.18, grow: 1.8, life: 0.45, vy: 1.2, drag: 3 }); play('plop', [x, W.level, z], 0.5, 1.4); break; }
+        fx.stickArrow(x, y, z, e[4] / 1000, e[5] / 1000, e[6] ?? -1); play('thunk', [x, y, z], 0.7); break;
+      }
+      case 'fizz': { const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100; this.splash(x, z, 0.7); fx.puff(x, y + 0.3, z, { size: 0.5, grow: 2, life: 1.4, vy: 0.8, tex: fx.smokeTex[0] }); play('fuse', [x, y, z], 0.5, 0.6); break; }
       case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {

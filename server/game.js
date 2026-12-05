@@ -554,6 +554,8 @@ export class Game {
 
   stepKeg(pr, dt) {
     pr.fuse -= dt;
+    // In over its head in the river, the fuse drowns: no bang, just a fizz.
+    if (this.world.water && pr.y < this.world.water.level - 0.1 && this.world.deep(pr.x, pr.z)) { this.events.push(['fizz', r2(pr.x), r2(this.world.water.level), r2(pr.z)]); return false; }
     if (pr.fuse <= 0) { this.explode(pr); return false; }
     pr.vy -= 18 * dt;
     const nx = pr.x + pr.vx * dt, nz = pr.z + pr.vz * dt;
