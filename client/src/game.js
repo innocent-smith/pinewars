@@ -552,6 +552,9 @@ export class ClientGame {
     // A burst of leaves off the top of the pole when it's taken, and a ring of its new colour across the ground.
     if (own >= 0) fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 40);
     this.r.cq?.pulse(i, own);
+    // Whoever took it gives a cheer.
+    if (own >= 0) this.roar((a) => a.team === own && Math.hypot(a.group.position.x - m.x, a.group.position.z - m.z) < m.r + 3, 0.05, 0.9);
+    if (own === mine && this.zoneLast === i && this.pred) setTimeout(() => { if (this.active && this.pred) voice(this.pred.species, 'cry', null, this.me); }, 150);
   }
 
   // Something big going into the river: a ring of spray and a splash.
