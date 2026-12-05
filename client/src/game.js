@@ -548,8 +548,9 @@ export class ClientGame {
     else if (own >= 0) { this.hud.toast(`They took ${name}`, 2600); play('alarm', null, 0.4); }
     else if (was === mine) { this.hud.toast(`We're losing ${name}!`, 2600); play('contested', null, 0.55); }
     else if (was >= 0) { this.hud.toast(`${name} is nobody's now`, 2200); play('capTick', null, 0.6, 1.2); }
-    // A burst of leaves off the top of the pole when it's taken.
+    // A burst of leaves off the top of the pole when it's taken, and a ring of its new colour across the ground.
     if (own >= 0) fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 40);
+    this.r.cq?.pulse(i, own);
   }
 
   // Something big going into the river: a ring of spray and a splash.

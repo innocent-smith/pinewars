@@ -92,8 +92,13 @@ export function buildConquest(r, scene, map, worldMat) {
           float sp = 0.6 + 0.9 * smoothstep(0.2, 1.3, d);
           vec2 sq = vec2(q.x * 0.28 - uFlow * uTime * sp * 0.36, q.y * 1.7 + vn(q * 0.11) * 2.6);
           float n = vn(sq) * 0.7 + vn(sq * 2.3 + 4.0) * 0.3;
-          float streak = smoothstep(0.7, 0.76, n) * (1.0 - smoothstep(0.8, 0.9, n)) * smoothstep(0.15, 0.5, d);
-          col = mix(col, uFoam, streak * 0.55);
+          // Thin lines of current, drawn where the noise crosses a level (so they run with the flow), and a fainter
+          // sheen between them.
+          float lw = fwidth(n) * 1.1 + 0.003;
+          float line = (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.7))) + (1.0 - smoothstep(lw, lw * 2.4, abs(n - 0.56))) * 0.6;
+          float sheen = smoothstep(0.72, 0.8, n) * 0.25;
+          float deepK = smoothstep(0.15, 0.5, d);
+          col = mix(col, uFoam, min(1.0, line * 0.6 + sheen) * deepK);
           // Small ripples catching the light.
           float rp = vn(vec2(q.x * 1.3 - uFlow * uTime * 0.9, q.y * 1.3 + uTime * 0.2));
           col = mix(col, mix(uFoam, uSky, 0.4), smoothstep(0.86, 0.9, rp) * 0.35 * smoothstep(0.1, 0.4, d));
@@ -459,9 +464,100 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
 
+  // ---------------- life on the river ----------------
+  // Leaves riding the current, dragonflies over the shallows by day, mist on the water toward evening.
+  {
+    const nLeaves = fine ? 70 : 28;
+    const leafGeo = new THREE.ShapeGeometry((() => { const sh = new THREE.Shape(); sh.moveTo(0, -0.12); sh.quadraticCurveTo(0.08, 0, 0, 0.12); sh.quadraticCurveTo(-0.08, 0, 0, -0.12); return sh; })(), 3);
+    leafGeo.rotateX(-Math.PI / 2);
+    const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, fog: true }), nLeaves);
+    const cc = new THREE.Color();
+    out.leaves = Array.from({ length: nLeaves }, (_, i) => { leaves.setColorAt(i, cc.set(['#c8a640', '#9db04f', '#d98a3a', '#b8c25a', '#a8743f'][i % 5])); return { x: 0, v: 0, a: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.6, s: 0.8 + Math.random() * 0.6, live: false }; });
+    leaves.frustumCulled = false; scene.add(leaves); out.leafMesh = leaves;
+    // Dragonflies: a slim blue body and two pairs of glassy wings.
+    const df = mergeGeometries([
+      painted(new THREE.CylinderGeometry(0.012, 0.02, 0.2, 5), '#2f6fa8', trs(0, 0, 0, Math.PI / 2, 0, 0)),
+      painted(new THREE.SphereGeometry(0.025, 6, 4), '#244e78', trs(0, 0, -0.1)),
+      ...[-1, 1].flatMap((sd) => [painted(new THREE.PlaneGeometry(0.16, 0.035), '#e6f2f6', trs(sd * 0.085, 0.005, -0.04, -Math.PI / 2, 0, 0)), painted(new THREE.PlaneGeometry(0.14, 0.03), '#e6f2f6', trs(sd * 0.075, 0.005, 0.01, -Math.PI / 2, 0, 0))]),
+    ].map((q) => (q.index ? q.toNonIndexed() : q)));
+    const nFlies = fine ? 7 : 3;
+    const flies = new THREE.InstancedMesh(df, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true, transparent: true, opacity: 0.9 }), nFlies);
+    flies.frustumCulled = false; scene.add(flies); out.flyMesh = flies;
+    out.flies = Array.from({ length: nFlies }, () => ({ x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, yaw: 0, next: 0, live: false }));
+    // Mist: soft wisps drifting low over the water.
+    const mc = document.createElement('canvas'); mc.width = 128; mc.height = 64;
+    { const x = mc.getContext('2d'); const gr = x.createRadialGradient(64, 32, 4, 64, 32, 62); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.save(); x.scale(1, 0.5); x.fillRect(0, 0, 128, 128); x.restore(); }
+    const mTex = new THREE.CanvasTexture(mc);
+    out.mistMat = new THREE.SpriteMaterial({ map: mTex, transparent: true, depthWrite: false, opacity: 0, fog: true, color: '#f4f1ea' });
+    out.mist = Array.from({ length: fine ? 16 : 8 }, () => { const sp = new THREE.Sprite(out.mistMat); sp.scale.set(9, 2.2, 1); sp.visible = false; scene.add(sp); return { sp, x: 0, v: 0, live: false }; });
+    out.mistK = 0;
+    // A ring of colour bursting out from a banner when it changes hands.
+    out.pulses = [];
+    out.pulse = (i, team) => {
+      const f = map.flags[i]; if (!f) return;
+      const m = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({ color: team >= 0 ? TEAMS[team].main : '#efe3c3', transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: true }));
+      m.rotation.x = -Math.PI / 2; m.position.set(f.x, f.y + 0.12, f.z); scene.add(m);
+      out.pulses.push({ m, t: 0, r: f.r });
+    };
+  }
+  const LM = new THREE.Matrix4(), LQ = new THREE.Quaternion(), LV = new THREE.Vector3(), LS = new THREE.Vector3(), LE = new THREE.Euler();
+  const riverLife = (dt, t) => {
+    const c = r.camera.position, flow = map.water.flow || -1;
+    // Leaves: ride the current near you; any that drift too far start again upstream.
+    out.leaves.forEach((l, i) => {
+      const lx = l.x - c.x;
+      if (!l.live || Math.abs(lx) > 55) {
+        l.live = true; l.x = c.x - flow * (20 + Math.random() * 35) * (Math.random() < 0.8 ? 1 : -0.5); l.v = (Math.random() - 0.5) * 2 * (R.halfW(l.x) - 0.5);
+      }
+      const depthK = Math.max(0, 1 - Math.abs(l.v) / Math.max(1, R.halfW(l.x)));
+      l.x += flow * (0.5 + 1.1 * depthK) * dt; l.a += l.spin * dt;
+      const z = R.zAt(l.x, l.v);
+      // (Out of the water, or on the isle: gone.)
+      if (groundHeight(l.x, z) > L - 0.25) { l.live = false; LM.makeScale(0, 0, 0); out.leafMesh.setMatrixAt(i, LM); return; }
+      LM.compose(LV.set(l.x, L + 0.025 + Math.sin(t * 2 + i) * 0.01, z), LQ.setFromEuler(LE.set(0, l.a, 0)), LS.set(l.s, 1, l.s));
+      out.leafMesh.setMatrixAt(i, LM);
+    });
+    out.leafMesh.instanceMatrix.needsUpdate = true;
+    // Dragonflies: hover, then dart to a new spot over the shallows near you. Only by day, and not in the rain.
+    const day = r.tod < 0.62 && r.weather !== 'drizzle';
+    out.flies.forEach((f, i) => {
+      if (!day) { if (f.live) { f.live = false; out.flyMesh.setMatrixAt(i, LM.makeScale(0, 0, 0)); } return; }
+      const pick = () => { const x = c.x + (Math.random() - 0.5) * 36, sd = Math.random() < 0.5 ? -1 : 1, v = sd * (R.halfW(x) + (Math.random() - 0.3) * 2.2); f.tx = x; f.tz = R.zAt(x, v); f.ty = L + 0.4 + Math.random() * 0.9; };
+      if (!f.live || Math.hypot(f.x - c.x, f.z - c.z) > 40) { pick(); f.x = f.tx; f.y = f.ty; f.z = f.tz; f.live = true; f.next = t + Math.random(); }
+      if (t > f.next) { pick(); f.next = t + 0.5 + Math.random() * 1.8; }
+      const k = Math.min(1, dt * 6);
+      const dx = f.tx - f.x, dz = f.tz - f.z;
+      if (Math.hypot(dx, dz) > 0.05) f.yaw = Math.atan2(dx, dz);
+      f.x += dx * k; f.y += (f.ty - f.y) * k + Math.sin(t * 9 + i) * 0.004; f.z += dz * k;
+      LM.compose(LV.set(f.x, f.y, f.z), LQ.setFromEuler(LE.set(0, f.yaw, Math.sin(t * 60 + i) * 0.15)), LS.set(1.4, 1, 1.4));
+      out.flyMesh.setMatrixAt(i, LM);
+    });
+    out.flyMesh.instanceMatrix.needsUpdate = true;
+    // Mist: thicker toward evening and in the mist.
+    const want = Math.max(0, (r.tod - 0.45) * 0.9) + (r.weather === 'mist' ? 0.35 : 0);
+    out.mistK += (want - out.mistK) * Math.min(1, dt);
+    out.mistMat.opacity = Math.min(0.55, out.mistK);
+    for (const m of out.mist) {
+      if (out.mistK < 0.02) { m.sp.visible = false; continue; }
+      if (!m.live || Math.abs(m.x - c.x) > 60) { m.live = true; m.x = c.x - flow * (Math.random() * 100 - 40); m.v = (Math.random() - 0.5) * 2 * R.halfW(m.x); }
+      m.x += flow * 0.35 * dt;
+      m.sp.position.set(m.x, L + 0.5, R.zAt(m.x, m.v)); m.sp.visible = true;
+    }
+    // Banner pulses.
+    out.pulses = out.pulses.filter((p) => {
+      p.t += dt;
+      const k = p.t / 1.1;
+      if (k >= 1) { scene.remove(p.m); p.m.geometry.dispose(); p.m.material.dispose(); return false; }
+      const rr = p.r * (0.3 + 1.5 * (1 - (1 - k) * (1 - k)));
+      p.m.scale.set(rr, rr, 1); p.m.material.opacity = 0.85 * (1 - k);
+      return true;
+    });
+  };
+
   // ---------------- every frame ----------------
   out.update = (dt, t, gust) => {
     out.t = t;
+    riverLife(Math.min(dt, 0.1), t);
     // The river heard from wherever you stand (looked at a few times a second).
     if ((out.riverT = (out.riverT || 0) - dt) <= 0) {
       out.riverT = 0.25;

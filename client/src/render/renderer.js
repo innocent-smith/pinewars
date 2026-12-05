@@ -110,7 +110,9 @@ export class Renderer {
     this.vmScene = new THREE.Scene();
     this.vmCam = new THREE.PerspectiveCamera(72, 1, 0.01, 10);
     const vs = new THREE.DirectionalLight('#fff1d2', 2.2); vs.position.set(-2, 4, 3);
-    this.vmScene.add(vs, new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.3));
+    const vh = new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.3);
+    this.vmScene.add(vs, vh);
+    this.vmLights = [[vs, 2.2], [vh, 1.3]];
     this.viewmodel = new Viewmodel(this.vmScene);
 
     // What casts and takes shadows: everything solid, but not its ink.
@@ -1099,6 +1101,12 @@ export class Renderer {
       this.capArc.material.opacity = this.capContested ? 0.4 + 0.35 * Math.abs(Math.sin(this.t * 7)) : 0.72;
     }
     if (this.cq) this.cq.update(dt, this.t, shared.gust.value);
+    // Your own paws are as dim as wherever you're standing (in a cave, mostly).
+    {
+      const c = this.camera.position, dark = this.cq ? this.cq.caveAt(c.x, c.z, c.y - 1.2) : 0;
+      this.vmDark = (this.vmDark || 0) + (dark - (this.vmDark || 0)) * Math.min(1, dt * 4);
+      for (const [l, base] of this.vmLights) l.intensity = base * (1 - 0.62 * this.vmDark);
+    }
     const r = this.renderer;
     if (this.shadows) {
       // Too much for this machine? Then do without. (Judged over a few seconds of real play.)
