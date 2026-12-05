@@ -1,0 +1,99 @@
+// Seconds knocked out before coming back, by side. pick: the least there is to choose a creature in, after being knocked down.
+export const RESPAWN = { attack: 4, defend: 8, prep: 1, pick: 5 };
+// Gameplay numbers for each species. Art lives in client/src/art/palette.js.
+export const SPECIES = {
+  wolf: {
+    name: 'Wolf', role: 'Soldier', blurb: 'Sword and shield. Steady in any fight.',
+    hp: 120, speed: 5.0, jump: 6.6, radius: 0.42,
+    weapon: { kind: 'melee', name: 'Sword', dmg: 30, range: 2.4, arc: 0.75, windup: 0.2, recover: 0.4, structure: 1.0, cleave: 1 },
+    block: { guard: 200, slow: 0.55 },
+    ability: { id: 'howl', name: 'Rally Howl', cd: 18, desc: 'You and allies nearby heal 25 and hit 25% harder for 6 seconds.' },
+  },
+  badger: {
+    name: 'Badger', role: 'Warden', blurb: 'Slow and tough. The maul wrecks walls.',
+    hp: 180, speed: 4.5, jump: 6.0, radius: 0.48,
+    weapon: { kind: 'melee', name: 'Maul', dmg: 46, range: 2.6, arc: 0.7, windup: 0.36, recover: 0.55, structure: 3.2, cleave: 2, leap: true },
+    block: { guard: 130, slow: 0.45 },
+    ability: { id: 'charge', name: 'Bulldoze', cd: 12, desc: 'Charge ahead, knocking foes flat. Walls take a battering, but stop you.' },
+  },
+  hare: {
+    name: 'Hare', role: 'Skirmisher', blurb: 'Fastest, with a double jump. Knives hit hard from behind.',
+    hp: 85, speed: 6.6, jump: 7.0, radius: 0.38, doubleJump: true,
+    weapon: { kind: 'melee', name: 'Twin knives', dmg: 17, range: 2.0, arc: 0.7, windup: 0.08, recover: 0.24, structure: 0.5, cleave: 1, backstab: 2.5 },
+    block: { guard: 75, slow: 0.7 },
+    // uses: how many can be had one after another; each comes back on its own, one every `cd` seconds.
+    ability: { id: 'dash', name: 'Bound', cd: 5, uses: 3, desc: 'A quick dash in the direction you are moving. Three in a row, then one back every 5 seconds.' },
+  },
+  fox: {
+    name: 'Fox', role: 'Archer', blurb: 'Longbow with charged shots. Keep your distance.',
+    hp: 90, speed: 5.4, jump: 6.6, radius: 0.4,
+    weapon: { kind: 'bow', name: 'Longbow', dmgMin: 14, dmgMax: 60, draw: 0.85, speedMin: 24, speedMax: 64, structure: 0.25, nock: 1.3 },
+    block: null, kick: true, // the block button kicks instead
+    ability: { id: 'smoke', name: 'Smoke Bomb', cd: 15, desc: 'Drop a thick cloud of smoke to break line of sight and slip away.' },
+  },
+  mole: {
+    name: 'Mole', role: 'Sapper', blurb: 'Sturdy digger. Powder kegs blow holes in anything.',
+    hp: 125, speed: 4.9, jump: 5.8, radius: 0.44,
+    weapon: { kind: 'melee', name: 'Pick', dmg: 24, range: 2.2, arc: 0.7, windup: 0.24, recover: 0.5, structure: 2.6, cleave: 1, leap: true },
+    block: { guard: 105, slow: 0.5 },
+    ability: { id: 'keg', name: 'Powder Keg', cd: 11, desc: 'Throw a lit keg. It blasts walls and anyone standing near.' },
+  },
+};
+// Melee combos: quick presses chain three strikes. Each step scales the weapon's own timing and
+// reach; the third is a heavy sweep with a step into it. `chain` is how far into the recovery the
+// next press may cut in.
+export const COMBO = [
+  { wind: 1, rec: 1, chain: 0.5, dmg: 1, arc: 1, range: 0, cleave: 0 },
+  { wind: 0.9, rec: 1, chain: 0.5, dmg: 1.1, arc: 1, range: 0, cleave: 0 },
+  { wind: 1.65, rec: 1.45, chain: 1, dmg: 1.7, arc: 1.9, range: 0.35, cleave: 2, step: 5 },
+];
+// Holding the attack button draws back for a lunge; letting go throws you forward into a thrust.
+// hold: how long a press must be held before it counts as a hold; full: seconds to a full charge.
+export const LUNGE = { hold: 0.26, full: 0.6, wind: 0.13, rec: 0.55, speed: 13, time: 0.2, dmgMin: 1.3, dmgMax: 1.9, range: 0.8, arc: 0.55 };
+// Heavy two-fisted weapons (leap: true) don't thrust: they spring off the ground with the weapon
+// overhead and bring it down as they land. `vy` is the spring; the blow falls just before landing.
+export const LEAP = { wind: 0.42, rec: 0.6, vy: 5.4, speed: 8.5, dmgMin: 1.3, dmgMax: 1.9, range: 0.5, arc: 1.2, cleave: 1 };
+export const lungeFor = (w) => (w.leap ? LEAP : LUNGE);
+// Wind-up, recovery and chain point for a combo step (0..2) or the lunge (3).
+export function swingDef(w, step) {
+  if (step === 3) { const L = lungeFor(w); return { windup: L.wind, recover: L.rec, chain: 9 }; }
+  const c = COMBO[step] || COMBO[0];
+  const windup = w.windup * c.wind, recover = w.recover * c.rec;
+  return { windup, recover, chain: windup + recover * c.chain };
+}
+
+// Defenders mending the palisade and the gate: seconds of work to raise a broken piece, how whole it is when
+// it goes back up, and how fast a damaged one is made good.
+export const MEND = { reach: 2.8, raise: { log: 1.5, door: 4.5 }, back: 0.7, heal: { log: 80, door: 130 }, slow: 0.45,
+  struck: 0.35, struckFor: 1.2 }; // slower going on a piece that's been hit in the last moment
+
+// Guarding stops a blow from the front completely, but each one blocked comes off the guard (block.guard, in
+// points of damage). Left alone for `wait` seconds it comes back, `regen` of the whole each second (slower while
+// it's held up). Worn right down, it's gone until it has come all the way back.
+// face: how squarely the blow must be met; maul, charge: weapons that wear a guard down faster.
+export const GUARD = { wait: 1.0, regen: 0.24, held: 0.4, face: 0.35, maul: 1.5, charge: 2 };
+
+// The badger's charge: run into a wall and it's over, with `wall` damage to what was hit and a step knocked back
+// (`bounce`). Light clutter is smashed aside on the way, `through` damage each.
+export const CHARGE = { wall: 80, bounce: 3.2, through: 150, light: ['crate', 'barrel', 'hay', 'rail'] };
+
+// The archer's kick (the block button): whoever it catches in front is pushed back. wind: seconds to the blow; time:
+// start to finish; cd: from one kick to the next; push, up: the shove, along and off the ground; dmg: what it does to
+// someone standing, and downDmg to someone already on the ground (two of those finish them).
+export const KICK = { dmg: 12, downDmg: 20, wind: 0.14, time: 0.42, cd: 1.2, reach: 1.7, arc: 0.85, push: 9, up: 3.4, slow: 0.5 };
+
+// Knocked down: on the ground for `time` seconds, able to crawl, until a friend kneels by and gets you up (back on
+// your feet with `back` of your health) or the time runs out. A further `hp` points of damage put you out for good.
+// fall: seconds before you can crawl; grace: seconds before another blow counts; quit: seconds of holding jump to
+// give up and come back sooner. h, r: how tall and how wide a body on the ground is, to a blow or an arrow.
+export const DOWN = { time: 12, hp: 40, speed: 1.35, fall: 0.8, grace: 0.7, quit: 0.8, reach: 2.1, revive: 2.6, back: 0.4, h: 0.8, r: 0.6, undo: 0.5, slow: 0.35 };
+
+// How a bot sees: within `half` radians of where it's facing, and nothing in between.
+export const SIGHT = { half: 1.05 };
+
+export const SPECIES_IDS = ['wolf', 'badger', 'hare', 'fox', 'mole'];
+
+export const BODY_H = 1.55;   // collision height
+export const EYE_H = 1.32;    // camera height above the feet
+export const GRAVITY = 22;
+export const STEP = 0.55;     // highest ledge you can walk up without jumping

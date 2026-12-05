@@ -1,0 +1,630 @@
+// Bots: they press the same buttons a player would (move, aim, attack, block, ability), so they obey
+// the same rules. Attackers walk the cheapest route to the banner and smash through anything in the
+// way; defenders hold posts inside the fort and engage whoever comes near. They know only what they could:
+// foes in front of them with nothing in between (noticed after a moment), where they last saw one, and which
+// way a blow came from.
+import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, swingDef } from '../shared/species.js';
+import { BTN } from '../shared/sim.js';
+
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const MEMORY = 3; // seconds a foe who's slipped out of sight is remembered
+
+export class Bot {
+  constructor(game, id) {
+    this.game = game; this.id = id;
+    this.yaw = 0; this.pitch = 0;
+    this.err = 0; this.errP = 0; this.errT = 0;
+    this.scanT = 0; this.target = null;
+    this.path = null; this.pathI = 0; this.repathT = 0; this.goal = null;
+    this.stuckT = 0; this.lastX = 0; this.lastZ = 0; this.unstickT = 0;
+    this.strafe = 1; this.strafeT = 0;
+    this.blockUntil = 0; this.seenSwing = -1;
+    this.t = 0; this.post = null; this.foxDraw = 0.85; this.jumpT = 0;
+    this.chainN = -1; this.chainWant = true; this.lungeUntil = 0; this.rerouteAt = 0;
+    this.homeX = rnd(-2, 2); this.homeZ = rnd(-2, 2);
+    this.job = null; this.jobT = 0; this.jobStart = 0; this.gaveUp = new Map(); // the wall piece this bot is off to mend
+    this.known = new Map(); // foes it has seen: id -> { first, need, sure, last, x, y, z, vx, vz, spawnN, spare }
+    this.seeing = false; this.seeT = 0;  // whether its target is in view right now
+    this.alarm = null;                   // struck from somewhere: turn that way
+    this.watchT = 0; this.watchAt = null; this.glance = 0; this.glanceT = rnd(1, 4);
+    this.tend = 0; this.tendT = 0; this.downWait = 0; this.arrowT = 0; this.drawSeen = -1;
+  }
+
+  get P() { return this.game.players.get(this.id); }
+
+  onSpawn() {
+    const P = this.P;
+    this.yaw = P.st.yaw; this.pitch = 0; this.path = null; this.goal = null; this.target = null; this.post = null;
+    this.lastX = P.st.x; this.lastZ = P.st.z; this.stuckT = 0; this.job = null;
+    this.wall = null; this.wallT = 0; this.climbT = 0;
+    this.known.clear(); this.alarm = null; this.seeing = false; this.tend = 0; this.watchAt = null;
+    // Now and then a bot changes species between lives.
+    if (Math.random() < 0.25) P.want = pickSpecies(this.game.isAttacker(P));
+  }
+
+  think(dt) {
+    const g = this.game, P = this.P, st = P.st, sp = SPECIES[st.species];
+    this.t += dt;
+    const cmd = { mx: 0, mz: 0, yaw: this.yaw, pitch: this.pitch, b: 0 };
+    const atk = g.isAttacker(P);
+
+    if ((this.errT -= dt) <= 0) {
+      this.errT = rnd(0.4, 0.8);
+      const k = sp.weapon.kind === 'bow' ? 0.035 : 0.07;
+      this.err = rnd(-k, k); this.errP = rnd(-k, k) * 0.6;
+    }
+    if ((this.strafeT -= dt) <= 0) { this.strafeT = rnd(0.6, 1.6); this.strafe = Math.random() < 0.5 ? -1 : 1; }
+
+    if (st.down) return this.crawl(cmd, dt);
+
+    if (g.phase === 'prep' && atk) {
+      // Wait at camp, looking toward the fort: stretch the legs a little, then crowd up to the ribbons.
+      const pen = g.map.pen;
+      if ((this.millT = (this.millT ?? rnd(0.3, 2)) - dt) <= 0) {
+        const go = g.phaseT < 3.2;
+        this.millT = go ? 9 : rnd(1.6, 3.6);
+        this.mill = go ? { x: pen.x + rnd(-7.5, 7.5), z: pen.z - pen.r + rnd(2.2, 4.2) } : { x: pen.x + rnd(-9, 9), z: pen.z + rnd(-10, 1) };
+      }
+      if (this.mill && Math.hypot(this.mill.x - st.x, this.mill.z - st.z) > 0.7) { this.face(this.mill.x, this.mill.z, st.y + EYE_H, dt, cmd, 5); this.steer(this.mill.x, this.mill.z, cmd, 0.6); }
+      else this.face(0, -20, st.y + 2, dt, cmd, 5);
+      return cmd;
+    }
+    if (g.phase === 'end') return cmd;
+
+    if ((this.scanT -= dt) <= 0) { const gap = this.alarm ? 0.1 : rnd(0.2, 0.32); this.scanT = gap; this.look(atk); this.target = this.pickTarget(atk); }
+    let T = this.target != null ? g.players.get(this.target) : null;
+    if (T && (!T.alive || T.team === P.team)) T = null;
+    // Is it still in view? Looked at afresh ten times a second.
+    if (T && (this.seeT -= dt) <= 0) { this.seeT = 0.1; this.seeing = this.canSee(T); if (this.seeing) this.note(T); }
+    if (!T) this.seeing = false;
+    const K = T && this.known.get(T.id);
+    if (T && !K) T = null;
+    // Once inside the walls, attackers go for the banner and only fight what's right on them.
+    const o = g.map.objective;
+    if (T && atk && st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16 && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
+    // A foe it can't see right now is only where it was last seen.
+    const V = T && this.seeing ? T : null;
+    if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
+    else if (this.helpUp(V, cmd, dt, atk)) { /* getting a friend up */ }
+    else if (!atk && sp.weapon.kind === 'bow' && this.manWall(V, cmd, dt)) { /* up on the walkway */ }
+    else if (!atk && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
+    else if (V) this.fight(V, cmd, dt, atk);
+    else if (T) this.hunt(T, K, cmd, dt, atk);
+    else this.travel(this.goalFor(atk), cmd, dt, atk);
+
+    // Holding a spot on the wall isn't being stuck.
+    if (this.held) { this.held = false; this.stuckT = this.unstickT = 0; }
+    // Unstick: no progress for a while while trying to move.
+    const moved = Math.hypot(st.x - this.lastX, st.z - this.lastZ);
+    if ((cmd.mx || cmd.mz) && !this.smashing) {
+      this.stuckT = moved < 0.04 ? this.stuckT + dt : Math.max(0, this.stuckT - dt * 2);
+      if (this.stuckT > 1.2) { this.unstickT = 0.7; this.stuckT = 0; this.repathT = 0; this.strafe = -this.strafe; }
+    } else this.stuckT = 0;
+    if (this.unstickT > 0) { this.unstickT -= dt; cmd.mx = this.strafe; cmd.mz = -0.4; if (Math.random() < 0.1) cmd.b |= BTN.jump; }
+    this.lastX = st.x; this.lastZ = st.z;
+    return cmd;
+  }
+
+  // ---- perception ----
+  // Take in what's in front: a foe has to be in view a moment to be noticed, longer at the edge of sight or far off.
+  look(atk) {
+    const g = this.game, P = this.P, st = P.st, range = this.range(atk);
+    for (const Q of g.players.values()) {
+      if (Q.team === P.team) continue;
+      const K = this.known.get(Q.id);
+      if (!Q.alive || (K && K.spawnN !== Q.spawnN)) { this.known.delete(Q.id); if (!Q.alive) continue; }
+      const d = Math.hypot(Q.st.x - st.x, Q.st.z - st.z);
+      if (d <= range && this.canSee(Q)) this.note(Q, d / range);
+      else if (K && this.t - K.last > (K.sure ? MEMORY : 0.6)) this.known.delete(Q.id);
+    }
+  }
+
+  range(atk) { return SPECIES[this.P.st.species].weapon.kind === 'bow' ? 42 : atk ? 15 : 24; }
+
+  // Seen just now.
+  note(Q, far = 0) {
+    const q = Q.st;
+    let K = this.known.get(Q.id);
+    if (!K || K.spawnN !== Q.spawnN) {
+      const off = this.angleTo(q.x, q.z) / SIGHT.half;
+      K = { first: this.t, need: (0.08 + 0.4 * off * off + 0.35 * far) * (this.alarm ? 0.4 : 1), sure: false, spawnN: Q.spawnN, spare: Math.random() < (this.game.isAttacker(this.P) ? 0.6 : 0.5) };
+      this.known.set(Q.id, K);
+    }
+    if (!K.sure && this.t - K.first >= K.need) K.sure = true;
+    K.last = this.t; K.looked = 0; K.x = q.x; K.y = q.y; K.z = q.z; K.vx = q.vx; K.vz = q.vz;
+  }
+
+  // Does it know (not just guess) that this foe is about?
+  knows(Q) { const K = this.known.get(Q.id); return Q.alive && K && K.sure && !Q.st.down ? K : null; }
+
+  // Who to go for, of those it has noticed.
+  pickTarget(atk) {
+    const g = this.game, P = this.P, st = P.st;
+    const o = g.map.objective;
+    let best = null, bs = 1e9;
+    for (const [id, K] of this.known) {
+      const Q = g.players.get(id);
+      if (!Q || !Q.alive || Q.team === P.team || !K.sure) continue;
+      const d = Math.hypot(K.x - st.x, K.z - st.z);
+      let score = d;
+      // A foe on the ground is left be, unless it's right here, nobody else is about, and it's that sort of bot.
+      if (Q.st.down) { if (K.spare || d > 3.4 || this.t - K.last > 1) continue; score += 40; }
+      if (!atk && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 2) score -= 12; // defenders mind the banner first
+      if (atk && (Q.st.build >= 0 || Q.st.help)) score -= 6; // whoever's putting the wall, or a friend, back up
+      if (this.target === id) score -= 3; // stick with a target
+      if (this.t - K.last > 0.5) score += 8; // someone in view comes before someone who isn't
+      if (score < bs) { bs = score; best = id; }
+    }
+    return best;
+  }
+
+  // How far round from where it's facing a spot is.
+  angleTo(x, z) { const st = this.P.st; return Math.abs(wrap(Math.atan2(-(x - st.x), -(z - st.z)) - st.yaw)); }
+
+  // In front of it, with nothing in the way (of their head or their body).
+  canSee(Q) {
+    const g = this.game, st = this.P.st, q = Q.st;
+    if (this.angleTo(q.x, q.z) > SIGHT.half) return false;
+    const ex = st.x, ey = st.y + EYE_H, ez = st.z, arrow = SPECIES[st.species].weapon.kind === 'bow';
+    for (const s of g.smokes) if (segSphere(ex, ey, ez, q.x, q.y + 0.9, q.z, s.x, s.y, s.z, s.r * 0.9)) return false;
+    for (const h of q.down ? [0.4] : [1.0, 1.4]) {
+      const dx = q.x - ex, dy = q.y + h - ey, dz = q.z - ez, d = Math.hypot(dx, dy, dz);
+      if (d < 1.2 || !g.world.raycast(ex, ey, ez, dx / d, dy / d, dz / d, d - 0.5, { arrow })) return true;
+    }
+    return false;
+  }
+
+  // Struck (or its guard was): it knows which way that came from, though not who or how far.
+  onHurt(P, o, guarded) {
+    const st = this.P.st;
+    if (!o.from || (P && P.team === this.P.team)) return;
+    const [x, z] = o.from;
+    if (this.angleTo(x, z) < SIGHT.half * 0.8 && (guarded || this.seeing)) return; // it's looking that way already
+    // Locked in a fight with someone else at arm's length, it may not look round at once.
+    const T = this.target != null && this.seeing ? this.game.players.get(this.target) : null;
+    if (T && T.alive && T !== P && Math.hypot(T.st.x - st.x, T.st.z - st.z) < 3 && Math.random() < 0.5) return;
+    const at = this.t + rnd(0.2, 0.4);
+    this.alarm = { x, z, at, until: at + 1.5 };
+  }
+
+  onDown() { this.alarm = null; this.target = null; this.seeing = false; this.known.clear(); this.downWait = rnd(3.5, 6.5); this.tend = 0; this.job = null; }
+  onUp() { this.path = null; this.scanT = 0; this.yaw = this.P.st.yaw; this.alarm = null; }
+
+  startled(V, cmd, dt) {
+    const A = this.alarm;
+    if (!A) return false;
+    if (this.t > A.until || this.angleTo(A.x, A.z) < 0.15) { if (this.t > A.until || this.t > A.at + 0.3) this.alarm = null; if (V) return false; }
+    if (this.t < A.at || !this.alarm) return false;
+    const st = this.P.st;
+    this.smashing = false;
+    this.face(A.x, A.z, st.y + EYE_H, dt, cmd, 5);
+    cmd.mx = this.strafe * 0.5;
+    return true;
+  }
+
+  // Lost sight of them: go and look where they were last seen, heading the way they were going.
+  hunt(T, K, cmd, dt, atk) {
+    const st = this.P.st, ago = this.t - K.last, lead = Math.min(0.5, ago);
+    const x = K.x + K.vx * lead, z = K.z + K.vz * lead, d = Math.hypot(x - st.x, z - st.z);
+    const bow = SPECIES[st.species].weapon.kind === 'bow';
+    // There, and no sign of them: a look to either side, then forget it.
+    if (K.looked || d < 1.4 || (bow && ago > 1)) {
+      if (!K.looked) { K.looked = this.t; K.way = st.yaw; K.turn = Math.random() < 0.5 ? -1 : 1; }
+      const u = this.t - K.looked, a = K.way + K.turn * Math.sin(u * 3.2) * 1.5;
+      if (u > 1.9) { this.known.delete(T.id); return; }
+      this.smashing = false;
+      this.face(st.x - Math.sin(a) * 6, st.z - Math.cos(a) * 6, st.y + EYE_H, dt, cmd, 5);
+      if (bow && st.draw > 0) cmd.b |= BTN.attack;
+      return;
+    }
+    if (!bow && d > 9) { this.travel({ x, z }, cmd, dt, atk); return; }
+    this.smashing = false;
+    this.face(x, z, K.y + 1, dt, cmd);
+    if (!bow && d > 1.2 && (atk || z < this.game.map.fort.z1 + 8)) this.steer(x, z, cmd);
+    if (bow && st.draw > 0) cmd.b |= BTN.attack; // keep it drawn
+  }
+
+  // ---- on the ground ----
+  // Crawl toward a friend who's coming, or the nearest one standing; give up after a while if nobody is.
+  crawl(cmd, dt) {
+    const g = this.game, P = this.P, st = P.st;
+    this.yaw = st.yaw;
+    let best = null, bd = 18, coming = P.revive > 0;
+    for (const Q of g.players.values()) {
+      if (Q === P || !Q.alive || Q.st.down || Q.team !== P.team) continue;
+      const d = Math.hypot(Q.st.x - st.x, Q.st.z - st.z);
+      if (Q.bot && Q.bot.tend === P.id) { coming = true; if (d < bd) { bd = d - 20; best = Q; } }
+      else if (d < bd) { bd = d; best = Q; }
+    }
+    if (coming) this.downWait = Math.max(this.downWait, 1.5); else this.downWait -= dt;
+    if (best) { this.face(best.st.x, best.st.z, st.y + 1, dt, cmd, 2.5); if (P.revive <= 0 && Math.hypot(best.st.x - st.x, best.st.z - st.z) > 1.2) cmd.mz = 1; }
+    if (this.downWait <= 0 && st.downA > 1) cmd.b |= BTN.jump; // give up
+    return cmd;
+  }
+
+  // A friend on the ground near by, and no foe on top of us: go and get them up (players first; one bot to a friend).
+  helpUp(V, cmd, dt, atk) {
+    const g = this.game, P = this.P, st = P.st, o = g.map.objective;
+    if (g.phase !== 'live' || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 5.5)) { this.tend = 0; return false; }
+    if ((this.tendT -= dt) <= 0) {
+      this.tendT = rnd(0.3, 0.6);
+      let best = 0, bs = 1e9;
+      const F = g.map.fort, danger = g.contested || g.progress > 1, onBanner = atk && Math.hypot(st.x - o.x, st.z - o.z) < o.r;
+      for (const f of g.fallen[P.team]) {
+        const Q = g.players.get(f.id);
+        if (!Q || !Q.alive || !Q.st.down) continue;
+        const d = Math.hypot(f.x - st.x, f.z - st.z), max = onBanner ? 4 : Q.bot ? 8 : 16;
+        if (d > max || Math.abs(f.y - st.y) > 3 || d / 4 > Q.downT) continue;
+        if (Q.helper && Q.helper !== P.id) continue;
+        // The banner comes first, and defenders don't stray outside the walls for another bot.
+        if (!atk && danger && Math.hypot(f.x - o.x, f.z - o.z) > o.r - 0.5) continue;
+        if (!atk && Q.bot && d > 4 && !(f.x > F.x0 && f.x < F.x1 && f.z > F.z0 && f.z < F.z1)) continue;
+        let taken = false;
+        for (const R of g.players.values()) if (R.bot && R.bot !== this && R.alive && !R.st.down && R.bot.tend === f.id) { taken = true; break; }
+        if (taken) continue;
+        // Not with a foe it knows of standing over them.
+        let guarded = false;
+        for (const R of g.players.values()) if (R.team !== P.team) { const K = this.knows(R); if (K && this.t - K.last < 1.5 && Math.hypot(K.x - f.x, K.z - f.z) < 4) { guarded = true; break; } }
+        if (guarded) continue;
+        const s = d - (Q.bot ? 0 : 8) - (this.tend === f.id ? 4 : 0);
+        if (s < bs) { bs = s; best = f.id; }
+      }
+      this.tend = best;
+    }
+    if (!this.tend) return false;
+    const Q = g.players.get(this.tend);
+    if (!Q || !Q.alive || !Q.st.down) { this.tend = 0; return false; }
+    const d = Math.hypot(Q.st.x - st.x, Q.st.z - st.z);
+    if (d > 3) { this.travel({ x: Q.st.x, z: Q.st.z }, cmd, dt, atk); return true; }
+    this.smashing = false; this.held = true;
+    const off = this.face(Q.st.x, Q.st.z, Q.st.y + 0.3, dt, cmd);
+    if (d > 1.3) this.steer(Q.st.x, Q.st.z, cmd);
+    if (d < DOWN.reach && off < 0.9) cmd.b |= BTN.build;
+    return true;
+  }
+
+  // ---- keeping watch ----
+  // Standing at a post: look about. Defenders mostly watch the gate and any breach; the rest is glances all round.
+  watch(cmd, dt, atk) {
+    const g = this.game, st = this.P.st, F = g.map.fort;
+    if ((this.watchT -= dt) <= 0 || !this.watchAt) {
+      this.watchT = rnd(1.4, 3.6);
+      const holes = atk ? [] : g.brokenSince.filter((id) => g.world.pieces[id].wall && g.world.pieces[id].k !== 'door');
+      const r = Math.random();
+      if (!atk && r < 0.3) this.watchAt = [rnd(-2, 2), F.z1];
+      else if (!atk && r < 0.6 && holes.length) { const p = g.world.pieces[holes[Math.floor(Math.random() * holes.length)]]; this.watchAt = [p.x, p.z]; }
+      else { const a = st.yaw + rnd(-3.1, 3.1); this.watchAt = [st.x - Math.sin(a) * 12, st.z - Math.cos(a) * 12]; }
+    }
+    this.face(this.watchAt[0], this.watchAt[1], st.y + EYE_H, dt, cmd, 2.6);
+  }
+
+  // ---- archers on the wall ----
+  // Some of the defending archers, some of the time, climb to the walkway behind the south wall and shoot from
+  // there; they come down when the banner's in danger, or after a spell to let someone else see to it.
+  manWall(T, cmd, dt) {
+    const g = this.game, st = this.P.st, F = g.map.fort, top = F.floor + 2.05;
+    const onDeck = st.y > top - 0.4 && st.z > F.z1 - 2.3 && st.z < F.z1 && Math.abs(st.x) > 6;
+    const o = g.map.objective;
+    let needed = g.contested || g.progress > 0.2;
+    // Anyone it knows to be closing on the banner brings it down (unless there are plenty at home already).
+    if (!needed) { let foes = 0, mates = 0; for (const Q of g.players.values()) if (Q.alive && !Q.st.down) { if (Q.team !== this.P.team) { const K = this.knows(Q); if (K && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 5) foes++; } else if (Math.hypot(Q.st.x - o.x, Q.st.z - o.z) < o.r + 4) mates++; } needed = foes > mates; }
+    if ((this.wallT -= dt) <= 0) {
+      this.wallT = rnd(18, 34);
+      let up = 0, sides = 0;
+      for (const Q of g.players.values()) if (Q.bot && Q.bot !== this && Q.alive && Q.team === this.P.team && Q.bot.wall) { up++; sides += Q.bot.wall.s; }
+      // At most two up there, one each side of the gate if they can; a bit over half take a turn.
+      if (up < 2 && Math.random() < 0.6) { const s = onDeck ? Math.sign(st.x) : sides > 0 ? -1 : sides < 0 ? 1 : Math.random() < 0.5 ? -1 : 1; this.wall = { s, x: s * rnd(8.6, 15.5) }; this.climbT = 0; this.wallT = rnd(30, 55); }
+      else this.wall = null;
+    }
+    if (!this.wall || needed) {
+      if (!onDeck) return false;
+      // Down: hop off the back of the walkway into the yard.
+      this.smashing = false;
+      this.face(st.x, st.z - 4, st.y + EYE_H - 1, dt, cmd); this.steer(st.x, st.z - 4, cmd);
+      return true;
+    }
+    const W = this.wall, near = T && T.alive ? Math.hypot(T.st.x - st.x, T.st.z - st.z) : 99;
+    if (!onDeck) {
+      // A foe at arm's length on the way up is dealt with first.
+      if (near < 14) return false;
+      if ((this.climbT += dt) > 22) { this.wall = null; this.wallT = rnd(15, 25); return false; }
+      const sx = W.s * 7.2, foot = F.z1 - 5.1, stairs = Math.abs(st.x - sx) < 0.75 && st.z > foot - 0.6 && st.z < F.z1 - 1.5;
+      if (!stairs && Math.hypot(st.x - sx, st.z - foot) > 0.7) { this.travel({ x: sx, z: foot }, cmd, dt, false); if (Math.hypot(st.x - sx, st.z - foot) < 2) this.steer(sx, foot, cmd); return true; }
+      this.smashing = false;
+      this.face(sx, F.z1 + 4, st.y + EYE_H, dt, cmd); this.steer(sx + (sx - st.x), F.z1 - 1.2, cmd);
+      return true;
+    }
+    // On the walkway: up against the wall at our spot, stepping along it now and then, shooting whoever's in view.
+    this.climbT = 0; this.smashing = false; this.held = true;
+    const lo = 8.4, hi = 16.6, z = F.z1 - 0.72;
+    if (T && T.alive) {
+      this.fightBow(T, cmd, dt, Math.max(8, Math.min(29, near)));
+      cmd.mx = cmd.mz = 0;
+      const tx = Math.max(lo, Math.min(hi, Math.abs(W.x) + this.strafe * 0.9)) * W.s;
+      this.steer(tx, z, cmd, Math.hypot(tx - st.x, z - st.z) > 0.3 ? 0.6 : 0);
+    } else {
+      if ((this.watchT -= dt) <= 0) { this.watchT = rnd(1.2, 3); this.glance = rnd(-16, 16); }
+      this.face(st.x + W.s * 2 + this.glance, F.z1 + 25, st.y, dt, cmd, 2.6);
+      if (Math.hypot(W.x - st.x, z - st.z) > 0.3) this.steer(W.x, z, cmd, 0.7);
+    }
+    return true;
+  }
+
+  // ---- mending ----
+  // Defenders with no attacker inside near them look after the walls, three at most so the rest keep watch: the
+  // gate comes first (put back up between waves, and braced from inside while it's being hammered), then any
+  // breach near them that attackers aren't coming through.
+  mend(T, cmd, dt) {
+    const g = this.game, P = this.P, st = P.st, w = g.world, F = g.map.fort;
+    const busy = SPECIES[st.species].weapon.kind === 'bow' || g.phase !== 'live' || g.contested || g.progress > 1 || this.foeInside(16)
+      || (T && T.alive && Math.hypot(T.st.x - st.x, T.st.z - st.z) < 7);
+    if (busy) { this.job = null; return false; }
+    if (this.job != null && !this.needs(this.job)) { this.job = null; this.jobT = 0; }
+    if (this.job != null && this.t - this.jobStart > 16) { this.gaveUp.set(this.job, this.t + 8); this.job = null; }
+    if ((this.jobT -= dt) <= 0) {
+      this.jobT = rnd(0.4, 0.8);
+      const job = this.pickJob();
+      if (job !== this.job) { this.job = job; this.jobStart = this.t; }
+    }
+    if (this.job == null) return false;
+    const p = w.pieces[this.job];
+    const side = Math.abs(p.z - F.z1) < 0.1 ? [0, -1] : Math.abs(p.z - F.z0) < 0.1 ? [0, 1] : p.x < 0 ? [1, 0] : [-1, 0];
+    // Behind the walkways the near side is boarded up, so they work from just inside it.
+    const off = side[1] === -1 && Math.abs(p.x) > 6 ? 2.6 : 1.35;
+    const x = p.x + side[0] * off, z = p.z + side[1] * off, d = Math.hypot(x - st.x, z - st.z);
+    if (d > 2.5) { this.travel({ x, z }, cmd, dt, false); return true; }
+    this.smashing = false;
+    this.face(p.x, p.z, p.y + 1.2, dt, cmd);
+    if (d > 0.5) this.steer(x, z, cmd, 0.8);
+    const reach = Math.hypot(Math.max(Math.abs(p.x - st.x) - p.sx / 2, 0), Math.max(Math.abs(p.z - st.z) - p.sz / 2, 0));
+    if (reach < MEND.reach - 0.1) cmd.b |= BTN.build;
+    return true;
+  }
+
+  // Worth working on? Broken, and nobody coming through it; or the gate, damaged and still up.
+  needs(id) {
+    const w = this.game.world, p = w.pieces[id];
+    if (w.alive[id]) return p.k === 'door' && w.hp[id] < p.hp * 0.97;
+    return !this.foeNear(p, 4.5);
+  }
+
+  foeNear(p, r) {
+    for (const Q of this.game.players.values()) if (Q.team !== this.P.team) { const K = this.knows(Q); if (K && Math.hypot(K.x - p.x, K.z - p.z) < r) return true; }
+    return false;
+  }
+
+  foeInside(r) {
+    const st = this.P.st, F = this.game.map.fort;
+    for (const Q of this.game.players.values()) {
+      const q = Q.team === this.P.team ? null : this.knows(Q);
+      if (!q) continue;
+      if (q.x > F.x0 && q.x < F.x1 && q.z > F.z0 && q.z < F.z1 - 0.3 && Math.hypot(q.x - st.x, q.z - st.z) < r) return true;
+    }
+    return false;
+  }
+
+  pickJob() {
+    const g = this.game, st = this.P.st, w = g.world, taken = new Map();
+    let others = 0;
+    for (const Q of g.players.values()) if (Q.bot && Q.bot !== this && Q.alive && Q.team === this.P.team && Q.bot.job != null) { others++; taken.set(Q.bot.job, (taken.get(Q.bot.job) || 0) + 1); }
+    if (others >= 3) return this.job != null && this.needs(this.job) ? this.job : null;
+    let best = null, bs = 1e9;
+    const look = (id, bonus, share) => {
+      const p = w.pieces[id];
+      if ((taken.get(id) || 0) >= share || (this.gaveUp.get(id) || 0) > this.t || !this.needs(id)) return;
+      const d = Math.hypot(p.x - st.x, p.z - st.z), s = d - bonus - (id === this.job ? 4 : 0);
+      if (d < 13 && s < bs) { bs = s; best = id; }
+    };
+    for (const p of g.doors) look(p.id, w.alive[p.id] ? 24 : 30, 2);
+    for (const id of g.brokenSince) if (w.pieces[id].wall && w.pieces[id].k !== 'door') look(id, 0, 1);
+    return best;
+  }
+
+  goalFor(atk) {
+    const g = this.game, o = g.map.objective;
+    if (atk) return { x: o.x + Math.sin(this.id * 1.7) * 2, z: o.z + Math.cos(this.id * 1.3) * 2 };
+    if (!this.post) {
+      const k = this.id % 7;
+      const posts = [[0, -12], [-4, -12.5], [4, -12.5], [-11, -14], [11, -14], [-3, -21], [3, -24]];
+      const [x, z] = posts[k];
+      this.post = { x: x + rnd(-1, 1), z: z + rnd(-1, 1) };
+    }
+    // If the attackers are on the banner, everybody goes home.
+    if (g.contested || g.progress > 1) return { x: o.x + this.homeX, z: o.z + this.homeZ };
+    return this.post;
+  }
+
+  // ---- aiming ----
+  face(x, z, y, dt, cmd, turn = 7) {
+    const st = this.P.st;
+    const dx = x - st.x, dz = z - st.z, dh = Math.hypot(dx, dz);
+    const wantYaw = Math.atan2(-dx, -dz) + this.err;
+    const wantPitch = Math.atan2(y - (st.y + EYE_H), Math.max(0.1, dh)) + this.errP;
+    const d = wrap(wantYaw - this.yaw), max = turn * dt;
+    this.yaw = wrap(this.yaw + Math.max(-max, Math.min(max, d)));
+    this.pitch += Math.max(-max, Math.min(max, wantPitch - this.pitch));
+    cmd.yaw = this.yaw; cmd.pitch = this.pitch;
+    return Math.abs(d);
+  }
+
+  // Move toward a world point while keeping whatever yaw we have.
+  steer(x, z, cmd, speed = 1) {
+    const st = this.P.st;
+    let dx = x - st.x, dz = z - st.z;
+    const l = Math.hypot(dx, dz);
+    if (l < 0.05) return;
+    dx /= l; dz /= l;
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    cmd.mz = (-sy * dx - cy * dz) * speed;
+    cmd.mx = (cy * dx - sy * dz) * speed;
+  }
+
+  // ---- travel along the nav grid, wrecking what blocks the way ----
+  travel(goal, cmd, dt, atk) {
+    const g = this.game, P = this.P, st = P.st, sp = SPECIES[st.species], nav = g.nav;
+    this.smashing = false;
+    const gd = Math.hypot(goal.x - st.x, goal.z - st.z);
+    if (gd < 1.2) { this.watch(cmd, dt, atk); return; }
+    // A route search is the dearest thing on the server, so a search that fails isn't tried again until
+    // its turn comes round, and only one bot in the match searches per tick (the rest carry on meanwhile).
+    const goalMoved = !this.goal || Math.hypot(this.goal.x - goal.x, this.goal.z - goal.z) > 3;
+    this.repathT -= dt;
+    if ((goalMoved || this.repathT <= 0) && g.searches > 0) {
+      g.searches--;
+      const wreck = sp.weapon.structure >= 2 ? 0.7 : sp.weapon.structure >= 1 ? 1.2 : 3;
+      this.path = nav.path(st.x, st.z, goal.x, goal.z, wreck);
+      this.pathI = 1; this.repathT = rnd(1.4, 2.2); this.goal = goal;
+    }
+    if (!this.path || this.pathI >= this.path.length) { this.face(goal.x, goal.z, st.y + EYE_H, dt, cmd); this.steer(goal.x, goal.z, cmd); return; }
+    // Advance past reached waypoints.
+    while (this.pathI < this.path.length - 1) {
+      const i = this.path[this.pathI];
+      if (Math.hypot(nav.cx(i) - st.x, nav.cz(i) - st.z) < 0.75) this.pathI++; else break;
+    }
+    const wi = this.path[this.pathI];
+    const blockers = nav.blockers(wi);
+    if (blockers) {
+      // Something breakable stands in the way. Break it.
+      let best = null, bd = 1e9;
+      for (const id of blockers) {
+        const p = g.world.pieces[id];
+        const d = Math.hypot(p.x - st.x, p.z - st.z);
+        if (d < bd) { bd = d; best = p; }
+      }
+      const reach = (sp.weapon.range || 2) + 0.2;
+      const px = Math.max(best.x - best.sx / 2, Math.min(st.x, best.x + best.sx / 2));
+      const pz = Math.max(best.z - best.sz / 2, Math.min(st.z, best.z + best.sz / 2));
+      const close = Math.hypot(px - st.x, pz - st.z);
+      const aimY = Math.min(best.y + best.sy - 0.2, st.y + EYE_H - 0.1);
+      const off = this.face(px, pz, aimY, dt, cmd);
+      if (close > reach - 0.6) this.steer(px, pz, cmd);
+      else {
+        this.smashing = true;
+        if (sp.weapon.kind === 'melee' && off < 0.4) this.tap(cmd, st);
+        // Archers find another way: sidle along and look again every second or two.
+        if (sp.weapon.kind === 'bow') { cmd.mx = this.strafe; if (this.t >= this.rerouteAt) { this.rerouteAt = this.t + rnd(1.2, 2); this.repathT = 0; } }
+      }
+      if (sp.ability.id === 'keg' && P.st.uses > 0 && close > 3 && close < 12 && off < 0.2) { cmd.pitch += 0.25; cmd.b |= BTN.ability; }
+      if (sp.ability.id === 'charge' && P.st.uses > 0 && close < 6 && close > 1.5 && off < 0.15) cmd.b |= BTN.ability;
+      return;
+    }
+    // Look ahead to the furthest waypoint we can walk straight to.
+    let li = this.pathI;
+    for (let k = this.pathI + 1; k < Math.min(this.path.length, this.pathI + 5); k++) { if (nav.blockers(this.path[k]) || nav.solid[this.path[k]]) break; li = k; }
+    const tx = nav.cx(this.path[li]), tz = nav.cz(this.path[li]);
+    // Eyes front, with a glance to one side now and then.
+    if ((this.glanceT -= dt) <= 0) { this.glanceT = this.glanceA ? rnd(2.5, 6) : rnd(0.4, 0.8); this.glanceA = this.glanceA ? 0 : rnd(0.5, 1.2) * (Math.random() < 0.5 ? -1 : 1); }
+    const ga = this.glanceA || 0, gx = tx - st.x, gz = tz - st.z, gc = Math.cos(ga), gs = Math.sin(ga);
+    this.face(st.x + gx * gc - gz * gs, st.z + gx * gs + gz * gc, st.y + EYE_H, dt, cmd, 6);
+    this.steer(tx, tz, cmd);
+    if (st.onGround && Math.random() < 0.004) cmd.b |= BTN.jump;
+  }
+
+  // ---- fighting ----
+  fight(T, cmd, dt, atk) {
+    const g = this.game, P = this.P, st = P.st, sp = SPECIES[st.species], q = T.st, w = sp.weapon;
+    this.smashing = false;
+    const dx = q.x - st.x, dz = q.z - st.z, d = Math.hypot(dx, dz);
+    // Defenders don't chase far outside the walls.
+    if (!atk && q.z > g.map.fort.z1 + 10) { this.target = null; return this.travel(this.goalFor(false), cmd, dt, false); }
+
+    if (w.kind === 'bow') return this.fightBow(T, cmd, dt, d);
+
+    const off = this.face(q.x, q.z, q.y + 0.9, dt, cmd);
+    const range = w.range + q.r - 0.25;
+    if (d > range) {
+      if (d < 9) this.steer(q.x, q.z, cmd);
+      else this.travel({ x: q.x, z: q.z }, cmd, dt, atk);
+      if (this.path && this.smashing) return;
+      this.face(q.x, q.z, q.y + 0.9, dt, cmd);
+    } else {
+      // In reach: circle a little and keep a sensible gap.
+      cmd.mx = this.strafe * 0.55;
+      cmd.mz = d > range * 0.7 ? 0.4 : -0.5;
+    }
+    // Read the other fighter's swing and block it sometimes.
+    const tw = SPECIES[q.species].weapon;
+    const tWind = tw.kind === 'melee' ? swingDef(tw, q.combo).windup : 0;
+    if (sp.block && !st.guardOut && q.swing >= 0 && tw.kind === 'melee' && q.swing < tWind && d < tw.range + 1 && this.seenSwing !== q.swingN) {
+      this.seenSwing = q.swingN;
+      if (Math.random() < 0.45) this.blockUntil = this.t + tWind + 0.12;
+    }
+    // A foe a few steps off: now and then hold the button to draw back, then lunge in.
+    if (this.t >= this.lungeUntil && st.swing < 0 && st.lungeC < 0 && d > range + 0.6 && d < range + 2.6 && off < 0.2 && Math.random() < dt * 0.5) {
+      this.lungeUntil = this.t + rnd(0.35, 0.75);
+    }
+    // An archer drawing on us: sometimes get the guard up and come on behind it.
+    if (sp.block && !st.guardOut && tw.kind === 'bow' && q.draw > tw.draw * 0.35 && d > 2.5 && this.drawSeen !== q.swingN) {
+      this.drawSeen = q.swingN;
+      if (Math.random() < 0.45) this.blockUntil = this.t + rnd(0.7, 1.3);
+    }
+    if (this.t < this.lungeUntil) { cmd.b |= BTN.attack; cmd.mz = Math.max(cmd.mz, 0.6); }
+    else if (this.t < this.blockUntil && !st.guardOut) cmd.b |= BTN.block;
+    else if (d < range + 0.4 && off < 0.45) this.tap(cmd, st);
+
+    // Abilities.
+    if (st.uses > 0) {
+      const id = sp.ability.id;
+      if (id === 'howl' && (P.hp < SPECIES[st.species].hp * 0.6 || this.alliesNear(10) >= 2)) cmd.b |= BTN.ability;
+      if (id === 'charge' && d > 3.5 && d < 10 && off < 0.15) cmd.b |= BTN.ability;
+      if (id === 'dash' && st.dashT <= 0 && d > 4 && d < 9 && off < 0.3) { cmd.mz = 1; cmd.mx = 0; cmd.b |= BTN.ability; }
+      if (id === 'keg' && d > 5 && d < 14 && off < 0.2) { cmd.pitch += 0.18 + d * 0.012; cmd.b |= BTN.ability; }
+    }
+    if (sp.doubleJump && st.onGround && d < 5 && Math.random() < 0.01) cmd.b |= BTN.jump;
+  }
+
+  // Melee bots tap the button (held, it would draw back for a lunge). Most of the time they keep a
+  // combo going with a press during each swing; otherwise they let it lapse and start over.
+  tap(cmd, st) {
+    if (st.prevBtn & BTN.attack) return; // let go between presses
+    if (st.swing >= 0) {
+      if (this.chainN !== st.swingN) { this.chainN = st.swingN; this.chainWant = Math.random() < 0.7; }
+      if (this.chainWant && !st.queued) cmd.b |= BTN.attack;
+    } else if (st.lungeC < 0 && (this.chainWant || st.comboT <= 0)) cmd.b |= BTN.attack;
+  }
+
+  fightBow(T, cmd, dt, d) {
+    const P = this.P, st = P.st, sp = SPECIES[st.species], w = sp.weapon, q = T.st;
+    // Lead the target and lift the bow for the drop.
+    const v = w.speedMax;
+    const tt = d / v;
+    const lx = q.x + (q.vx || 0) * tt * 0.8, lz = q.z + (q.vz || 0) * tt * 0.8;
+    const hd = Math.hypot(lx - st.x, lz - st.z), hy = q.y + 1.0 - (st.y + EYE_H);
+    const gg = 9.8, disc = v ** 4 - gg * (gg * hd * hd + 2 * hy * v * v);
+    const lift = disc > 0 ? Math.atan((v * v - Math.sqrt(disc)) / (gg * hd)) - Math.atan2(hy, hd) : 0.1;
+    const off = this.face(lx, lz, q.y + 1.0, dt, cmd, 5);
+    cmd.pitch = this.pitch + lift;
+    if (d < 7) { cmd.mz = -1; cmd.mx = this.strafe * 0.5; this.foxDraw = 0.3; }
+    else if (d > 30) this.travel({ x: q.x, z: q.z }, cmd, dt, this.game.isAttacker(P));
+    else { cmd.mx = this.strafe * 0.45; this.foxDraw = 0.85; }
+    // Draw, then loose when steady.
+    // Getting the next arrow onto the string: back off from anyone near while it does.
+    if (st.nockT > 0) { if (d < 10) { cmd.mz = -1; cmd.mx = this.strafe * 0.6; } }
+    else if (st.draw < this.foxDraw || off > 0.08) cmd.b |= BTN.attack;
+    if (st.uses > 0 && P.hp < sp.hp * 0.4 && d < 9) cmd.b |= BTN.ability;
+    // Someone in its face: kick them off (a bot reacts, so not the instant they arrive).
+    if (sp.kick && st.kickCd <= 0 && d < KICK.reach + q.r - 0.1 && this.angleTo(q.x, q.z) < 0.6 && Math.random() < dt * 2.2) cmd.b |= BTN.block;
+  }
+
+  alliesNear(r) {
+    const P = this.P;
+    let n = 0;
+    for (const Q of this.game.players.values()) if (Q !== P && Q.alive && !Q.st.down && Q.team === P.team && Math.hypot(Q.st.x - P.st.x, Q.st.z - P.st.z) < r) n++;
+    return n;
+  }
+}
+
+export function pickSpecies(attacking) {
+  const pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole'];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function segSphere(ax, ay, az, bx, by, bz, cx, cy, cz, r) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const l2 = dx * dx + dy * dy + dz * dz || 1;
+  let t = ((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const px = ax + dx * t - cx, py = ay + dy * t - cy, pz = az + dz * t - cz;
+  return px * px + py * py + pz * pz < r * r;
+}

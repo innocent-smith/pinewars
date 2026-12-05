@@ -1,0 +1,11 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { writeFileSync } from 'node:fs';
+const browser = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+await p.goto('file:///home/jake/pinewars/dist/stylelab-local.html');
+await p.waitForFunction('window.DONE');
+await p.evaluate(() => window.__lab.setMode('fp'));
+await p.waitForTimeout(300);
+const url = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1280; c.height = 480; const x = c.getContext('2d'); x.fillStyle = '#9a8'; x.fillRect(0, 0, 1280, 480); const [l, r] = document.querySelectorAll('#ov-a canvas'); x.drawImage(l, 0, 0); x.drawImage(r, 640, 0); return c.toDataURL(); });
+writeFileSync(process.argv[2], Buffer.from(url.split(',')[1], 'base64'));
+await browser.close();

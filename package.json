@@ -1,0 +1,20 @@
+{
+  "name": "pinewars",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pine Wars: a multiplayer hand-drawn woodland siege shooter",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "start": "node server/index.js",
+    "deploy": "./deploy.sh"
+  },
+  "dependencies": {
+    "node-datachannel": "0.33.6",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}

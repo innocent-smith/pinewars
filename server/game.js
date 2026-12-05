@@ -1,0 +1,673 @@
+// A match of Pine Wars: two siege rounds on Pinehold, sides swap between them.
+import { buildMap } from '../shared/map.js';
+import { World, circleRect } from '../shared/physics.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, lungeFor } from '../shared/species.js';
+import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
+import { groundHeight } from '../shared/terrain.js';
+import { Nav } from './nav.js';
+import { Bot } from './bot.js';
+
+export const MAP = buildMap();
+export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
+
+const r2 = (v) => Math.round(v * 100);
+// How squarely someone is facing a spot: 1 dead ahead, -1 directly behind.
+const facingTo = (q, x, z) => { const dx = x - q.x, dz = z - q.z, l = Math.hypot(dx, dz) || 1; return (-Math.sin(q.yaw) * dx - Math.cos(q.yaw) * dz) / l; };
+const bodyR = (q) => (q.down ? DOWN.r : q.r);
+const REWIND = 350; // ms: the furthest back a blow or an arrow is judged against what its owner saw
+
+export class Game {
+  constructor(room) {
+    this.room = room;
+    this.map = MAP;
+    this.world = new World(MAP);
+    this.nav = new Nav(this.world);
+    this.players = new Map();
+    this.projectiles = [];
+    this.smokes = [];
+    this.events = [];
+    this.round = 0;
+    this.phase = 'prep';
+    this.phaseT = ROUND.prep;
+    this.progress = 0;
+    this.results = [null, null]; // seconds taken to capture, or false
+    this.best = [0, 0];          // furthest capture progress in each round (tiebreak)
+    this.time = 0;
+    this.nextProj = 1;
+    this.tickN = 0;
+    this.over = false;
+    this.brokenSince = []; // piece ids broken since the round began (sent to late joiners)
+    this.doors = MAP.pieces.filter((p) => p.k === 'door');
+    this.work = new Map();  // broken wall pieces being raised: id -> how far along (0..1)
+    this.struck = new Map(); // piece id -> when it was last hit
+    this.mended = new Set(); // pieces whose repair has moved on since the last snapshot
+  }
+
+  attackers() { return this.round === 0 ? 0 : 1; }
+  isAttacker(P) { return P.team === this.attackers(); }
+
+  addPlayer({ id, name, team, species, bot }) {
+    const P = {
+      id, name, team, bot: bot ? new Bot(this, id) : null, want: species || 'wolf',
+      st: null, hp: 0, alive: false, respawnT: 0.5, cmds: [], lastSeq: 0, wait: 0, idle: 0, lastCmd: null,
+      hist: [], viewLag: 0,
+      stats: { k: 0, d: 0, wreck: 0, cap: 0, mend: 0, up: 0 }, chargeHit: new Set(), lastHitBy: null,
+      downAt: -9, downT: 0, downHp: 0, revive: 0, helpAt: -9, helper: 0, // knocked down: time left, what it can still take, how far it's been helped up, and by whom
+    };
+    this.players.set(id, P);
+    if (this.phase !== 'end') this.spawn(P);
+    return P;
+  }
+
+  removePlayer(id) { this.players.delete(id); }
+
+  spawn(P) {
+    const sp = SPECIES_IDS.includes(P.want) ? P.want : 'wolf';
+    const list = this.isAttacker(P) ? this.map.spawns.attack : this.map.spawns.defend;
+    const s = list[Math.floor(Math.random() * list.length)];
+    const x = s.x + (Math.random() - 0.5) * 1.5, z = s.z + (Math.random() - 0.5) * 1.5;
+    P.st = newPlayerState(sp, x, groundHeight(x, z) + 0.5, z, s.yaw);
+    P.hp = SPECIES[sp].hp;
+    P.alive = true;
+    P.cmds.length = 0; P.hist.length = 0;
+    P.lastCmd = null;
+    P.downT = P.downHp = P.revive = P.helper = 0; P.helpAt = -9;
+    P.spawnN = (P.spawnN || 0) + 1;
+    if (P.bot) P.bot.onSpawn();
+    this.events.push(['spawn', P.id]);
+  }
+
+  // ---- inputs ----
+  // view: the moment (server time, ms) the player's screen was showing when they made these moves.
+  queueInput(id, cmds, view) {
+    const P = this.players.get(id);
+    if (!P || !Array.isArray(cmds)) return;
+    const v = Number.isFinite(view) ? view : null;
+    for (const c of cmds.slice(0, 12)) {
+      if (!Array.isArray(c) || c.length < 6) continue;
+      const [seq, mx, mz, yaw, pitch, b] = c;
+      // Moves come down two lines; the first copy counts. They can cross on the way, so each goes in its place.
+      if (!(seq > P.lastSeq) || P.cmds.some((q) => q.seq === seq) || ![mx, mz, yaw, pitch, b].every(Number.isFinite)) continue;
+      let i = P.cmds.length;
+      while (i > 0 && P.cmds[i - 1].seq > seq) i--;
+      P.cmds.splice(i, 0, { seq, mx, mz, yaw, pitch, b, spawnN: c[6] | 0, v });
+    }
+    if (P.cmds.length > 40) P.cmds.splice(0, P.cmds.length - 40);
+  }
+
+  // ---- the tick ----
+  step() {
+    const dt = SIM_DT;
+    this.time += dt;
+    this.tickN++;
+    this.phaseT -= dt;
+    this.searches = 1; // route searches the bots may start this tick
+    this.fallen = [[], []];
+    for (const P of this.players.values()) if (P.alive && P.st.down) this.fallen[P.team].push({ id: P.id, x: P.st.x, y: P.st.y, z: P.st.z });
+
+    for (const P of this.players.values()) {
+      if (!P.alive) {
+        P.respawnT -= dt;
+        if (P.respawnT <= 0 && this.phase !== 'end') this.spawn(P);
+        continue;
+      }
+      if (P.bot) {
+        const cmd = P.bot.think(dt);
+        this.runCmd(P, cmd);
+      } else {
+        let n = 0;
+        while (P.cmds.length && n < 3) {
+          // One missing in between: the slower line may still bring it, so give it a moment.
+          if (P.lastSeq && P.cmds[0].seq > P.lastSeq + 1 && P.wait < 5) { P.wait++; break; }
+          P.wait = 0;
+          const c = P.cmds.shift();
+          P.lastSeq = c.seq;
+          if (c.spawnN && c.spawnN !== P.spawnN) continue; // input from a previous life
+          P.viewLag = c.v == null ? 0 : Math.max(0, Math.min(REWIND, this.time * 1000 - c.v));
+          this.runCmd(P, c); n++; P.idle = 0; P.lastCmd = c;
+        }
+        if (n === 0 && ++P.idle > 18) {
+          // No input arriving. For a moment just wait: the late commands will run when they come, exactly as
+          // the player saw them, so nothing is yanked back. Past that, keep physics going with a stand-in so nobody hangs mid-air. A
+          // held attack or guard stays held through a short gap (a late packet), so a lunge being
+          // charged or a bow being drawn isn't let go by the hiccup, but the gap doesn't count as
+          // holding (see stepPlayer); after a second, everything's let go.
+          const c = P.lastCmd || { yaw: P.st.yaw, pitch: P.st.pitch };
+          const keep = P.idle < 49 ? (c.b | 0) & (BTN.attack | BTN.block) : 0;
+          this.runCmd(P, { mx: 0, mz: 0, yaw: c.yaw, pitch: c.pitch, b: keep, idle: true });
+        }
+      }
+      if (P.alive && P.st.y < -20) this.kill(P, null, 'fall');
+    }
+    this.stepFallen(dt);
+
+    // Where everyone has been lately, so blows can be judged against what their owner saw.
+    const now = this.time * 1000;
+    for (const P of this.players.values()) if (P.alive) { P.hist.push({ t: now, x: P.st.x, y: P.st.y, z: P.st.z, yaw: P.st.yaw }); if (P.hist.length > 16) P.hist.shift(); }
+    this.stepProjectiles(dt);
+    this.smokes = this.smokes.filter((s) => (s.t -= dt) > 0);
+    this.stepRound(dt);
+  }
+
+  runCmd(P, cmd) {
+    const st = P.st;
+    // Before the battle starts attackers are held at their camp; their own pages know the line too.
+    cmd.pen = this.phase === 'prep' && this.isAttacker(P) ? this.map.pen : null;
+    cmd.defend = !this.isAttacker(P) && this.phase !== 'end';
+    cmd.help = (cmd.b & BTN.build) && !st.down && this.fallen[P.team].length ? helpTarget({ x: st.x, y: st.y, z: st.z, yaw: cmd.yaw }, this.fallen[P.team], this.world) : 0;
+    const ev = stepPlayer(st, cmd, this.world, SIM_DT);
+    const sp = SPECIES[st.species];
+    if (ev.strike) this.strike(P, ev.strike);
+    if (ev.fire != null) this.fireArrow(P, ev.fire);
+    if (ev.ability) this.ability(P, ev.ability);
+    if (ev.kick) this.kick(P);
+    if (ev.jumped === 2) this.events.push(['dj', P.id]);
+    if (st.build >= 0) this.mend(P, st.build, SIM_DT);
+    if (st.help) this.help(P, st.help, SIM_DT);
+    if (ev.quit && P.alive && st.down) this.kill(P, null, 'quit');
+    if (ev.crash) this.crash(P, ev.crash);
+    if (st.chargeT > 0) this.chargeContact(P); else if (P.chargeHit.size) P.chargeHit.clear();
+  }
+
+  // A creature as it was `lag` ms ago (position and facing; the rest as it is now).
+  asSeen(Q, lag) {
+    const q = Q.st, h = Q.hist;
+    if (lag <= 0 || h.length < 2) return q.down ? { x: q.x, y: q.y, z: q.z, yaw: q.yaw, r: bodyR(q), h: q.h } : q;
+    const t = this.time * 1000 - lag;
+    let i = h.length - 1;
+    while (i > 0 && h[i - 1].t > t) i--;
+    if (t >= h[h.length - 1].t) return q.down ? { x: q.x, y: q.y, z: q.z, yaw: q.yaw, r: bodyR(q), h: q.h } : q;
+    const b = h[i], a = h[Math.max(0, i - 1)], k = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 1;
+    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: b.yaw, r: bodyR(q), h: q.h };
+  }
+
+  eye(st) { return [st.x, st.y + EYE_H, st.z]; }
+  fwd(st) { const cp = Math.cos(st.pitch); return [-Math.sin(st.yaw) * cp, Math.sin(st.pitch), -Math.cos(st.yaw) * cp]; }
+
+  // ---- melee ----
+  // kind: 1..3 the steps of a combo (3 is the heavy sweep), 4 a lunge.
+  strike(P, kind = 1) {
+    const st = P.st, sp = SPECIES[st.species], w = sp.weapon;
+    const L = lungeFor(w);
+    const c = kind === 4 ? { dmg: L.dmgMin + (L.dmgMax - L.dmgMin) * (st.lungeK || 0), arc: L.arc, range: L.range, cleave: L.cleave || 0 } : COMBO[kind - 1] || COMBO[0];
+    const range = w.range + c.range, arc = Math.min(1.5, w.arc * c.arc), cleave = (w.cleave || 1) + c.cleave;
+    const [ex, ey, ez] = this.eye(st);
+    const f = this.fwd(st);
+    const fh = Math.hypot(f[0], f[2]) || 1;
+    const hx = f[0] / fh, hz = f[2] / fh;
+    this.events.push(['sw', P.id, kind]);
+    const targets = [];
+    for (const Q of this.players.values()) {
+      if (!Q.alive || Q.team === P.team) continue;
+      const q = this.asSeen(Q, P.viewLag);
+      const dx = q.x - ex, dz = q.z - ez;
+      const d = Math.hypot(dx, dz);
+      if (d > range + q.r) continue;
+      const dy = (q.y + q.h * 0.6) - ey;
+      if (dy < -2.0 || dy > 1.6) continue;
+      const cos = d > 0.01 ? (dx * hx + dz * hz) / d : 1;
+      if (d > q.r + 0.3 && cos < Math.cos(arc)) continue;
+      // Something solid between us?
+      const len = Math.hypot(dx, dy, dz);
+      const hit = this.world.raycast(ex, ey, ez, dx / len, dy / len, dz / len, Math.max(0, len - q.r), { noTrees: false });
+      if (hit) continue;
+      targets.push([d, Q, q]);
+    }
+    targets.sort((a, b) => a[1].st.down - b[1].st.down || a[0] - b[0]); // whoever's still standing first
+    let landed = false;
+    for (const [, Q, seen] of targets.slice(0, cleave)) {
+      let dmg = w.dmg * c.dmg;
+      const q = Q.st;
+      // Backstab: attacker is behind the target.
+      const tfx = -Math.sin(seen.yaw), tfz = -Math.cos(seen.yaw);
+      const ax = st.x - seen.x, az = st.z - seen.z, al = Math.hypot(ax, az) || 1;
+      const facing = (tfx * ax + tfz * az) / al;
+      if (w.backstab && facing < -0.3 && !q.down) dmg *= w.backstab;
+      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy: kind >= 3, from: [st.x, st.z] });
+      // The heavy blow and the lunge shove whoever they catch back a little.
+      if (kind >= 3 && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
+      landed = true;
+    }
+    // Also strike whatever wood is in front of us.
+    const hit = this.world.raycast(ex, ey, ez, f[0], f[1], f[2], range + 0.4, { noTrees: true });
+    if (hit && hit.kind === 'piece') this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
+    else if (!landed && hit && hit.kind === 'terrain') this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]);
+  }
+
+  // The archer's kick: whoever's nearest in front goes back, guard or no guard, with a little harm (a guard stops that).
+  // With nobody standing in reach, it lands on someone on the ground there.
+  kick(P) {
+    const st = P.st, fx = -Math.sin(st.yaw), fz = -Math.cos(st.yaw);
+    let best = null, seen = null, bd = 1e9;
+    for (const Q of this.players.values()) {
+      if (!Q.alive || Q.team === P.team) continue;
+      const q = this.asSeen(Q, P.viewLag), dx = q.x - st.x, dz = q.z - st.z, d = Math.hypot(dx, dz), rank = d + (Q.st.down ? 100 : 0);
+      if (d > KICK.reach + q.r || Math.abs(q.y - st.y) > 1.3 || rank >= bd) continue;
+      if (d > q.r + 0.2 && (dx * fx + dz * fz) / d < Math.cos(KICK.arc)) continue;
+      const dy = q.y + q.h * 0.52 - (st.y + EYE_H), l = Math.hypot(dx, dy, dz) || 1;
+      if (this.world.raycast(st.x, st.y + EYE_H, st.z, dx / l, dy / l, dz / l, Math.max(0, l - q.r))) continue;
+      best = Q; seen = q; bd = rank;
+    }
+    this.events.push(['kick', P.id, best ? best.id : 0]);
+    if (!best) return;
+    const q = best.st;
+    if (q.down) { this.damage(best, P, KICK.downDmg, 'kick', { from: [st.x, st.z] }); return; }
+    // Straight back from the kicker; a lunge, a leap or a dash coming in is stopped short.
+    let dx = q.x - st.x, dz = q.z - st.z; const d = Math.hypot(dx, dz);
+    if (d < 0.2) { dx = fx; dz = fz; } else { dx /= d; dz /= d; }
+    q.lungeT = 0; q.dashT = 0;
+    q.vx = dx * KICK.push; q.vz = dz * KICK.push; q.vy = Math.max(q.vy, KICK.up); q.onGround = false;
+    const ax = st.x - seen.x, az = st.z - seen.z, al = Math.hypot(ax, az) || 1;
+    this.damage(best, P, KICK.dmg, 'kick', { facing: (-Math.sin(seen.yaw) * ax - Math.cos(seen.yaw) * az) / al, from: [st.x, st.z] });
+    if (q.down) { q.vx *= 0.55; q.vz *= 0.55; } // kicked off their feet: a body slides further than someone who lands standing
+  }
+
+  // o: { facing (1 = they're looking straight at where it came from; left out, it can't be guarded), head, heavy,
+  //      raw (what it takes off a guard), from [x, z] }. Returns whether it was guarded.
+  damage(Q, P, dmg, cause, o = {}) {
+    if (!Q.alive) return false;
+    const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
+    dmg = Math.round(dmg * boost);
+    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0]);
+    // On the ground: a moment's grace, then what comes may finish them.
+    if (q.down) {
+      if (this.time - Q.downAt < DOWN.grace) return false;
+      Q.downHp -= dmg;
+      hit(dmg);
+      if (Q.downHp <= 0) this.kill(Q, P, cause);
+      return false;
+    }
+    if (P) Q.lastHitBy = P.id;
+    // A guard facing the blow stops all of it, and wears down by as much.
+    if (q.blocking && sp.block && o.facing != null && o.facing > GUARD.face) {
+      const was = q.guard;
+      q.guard = Math.max(0, q.guard - Math.round((o.raw ?? dmg / boost) * boost * (cause === 'badger' ? GUARD.maul : cause === 'charge' ? GUARD.charge : 1)));
+      q.guardT = GUARD.wait;
+      hit(0, 1, 0, Math.round(was - q.guard));
+      if (q.guard <= 0) { q.guardOut = true; q.blocking = false; this.events.push(['gb', Q.id, P ? P.id : 0]); }
+      if (Q.bot) Q.bot.onHurt(P, o, true);
+      return true;
+    }
+    Q.hp -= dmg;
+    hit(dmg, 0, o.head ? 1 : 0);
+    if (Q.hp <= 0) { if (this.phase === 'live') this.fell(Q, P, cause); else this.kill(Q, P, cause); }
+    else if (Q.bot) Q.bot.onHurt(P, o, false);
+    return false;
+  }
+
+  // Knocked down: on the ground, but not out of it yet.
+  fell(Q, P, cause) {
+    const q = Q.st;
+    Q.hp = 0;
+    dropAll(q);
+    q.down = true; q.downA = 0; q.quitT = -1; q.h = DOWN.h;
+    Q.downAt = this.time; Q.downT = DOWN.time; Q.downHp = DOWN.hp; Q.revive = 0; Q.helper = 0; Q.helpAt = -9;
+    Q.stats.d++;
+    if (P && P !== Q) P.stats.k++;
+    this.events.push(['down', Q.id, P ? P.id : 0, cause, r2(q.x), r2(q.y), r2(q.z)]);
+    if (Q.bot) Q.bot.onDown();
+  }
+
+  // Time running out for those on the ground; it stands still while a friend is at work on them.
+  stepFallen(dt) {
+    if (this.phase === 'end') return;
+    for (const Q of this.players.values()) {
+      if (!Q.alive || !Q.st.down) continue;
+      if (this.time - Q.helpAt < 0.4) continue; // (a late message isn't letting go)
+      Q.helper = 0;
+      Q.revive = Math.max(0, Q.revive - dt * DOWN.undo);
+      if ((Q.downT -= dt) <= 0) this.kill(Q, null, 'bled');
+    }
+  }
+
+  help(P, id, dt) {
+    const Q = this.players.get(id);
+    if (!Q || !Q.alive || !Q.st.down || Q.team !== P.team) return;
+    Q.helpAt = this.time; Q.helper = P.id;
+    Q.revive = Math.min(1, Q.revive + dt / DOWN.revive);
+    if (Q.revive < 1) return;
+    const q = Q.st;
+    q.down = false; q.downA = 0; q.quitT = -1; q.h = BODY_H;
+    Q.hp = Math.round(SPECIES[q.species].hp * DOWN.back);
+    Q.downT = Q.downHp = Q.revive = Q.helper = 0;
+    P.stats.up++;
+    this.events.push(['up', Q.id, P.id]);
+    if (Q.bot) Q.bot.onUp();
+  }
+
+  // Out of it until they come back at their own end.
+  kill(Q, P, cause) {
+    const was = Q.st.down, left = was ? DOWN.time - Math.max(0, Q.downT) : 0;
+    dropAll(Q.st);
+    Q.alive = false; Q.hp = 0; Q.st.down = false; Q.st.h = BODY_H; Q.downT = Q.revive = Q.helper = 0;
+    // The wait runs from when they were knocked down, but leaves time to choose what to come back as.
+    Q.respawnT = was && cause !== 'swap' && cause !== 'change' ? Math.max(RESPAWN.pick, this.wait(Q) - left) : this.wait(Q);
+    // Being knocked down has counted already. Changing places before the battle starts, or after it's over, isn't a defeat.
+    if (!was) {
+      if (this.phase === 'live' || (cause !== 'swap' && cause !== 'change')) Q.stats.d++;
+      if (P && P !== Q) P.stats.k++;
+    }
+    this.events.push(['die', Q.id, P ? P.id : 0, cause, r2(Q.st.x), r2(Q.st.y), r2(Q.st.z), was ? 1 : 0]);
+  }
+
+  wait(P) { return this.phase === 'prep' ? RESPAWN.prep : this.isAttacker(P) ? RESPAWN.attack : RESPAWN.defend; }
+
+  // A player becoming another creature (P.want), or changing sides: it knocks out the one they are, and they
+  // come back after the usual wait for the side they're on now.
+  change(P, team = P.team) {
+    const side = team !== P.team;
+    if (side) {
+      P.team = team;
+      // Anything still in the air was aimed at what are now their own side.
+      this.projectiles = this.projectiles.filter((pr) => pr.owner !== P.id);
+    }
+    if (!P.alive) { if (side) P.respawnT = this.wait(P); return; }
+    // Between rounds everyone comes back afresh anyway, so only a change of side shows.
+    if (side || (this.phase !== 'end' && P.want !== P.st.species)) this.kill(P, null, side ? 'swap' : 'change');
+  }
+
+  damagePiece(id, dmg, P, x, y, z) {
+    const w = this.world;
+    if (!w.alive[id]) return;
+    w.hp[id] -= dmg;
+    this.struck.set(id, this.time);
+    if (P) P.stats.wreck += Math.min(dmg, w.hp[id] + dmg);
+    if (w.hp[id] <= 0) {
+      const gone = w.destroy(id);
+      this.brokenSince.push(...gone);
+      this.events.push(['pb', gone, r2(x), r2(y), r2(z), P ? P.id : 0]);
+    } else this.events.push(['pd', id, Math.round(w.hp[id]), r2(x), r2(y), r2(z), P ? P.id : 0]);
+  }
+
+  // ---- mending ----
+  // A defender at work on a wall: a damaged piece is made good; a broken one is raised, once it's ready and
+  // nobody (on either side) is standing where it goes.
+  mend(P, id, dt) {
+    const w = this.world, p = w.pieces[id];
+    if (w.alive[id]) { const was = w.hp[id]; w.hp[id] = Math.min(p.hp, was + MEND.heal[p.k] * (this.time - (this.struck.get(id) ?? -9) < MEND.struckFor ? MEND.struck : 1) * dt); P.stats.mend += w.hp[id] - was; }
+    else {
+      const k = Math.min(1, (this.work.get(id) || 0) + dt / MEND.raise[p.k]);
+      this.work.set(id, k);
+      if (k >= 1 && this.clearOf(id)) {
+        w.alive[id] = 1; w.hp[id] = Math.round(p.hp * MEND.back);
+        P.stats.mend += w.hp[id];
+        this.work.delete(id); this.mended.delete(id);
+        this.brokenSince = this.brokenSince.filter((b) => b !== id);
+        this.events.push(['rb', id, w.hp[id], P.id]);
+        return;
+      }
+    }
+    this.mended.add(id);
+  }
+
+  clearOf(id) {
+    const p = this.world.pieces[id];
+    for (const Q of this.players.values()) if (Q.alive && Q.st.y < p.y + p.sy && Q.st.y + Q.st.h > p.y && circleRect(Q.st.x, Q.st.z, Q.st.r + 0.02, p)) return false;
+    return true;
+  }
+
+  // ---- abilities ----
+  ability(P, id) {
+    const st = P.st;
+    this.events.push(['ab', P.id, id]);
+    if (id === 'howl') {
+      for (const Q of this.players.values()) {
+        if (!Q.alive || Q.st.down || Q.team !== P.team) continue;
+        if (Math.hypot(Q.st.x - st.x, Q.st.z - st.z) > 11) continue;
+        Q.hp = Math.min(SPECIES[Q.st.species].hp, Q.hp + 25);
+        Q.st.buffT = 6;
+      }
+    } else if (id === 'smoke') {
+      this.smokes.push({ x: st.x, y: st.y + 1, z: st.z, r: 5.5, t: 8 });
+      this.events.push(['smoke', r2(st.x), r2(st.y), r2(st.z)]);
+    } else if (id === 'keg') {
+      const f = this.fwd(st);
+      const [ex, ey, ez] = this.eye(st);
+      this.projectiles.push({ id: this.nextProj++, kind: 'keg', owner: P.id, team: P.team, x: ex + f[0] * 0.6, y: ey - 0.2, z: ez + f[2] * 0.6,
+        vx: f[0] * 13 + st.vx * 0.5, vy: f[1] * 13 + 4.5, vz: f[2] * 13 + st.vz * 0.5, fuse: 2.4, life: 6 });
+    }
+  }
+
+  chargeContact(P) {
+    const st = P.st;
+    const fx = -Math.sin(st.yaw), fz = -Math.cos(st.yaw);
+    for (const Q of this.players.values()) {
+      if (!Q.alive || Q.team === P.team || P.chargeHit.has(Q.id)) continue;
+      const dx = Q.st.x - st.x, dz = Q.st.z - st.z, d = Math.hypot(dx, dz);
+      if (d > st.r + Q.st.r + 0.35 || Math.abs(Q.st.y - st.y) > 1.4) continue;
+      if ((dx * fx + dz * fz) / (d || 1) < 0.2) continue;
+      P.chargeHit.add(Q.id);
+      const stopped = this.damage(Q, P, 22, 'charge', { facing: facingTo(Q.st, st.x, st.z), from: [st.x, st.z] });
+      // Met with a guard, a charge only shoves them back (unless it broke it).
+      if (stopped && !Q.st.guardOut) { Q.st.vx = fx * 6; Q.st.vz = fz * 6; continue; }
+      if (!Q.st.down) Q.st.stunT = Math.max(Q.st.stunT, 0.9);
+      Q.st.vx = fx * 9; Q.st.vz = fz * 9; Q.st.vy = 5;
+    }
+    const px = st.x + fx * (st.r + 0.3), pz = st.z + fz * (st.r + 0.3);
+    for (const id of this.world.boxesIn(px - 0.5, pz - 0.5, px + 0.5, pz + 0.5, [])) {
+      const p = this.world.pieces[id];
+      if (!CHARGE.light.includes(p.k) || p.y > st.y + 1.6 || p.y + p.sy < st.y + 0.3 || P.chargeHit.has('p' + id)) continue;
+      P.chargeHit.add('p' + id);
+      this.damagePiece(id, CHARGE.through, P, px, st.y + 1, pz);
+    }
+  }
+
+  // A charge ending against a wall: what it ran into takes the blow.
+  crash(P, ids) {
+    const st = P.st, x = st.x - Math.sin(st.yaw) * st.r, z = st.z - Math.cos(st.yaw) * st.r;
+    this.events.push(['crash', P.id, r2(x), r2(st.y + 0.9), r2(z)]);
+    for (const id of ids) this.damagePiece(id, CHARGE.wall, P, x, st.y + 1, z);
+  }
+
+  // ---- projectiles ----
+  fireArrow(P, charge) {
+    const st = P.st, w = SPECIES[st.species].weapon;
+    const f = this.fwd(st);
+    const [ex, ey, ez] = this.eye(st);
+    const v = w.speedMin + (w.speedMax - w.speedMin) * charge;
+    const id = this.nextProj++;
+    this.projectiles.push({ id, kind: 'arrow', owner: P.id, team: P.team, x: ex + f[0] * 0.4, y: ey + f[1] * 0.4 - 0.05, z: ez + f[2] * 0.4,
+      vx: f[0] * v, vy: f[1] * v, vz: f[2] * v, dmg: w.dmgMin + (w.dmgMax - w.dmgMin) * charge, life: 4, lag: P.viewLag });
+    this.events.push(['fire', P.id, id]);
+  }
+
+  stepProjectiles(dt) {
+    const keep = [];
+    for (const pr of this.projectiles) {
+      pr.life -= dt;
+      if (pr.kind === 'arrow') { if (this.stepArrow(pr, dt) && pr.life > 0) keep.push(pr); }
+      else if (pr.kind === 'keg') { if (this.stepKeg(pr, dt)) keep.push(pr); }
+    }
+    this.projectiles = keep;
+  }
+
+  stepArrow(pr, dt) {
+    pr.vy -= 9.8 * dt;
+    const sx = pr.vx * dt, sy = pr.vy * dt, sz = pr.vz * dt, len = Math.hypot(sx, sy, sz);
+    const dx = sx / len, dy = sy / len, dz = sz / len;
+    const wall = this.world.raycast(pr.x, pr.y, pr.z, dx, dy, dz, len, { arrow: true });
+    const maxT = wall ? wall.t : len;
+    // Players: sample along the segment.
+    const owner = this.players.get(pr.owner);
+    for (let t = 0; t <= maxT; t += 0.2) {
+      const x = pr.x + dx * t, y = pr.y + dy * t, z = pr.z + dz * t;
+      for (const Q of this.players.values()) {
+        if (!Q.alive || Q.team === pr.team) continue;
+        const q = this.asSeen(Q, pr.lag || 0);
+        if (y < q.y || y > q.y + q.h + 0.1) continue;
+        if ((x - q.x) ** 2 + (z - q.z) ** 2 > (q.r + 0.08) ** 2) continue;
+        const head = !Q.st.down && y > q.y + q.h * 0.78;
+        // Shields stop arrows from the front.
+        const tfx = -Math.sin(q.yaw), tfz = -Math.cos(q.yaw);
+        const facing = -(tfx * dx + tfz * dz) / (Math.hypot(dx, dz) || 1);
+        this.damage(Q, owner || null, pr.dmg * (head ? 1.5 : 1), 'arrow', { facing, head, raw: pr.dmg, from: [q.x - dx * 14, q.z - dz * 14] });
+        return false;
+      }
+    }
+    if (wall) {
+      const x = pr.x + dx * wall.t, y = pr.y + dy * wall.t, z = pr.z + dz * wall.t;
+      if (wall.kind === 'piece') this.damagePiece(wall.id, pr.dmg * 0.25, owner, x, y, z);
+      this.events.push(['stick', r2(x), r2(y), r2(z), Math.round(Math.atan2(dx, dz) * 1000), Math.round(Math.asin(Math.max(-1, Math.min(1, dy))) * 1000), wall.kind === 'piece' ? wall.id : -1]);
+      return false;
+    }
+    pr.x += sx; pr.y += sy; pr.z += sz;
+    return true;
+  }
+
+  stepKeg(pr, dt) {
+    pr.fuse -= dt;
+    if (pr.fuse <= 0) { this.explode(pr); return false; }
+    pr.vy -= 18 * dt;
+    const nx = pr.x + pr.vx * dt, nz = pr.z + pr.vz * dt;
+    // Bounce off boxes sideways.
+    const b = { x: nx, z: nz };
+    for (const id of this.world.boxesIn(nx - 0.3, nz - 0.3, nx + 0.3, nz + 0.3, [])) {
+      const p = this.world.pieces[id];
+      if (pr.y < p.y || pr.y > p.y + p.sy) continue;
+      if (circleRect(nx, nz, 0.3, p)) { pr.vx *= -0.35; pr.vz *= -0.35; b.x = pr.x; b.z = pr.z; break; }
+    }
+    pr.x = b.x; pr.z = b.z;
+    pr.y += pr.vy * dt;
+    const g = this.world.groundAt(pr.x, pr.z, 0.25, pr.y + 0.3);
+    if (pr.y < g + 0.3) {
+      pr.y = g + 0.3;
+      if (pr.vy < -2) pr.vy *= -0.3; else pr.vy = 0;
+      pr.vx *= 0.82; pr.vz *= 0.82;
+    }
+    return true;
+  }
+
+  explode(pr) {
+    const R = 4.8;
+    this.events.push(['boom', r2(pr.x), r2(pr.y), r2(pr.z)]);
+    const owner = this.players.get(pr.owner) || null;
+    for (const Q of this.players.values()) {
+      if (!Q.alive) continue;
+      const q = Q.st;
+      const d = Math.hypot(q.x - pr.x, q.y + 0.8 - pr.y, q.z - pr.z);
+      if (d > R) continue;
+      const k = 1 - d / R;
+      if (Q.team === pr.team && Q !== owner) continue;
+      const dmg = 92 * Math.pow(k, 0.8) * (Q === owner ? 0.3 : 1);
+      const hx = (q.x - pr.x) / (d || 1), hz = (q.z - pr.z) / (d || 1);
+      const push = this.damage(Q, owner, dmg, 'keg', { facing: facingTo(q, pr.x, pr.z), from: [pr.x, pr.z] }) ? 0.4 : 1;
+      q.vx += hx * 10 * k * push; q.vz += hz * 10 * k * push; q.vy = Math.max(q.vy, 6 * k * push);
+    }
+    for (const id of this.world.boxesIn(pr.x - R, pr.z - R, pr.x + R, pr.z + R, [])) {
+      const p = this.world.pieces[id];
+      const cx = Math.max(p.x - p.sx / 2, Math.min(pr.x, p.x + p.sx / 2));
+      const cy = Math.max(p.y, Math.min(pr.y, p.y + p.sy));
+      const cz = Math.max(p.z - p.sz / 2, Math.min(pr.z, p.z + p.sz / 2));
+      const d = Math.hypot(cx - pr.x, cy - pr.y, cz - pr.z);
+      if (d > R) continue;
+      this.damagePiece(id, 380 * (1 - d / R) + 60, owner, cx, cy, cz);
+    }
+  }
+
+  // ---- rounds ----
+  stepRound(dt) {
+    if (this.phase === 'prep' && this.phaseT <= 0) { this.phase = 'live'; this.phaseT = ROUND.live; this.events.push(['phase', 'live']); }
+    else if (this.phase === 'live') {
+      const o = this.map.objective;
+      let att = 0, def = 0;
+      const atkTeam = this.attackers();
+      const on = [];
+      for (const P of this.players.values()) {
+        if (!P.alive || P.st.down) continue;
+        if (Math.hypot(P.st.x - o.x, P.st.z - o.z) > o.r || Math.abs(P.st.y - o.y) > 2.5) continue;
+        if (P.team === atkTeam) { att++; on.push(P); } else def++;
+      }
+      if (att > 0 && def === 0) {
+        this.progress += dt * Math.min(2, 1 + 0.25 * (att - 1));
+        this.best[this.round] = Math.max(this.best[this.round], this.progress);
+        for (const P of on) P.stats.cap += dt;
+      } else if (att === 0) this.progress = Math.max(0, this.progress - dt * 0.2);
+      this.contested = att > 0 && def > 0;
+      if (this.progress >= ROUND.capture) this.endRound(ROUND.live - this.phaseT);
+      else if (this.phaseT <= 0) this.endRound(false);
+    } else if (this.phase === 'end' && this.phaseT <= 0) {
+      if (this.round === 0) this.startRound(1);
+      else if (!this.over) { this.over = true; this.room.onMatchOver(this.winner()); }
+    }
+  }
+
+  endRound(took) {
+    this.results[this.round] = took;
+    this.phase = 'end';
+    this.phaseT = this.round === 0 ? ROUND.end : ROUND.matchEnd;
+    this.events.push(['round', this.round, took === false ? -1 : Math.round(took)]);
+  }
+
+  startRound(r) {
+    this.round = r;
+    this.phase = 'prep'; this.phaseT = ROUND.prep; this.progress = 0;
+    this.world.reset();
+    this.brokenSince = []; this.work.clear(); this.mended.clear(); this.struck.clear();
+    this.projectiles = []; this.smokes = [];
+    for (const P of this.players.values()) this.spawn(P);
+    this.room.sendInit();
+  }
+
+  // Team 0 attacked in round 0, team 1 in round 1.
+  winner() {
+    const [a, b] = this.results;
+    if (a !== false && a != null && (b === false || b == null)) return 0;
+    if (b !== false && b != null && (a === false || a == null)) return 1;
+    if (a !== false && b !== false && a != null && b != null) return a < b ? 0 : b < a ? 1 : -1;
+    // Neither side took the banner: whoever got closest wins.
+    const [p0, p1] = this.best;
+    return p0 > p1 + 0.5 ? 0 : p1 > p0 + 0.5 ? 1 : -1;
+  }
+
+  // ---- network views ----
+  initFor() {
+    return { broken: this.brokenSince.slice(), damaged: this.damagedList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase };
+  }
+  damagedList() {
+    const out = [];
+    const w = this.world;
+    for (let i = 0; i < w.pieces.length; i++) if (w.alive[i] && w.hp[i] < w.pieces[i].hp) out.push([i, Math.round(w.hp[i])]);
+    return out;
+  }
+
+  snapshot() {
+    const ps = [];
+    for (const P of this.players.values()) {
+      const s = P.st;
+      if (!s) continue;
+      const sp = SPECIES[s.species];
+      let flags = (P.alive ? 1 : 0) | (s.blocking ? 2 : 0) | (s.onGround ? 4 : 0) | (s.stunT > 0 ? 8 : 0) | (s.chargeT > 0 ? 16 : 0) | (s.buffT > 0 ? 32 : 0) | (s.dashT > 0 ? 64 : 0)
+        | (s.build >= 0 && P.alive ? 1024 : 0) | (s.down && P.alive ? 2048 : 0) | (s.help && P.alive ? 4096 : 0) | (s.guardOut ? 8192 : 0) | (s.kickT >= 0 && P.alive ? 16384 : 0) | (s.lungeC >= 0 ? 128 : 0) | (s.nockT > 0 ? 256 : 0) | (s.lungeT > 0 && s.combo === 3 ? 512 : 0);
+      const row = [P.id, r2(s.x), r2(s.y), r2(s.z), Math.round(s.yaw * 1000), Math.round(s.pitch * 1000), Math.max(0, Math.round(P.hp)), flags,
+        s.swingN, SPECIES_IDS.indexOf(s.species), Math.round(s.draw * 100), P.team, Math.round(Math.hypot(s.vx, s.vz) * 10), s.combo | 0,
+        sp.block ? Math.round((s.guard / sp.block.guard) * 100) : 0];
+      // On the ground: time left and how far they've been helped up, in hundredths.
+      if (s.down && P.alive) row.push(Math.round((Math.max(0, P.downT) / DOWN.time) * 100), Math.round(P.revive * 100), P.helper);
+      ps.push(row);
+    }
+    const pr = this.projectiles.map((p) => [p.id, p.kind === 'arrow' ? 0 : 1, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), p.owner]);
+    // Repairs under way: how far a broken piece has been raised, or how whole a damaged one is again.
+    for (const id of this.mended) this.events.push(this.world.alive[id] ? ['mh', id, Math.round(this.world.hp[id])] : ['mw', id, Math.round((this.work.get(id) || 0) * 100)]);
+    this.mended.clear();
+    const ev = this.events;
+    this.events = [];
+    return {
+      t: 's', tm: Math.round(this.time * 1000), p: ps, pr, ev,
+      sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
+      g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0],
+      sb: this.tickN % 30 === 0 ? [...this.players.values()].map((P) => [P.id, P.stats.k, P.stats.d, Math.round(P.stats.wreck), Math.round(P.stats.cap), Math.round(P.stats.mend), P.stats.up]) : undefined,
+    };
+  }
+
+  selfState(id) {
+    const P = this.players.get(id);
+    if (!P || !P.st) return null;
+    const o = { ack: P.lastSeq, hp: Math.round(P.hp), alive: P.alive, respawn: Math.max(0, Math.round(P.respawnT * 10)), spawnN: P.spawnN, want: P.want };
+    for (const k of PREDICTED) o[k] = typeof P.st[k] === 'number' ? Math.round(P.st[k] * 10000) / 10000 : P.st[k];
+    return o;
+  }
+
+  scoreboard() {
+    return [...this.players.values()].map((P) => ({ id: P.id, k: P.stats.k, d: P.stats.d, w: Math.round(P.stats.wreck), c: Math.round(P.stats.cap), m: Math.round(P.stats.mend || 0), u: P.stats.up || 0 }));
+  }
+}

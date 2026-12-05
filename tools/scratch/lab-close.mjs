@@ -1,0 +1,14 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+const browser = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+p.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+await p.goto('file:///home/jake/pinewars/dist/stylelab-local.html');
+await p.waitForFunction('window.DONE');
+const out = process.argv[2];
+await p.evaluate(() => { const L = window.__lab; L.setStyle('3d'); L.camera.position.set(-1.5, 1.6, 3.6); L.controls.target.set(-1.5, 0.8, 0); });
+await p.waitForTimeout(1200);
+await p.screenshot({ path: out + '-3d.png' });
+await p.evaluate(() => { const L = window.__lab; L.setStyle('standee'); });
+await p.waitForTimeout(600);
+await p.screenshot({ path: out + '-2d.png' });
+await browser.close();

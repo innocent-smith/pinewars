@@ -1,0 +1,15 @@
+services:
+  pinewars:
+    build: ./app
+    container_name: pinewars
+    restart: unless-stopped
+    ports:
+      - "3008:3008"
+      # Direct lines for players on the home network (server/direct.js). Not forwarded by the router.
+      - "3009:3009/udp"
+    environment:
+      - PORT=3008
+      - HOME_ADDR=192.168.68.105
+      - HOME_PORT=3009
+      - PUBLIC_URL=https://pinewars.jrheaton.com
+    mem_limit: 384m

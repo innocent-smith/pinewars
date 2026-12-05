@@ -1,0 +1,14 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+const browser = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+await p.goto('http://localhost:3018/', { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading').classList.contains('gone'), null, { timeout: 120000 });
+await p.click('#btn-create');
+await p.waitForFunction(() => !document.querySelector('#lobby').hidden, null, { timeout: 15000 });
+await p.click('#seg-size button[data-size="4"]');
+await p.waitForTimeout(800);
+console.log(await p.evaluate(() => [...document.querySelectorAll('#seg-size button')].map((b) => { const cs = getComputedStyle(b); return `${b.textContent} pressed=${b.getAttribute('aria-pressed')} bg=${cs.backgroundColor} color=${cs.color} op=${cs.opacity}`; }).join('\n')));
+await p.mouse.move(10, 10);
+await p.waitForTimeout(300);
+await p.locator('.start-card').screenshot({ path: '/tmp/claude-1000/-home-jake/7b43e590-d98c-46c3-8c62-b0707f179015/scratchpad/seg.png' });
+await browser.close();

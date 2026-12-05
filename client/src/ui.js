@@ -1,0 +1,433 @@
+// Screens (title, lobby, results, menus) and the in-battle HUD.
+import { SPECIES, SPECIES_IDS, RESPAWN, KICK } from '../../shared/species.js';
+import { TEAMS } from './art/palette.js';
+import { Picker, TEAM_NAME } from './picker.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up' };
+
+export class UI {
+  constructor() {
+    this.portraits = [{}, {}]; // by side
+    this.onPick = null;
+    this.hmT = 0; this.toastT = 0; this.bannerT = 0; this.hurtT = 0;
+    this.lastHud = {};
+    this.mode = 'kbm';
+  }
+
+  setPortraits(p, team = 0) {
+    this.portraits[team] = p;
+    for (const k of [this.muster, this.swap]) if (k && k.words) k.draw();
+  }
+  pic(sp, team) { return (this.portraits[team] || {})[sp] || this.portraits[0][sp] || ''; }
+
+  show(name) {
+    document.body.dataset.screen = name;
+    $('#title').hidden = name !== 'title';
+    $('#muster').hidden = name !== 'muster';
+    $('#lobby').hidden = name !== 'lobby';
+    $('#hud').hidden = name !== 'game';
+    document.body.classList.toggle('playing', name === 'game');
+  }
+
+  img(sp, team, cls = '') { const p = this.pic(sp, team); return p ? `<img${cls ? ` class="${cls}"` : ''} src="${p}" alt="">` : ''; }
+
+  overlay(id, on) { $('#' + id).hidden = !on; }
+  anyOverlay() { return ['results', 'switch', 'pause', 'settings', 'howto', 'lost'].some((id) => !$('#' + id).hidden); }
+
+  // ---------- choosing a side and a creature ----------
+  openMuster(team, sp) {
+    const words = (role) => role === 'attack' ? { title: 'Attack first', text: 'Storm the fort and take the banner' } : { title: 'Defend first', text: 'Hold the walls until time runs out' };
+    this.muster ||= new Picker($('#mu-pick'), (s, t) => this.pic(s, t), () => this.onTap && this.onTap());
+    this.muster.show({ team, sp, attackers: 0, words });
+    this.musterBusy('');
+    this.show('muster');
+    $('#btn-mu-go').focus({ preventScroll: true });
+  }
+  musterBusy(text, err = false) {
+    $('#btn-mu-go').disabled = !!text && !err;
+    $('#btn-mu-go').textContent = text && !err ? text : 'To battle';
+    $('#mu-note').textContent = err ? text : 'Sides swap after the first round.';
+    $('#mu-note').classList.toggle('err', err);
+  }
+
+  openSwitch(room, game) {
+    const me = room.roster.find((p) => p.id === room.you), self = game.self;
+    if (!me) return false;
+    this.swap ||= new Picker($('#sw-pick'), (s, t) => this.pic(s, t), () => { this.onTap && this.onTap(); this.drawSwitch(); });
+    this.swap.team = me.team; this.swap.sp = self && !self.alive ? self.want : self ? self.species : me.sp;
+    this.drawSwitch(room, game);
+    this.overlay('switch', true);
+    $('#sw-pick .pick[aria-pressed="true"]').focus({ preventScroll: true });
+    return true;
+  }
+
+  // Kept up to date while it's open: places come and go, and so does the battle.
+  drawSwitch(room = this.swRoom, game = this.swGame) {
+    this.swRoom = room; this.swGame = game;
+    const me = room.roster.find((p) => p.id === room.you), g = game.g, self = game.self, size = room.settings.size;
+    if (!me || !g || !self) return;
+    const [round, atk, phase] = g, k = this.swap;
+    const players = [0, 1].map((t) => room.roster.filter((p) => !p.bot && p.team === t).length);
+    const over = round === 1 && phase === 'end';
+    const shut = [0, 1].map((t) => t !== me.team && (over || players[t] >= size));
+    if (shut[k.team]) k.team = me.team;
+    const words = (role, t) => {
+      const n = players[t], title = role === 'attack' ? 'Attack' : 'Defend';
+      if (t === me.team) return { title, text: `${TEAM_NAME[t]}. You're here` };
+      return { title, text: over ? TEAM_NAME[t] : n >= size ? `${TEAM_NAME[t]}. Full: ${n} of ${size} are players` : `${TEAM_NAME[t]}. ${n === 0 ? 'No players yet' : n === 1 ? '1 player' : n + ' players'}, room for ${size - n}` };
+    };
+    k.show({ attackers: atk, shut, words });
+    const side = k.team !== me.team, now = self.alive ? self.species : self.want, other = k.sp !== now;
+    const as = `a ${SPECIES[k.sp].name}`, where = k.team === atk ? 'attacking' : 'defending', secs = k.team === atk ? RESPAWN.attack : RESPAWN.defend;
+    $('#btn-sw-go').disabled = !side && !other;
+    $('#btn-sw-go').textContent = side && other ? 'Switch both' : side ? 'Switch sides' : 'Switch creature';
+    $('#sw-note').textContent = !side && !other ? "Pick a different creature or side."
+      : over ? `The battle is over. You'd be ${as} next time.`
+      : phase === 'end' ? `You'll start the next round as ${as}${side ? `, with ${TEAM_NAME[k.team]}` : ''}.`
+      : phase === 'prep' ? `The battle hasn't started, so you'll be back right away as ${as}${side ? `, ${where}` : ''}.`
+      : !self.alive ? `You'll come back as ${as}${side ? `, ${where}, in ${secs} seconds` : ''}.`
+      : `This knocks you out. You'll be back in ${secs} seconds as ${as}${side ? `, ${where}` : ''}.`;
+  }
+
+  // ---------- species cards ----------
+  speciesCards(el, selected, onPick, compact = false, team = 0) {
+    el.innerHTML = '';
+    for (const id of SPECIES_IDS) {
+      const s = SPECIES[id];
+      const b = document.createElement('button');
+      b.className = compact ? '' : 'sp-card';
+      b.dataset.sp = id;
+      b.setAttribute('aria-pressed', String(id === selected));
+      const pic = this.pic(id, team), img = pic ? `<img src="${pic}" alt="">` : '';
+      if (compact) b.innerHTML = `${img}<span>${s.name}</span>`;
+      else {
+        const hp = Math.round((s.hp / 180) * 100), spd = Math.round((s.speed / 6.6) * 100);
+        b.innerHTML = `${img}<b>${s.name}</b><span class="role">${s.role}</span><span class="blurb">${esc(s.blurb)}</span>
+          <span class="stat">Health<i style="--v:${hp}%"></i></span><span class="stat">Speed<i style="--v:${spd}%"></i></span>
+          <span class="abil"><b>${s.ability.name}:</b> ${esc(s.ability.desc)}</span>`;
+      }
+      b.addEventListener('click', () => { onPick(id); });
+      el.appendChild(b);
+    }
+  }
+
+  // ---------- lobby ----------
+  renderLobby(room, onPick) {
+    $('#room-code').textContent = room.code;
+    // Played on the home network's own address, an invite still has to work for someone who isn't there.
+    const home = /^(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(location.hostname);
+    const link = `${home ? 'https://pinewars.jrheaton.com' : location.origin}/r/${room.code}`;
+    $('#invite-link').value = link;
+    $('#btn-share').hidden = !navigator.share;
+    const me = room.roster.find((p) => p.id === room.you);
+    for (const team of [0, 1]) {
+      const ul = $(`.team[data-team="${team}"] ul`);
+      const list = room.roster.filter((p) => p.team === team);
+      ul.innerHTML = list.map((p) => `<li class="${p.id === room.you ? 'me' : ''}">${this.img(p.sp, p.team)}<span class="nm">${esc(p.name)}</span>${p.host ? '<span class="tagb">Host</span>' : ''}${p.bot ? '<span class="tagb">Bot</span>' : ''}</li>`).join('')
+        || '<li><span class="empty">Nobody yet</span></li>';
+      if (room.settings.bots && room.state === 'lobby') {
+        const n = Math.max(0, room.settings.size - list.length);
+        if (n) ul.insertAdjacentHTML('beforeend', `<li><span class="empty">+ ${n} bot${n > 1 ? 's' : ''} when the battle starts</span></li>`);
+      }
+    }
+    this.speciesCards($('#species'), me ? me.sp : 'wolf', onPick, false, me ? me.team : 0);
+    const other = me ? 1 - me.team : 1, full = room.roster.filter((p) => !p.bot && p.team === other).length >= room.settings.size;
+    $('#btn-switch').disabled = full;
+    $('#btn-switch').textContent = full ? `${TEAM_NAME[other]} is full` : 'Switch sides';
+    const host = room.host === room.you;
+    $('#host-settings').hidden = !host;
+    $('#wait-host').hidden = host;
+    const hp = room.roster.find((p) => p.id === room.host);
+    $('#host-name').textContent = hp ? hp.name : 'the host';
+    $$('#seg-size button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === room.settings.size)));
+    $$('#seg-bots button').forEach((b) => b.setAttribute('aria-pressed', String(!!+b.dataset.bots === room.settings.bots)));
+    $('#btn-start').disabled = room.state !== 'lobby';
+    $('#btn-start').textContent = room.state === 'lobby' ? 'Start the battle' : 'Battle in progress…';
+  }
+
+  // ---------- results ----------
+  showResults(over, me) {
+    if (!over || over.winner === null) return;
+    const w = over.winner;
+    $('#res-title').textContent = w === -1 ? 'A draw!' : `${TEAM_NAME[w]} wins!`;
+    const parts = over.results.map((r, i) => {
+      const atk = TEAM_NAME[i === 0 ? 0 : 1];
+      return r >= 0 ? `${atk} took the banner in ${fmtTime(r)}` : `${atk} didn't take the banner${over.best ? ` (got ${over.best[i]}% of the way)` : ''}`;
+    });
+    $('#res-sub').textContent = parts.join('. ') + '.';
+    this.fillBoard($('#res-board'), over.board.map((b) => [b.id, b.k, b.d, b.w, b.c, b.m]), new Map(over.roster.map((p) => [p.id, p])), me);
+    // Awards: who fought, wrecked and held the banner the most.
+    const who = new Map(over.roster.map((p) => [p.id, p]));
+    const best = (key) => over.board.reduce((o, b) => (b[key] > (o ? o[key] : 0) ? b : o), null);
+    const award = (title, b, what) => {
+      if (!b) return '';
+      const p = who.get(b.id); if (!p) return '';
+      return `<div class="award">${this.img(p.sp, p.team)}<div><span>${title}</span><b class="t${p.team}">${esc(p.name)}</b><small>${what(b)}</small></div></div>`;
+    };
+    $('#res-awards').innerHTML = award('Best brawler', best('k'), (b) => `${b.k} knockouts`) + award('Best wrecker', best('w'), (b) => `${b.w} wood broken`) + award('Banner bearer', best('c'), (b) => `${b.c}s on the banner`) + ((best('m')?.m || 0) > 0 ? award('Best carpenter', best('m'), (b) => `${b.m} wood mended`) : '') + ((best('u')?.u || 0) > 0 ? award('Best friend', best('u'), (b) => `${b.u} friend${b.u > 1 ? 's' : ''} got back up`) : '');
+    this.overlay('results', true);
+  }
+
+  fillBoard(table, rows, roster, me) {
+    const stats = new Map(rows.map((r) => [r[0], r]));
+    let html = '<tr><th>Name</th><th>Knockouts</th><th>Knocked out</th><th>Wrecked</th><th>Mended</th><th>On banner</th></tr>';
+    for (const team of [0, 1]) {
+      html += `<tr class="head t${team}"><td colspan="6">${TEAM_NAME[team]}</td></tr>`;
+      const people = [...roster.values()].filter((p) => p.team === team).sort((a, b) => ((stats.get(b.id) || [])[1] || 0) - ((stats.get(a.id) || [])[1] || 0));
+      for (const p of people) {
+        const s = stats.get(p.id) || [p.id, 0, 0, 0, 0, 0];
+        const pic = this.img(p.sp, p.team, 'pic');
+        html += `<tr class="t${team}${p.id === me ? ' me' : ''}"><td>${pic}${esc(p.name)}${p.bot ? ' <span class="tagb">Bot</span>' : ''}</td><td>${s[1]}</td><td>${s[2]}</td><td>${s[3]}</td><td>${s[5] || 0}</td><td>${s[4]}s</td></tr>`;
+      }
+    }
+    table.innerHTML = html;
+  }
+
+  // ---------- HUD ----------
+  spawned(sp, team) {
+    $('#dead').hidden = true; $('#down').hidden = true;
+    const s = SPECIES[sp];
+    $('#hud-portrait').src = this.pic(sp, team);
+    $('#dead-species').innerHTML = '';
+    $('#hud-species').textContent = s.name;
+    $('#hud-ab-name').textContent = s.ability.name;
+    // The first time out with each creature, a word on how it fights.
+    this.told = this.told || new Set();
+    if (!this.told.has(sp)) {
+      this.told.add(sp);
+      const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
+      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
+      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, sp === 'fox' ? 5200 : 4200), 1500);
+    }
+  }
+
+  setInputMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    $('#hud-ab-key').textContent = mode === 'pad' ? 'X' : 'E';
+    $('#down-key').textContent = mode === 'pad' ? 'A' : 'Space';
+    document.body.classList.toggle('touch', mode === 'touch');
+    $('#touch').hidden = mode !== 'touch';
+  }
+
+  helpKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Help' : 'F'; }
+  mendKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Mend' : 'F'; }
+
+  // Back in the fight: the page fades in from paper.
+  fadeIn() {
+    const f = $('#fade');
+    if (!f) return;
+    f.style.transition = 'none'; f.style.opacity = '1';
+    void f.offsetWidth;
+    f.style.transition = 'opacity .45s ease-out'; f.style.opacity = '0';
+  }
+
+  // The bow is fully drawn: flash the aiming ring.
+  drawFull() {
+    const r = $('#draw-ring');
+    r.classList.remove('full'); void r.getBoundingClientRect(); r.classList.add('full');
+  }
+
+  hitmarker(head, blocked) {
+    const h = $('#hitmarker');
+    h.classList.toggle('head', head);
+    h.classList.add('on');
+    clearTimeout(this.hmT);
+    this.hmT = setTimeout(() => h.classList.remove('on'), blocked ? 60 : 140);
+  }
+
+  hurt() {
+    const h = $('#hurt');
+    h.style.opacity = '1';
+    clearTimeout(this.hurtT);
+    this.hurtT = setTimeout(() => { h.style.opacity = '0'; }, 160);
+  }
+
+  // Point a red arc at where the blow came from (angle relative to where you're looking).
+  damageFrom(rel) {
+    const el = $('#dmgdir');
+    el.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
+    el.classList.add('on');
+    clearTimeout(this.dmgT);
+    this.dmgT = setTimeout(() => el.classList.remove('on'), 120);
+  }
+
+  killfeed(killer, victim, cause, kt, vt, mine, ks, vs) {
+    const el = document.createElement('div');
+    if (mine) el.className = 'mine';
+    const how = CAUSE[cause] || 'knocked out';
+    const pic = (sp, team) => this.img(sp, team);
+    el.innerHTML = killer && killer !== victim
+      ? `${pic(ks, kt)}<span class="t${kt}">${esc(killer)}</span><span class="how">${how}</span>${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span>`
+      : `${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span><span class="how">${cause === 'finish' ? 'is out' : ['swap', 'change', 'bled', 'quit'].includes(cause) ? how : 'is down'}</span>`;
+    const feed = $('#killfeed');
+    feed.appendChild(el);
+    while (feed.children.length > 5) feed.firstChild.remove();
+    setTimeout(() => el.remove(), 6000);
+  }
+
+  died(killer, cause, killerSp, killerTeam, attacking) {
+    $('#dead-title').textContent = 'Knocked out';
+    $('#dead-sub').innerHTML = (killer ? this.img(killerSp, killerTeam, 'by') : '') +
+      esc(cause === 'swap' ? `You're ${attacking ? 'attacking' : 'defending'} now.` : cause === 'change' ? 'Changing creature.' : cause === 'bled' ? 'Nobody reached you in time.' : cause === 'quit' ? 'You gave up.' : cause === 'finish' ? (killer ? `${killer} finished you off.` : 'Finished off.') : killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
+    $('#dead').hidden = false; $('#down').hidden = true;
+    this.deadPick = null;
+  }
+
+  // On the ground: who did it, how long there is, and what can be done.
+  knockedDown(killer, cause, killerSp, killerTeam) {
+    $('#down-sub').innerHTML = (killer ? this.img(killerSp, killerTeam, 'by') : '') + esc(killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
+    this.lastHud.downHelp = null;
+  }
+  backUp() { $('#down').hidden = true; }
+
+  guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
+  guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
+
+  toast(text, ms = 2200) {
+    const t = $('#toast');
+    t.textContent = text; t.style.opacity = '1';
+    clearTimeout(this.toastT);
+    this.toastT = setTimeout(() => { t.style.opacity = '0'; }, ms);
+  }
+
+  banner(title, sub, ms = 2800) {
+    const b = $('#banner');
+    b.querySelector('h2').textContent = title;
+    b.querySelector('p').textContent = sub || '';
+    b.hidden = false;
+    b.style.animation = 'none'; void b.offsetWidth; b.style.animation = '';
+    clearTimeout(this.bannerT);
+    this.bannerT = setTimeout(() => { b.hidden = true; }, ms);
+  }
+
+  roundOver(round, took, game) {
+    const atk = round === 0 ? 0 : 1;
+    const mine = game.myTeam() === atk;
+    if (took >= 0) this.banner(`${TEAM_NAME[atk]} took the banner!`, `In ${fmtTime(took)}.${round === 0 ? ' Swap sides!' : ''}`, 6000);
+    else this.banner(`${TEAM_NAME[1 - atk]} held Pinehold!`, round === 0 ? 'Swap sides!' : '', 6000);
+    void mine;
+  }
+
+  showBoard(on, game) {
+    $('#board').hidden = !on;
+    if (on && game) {
+      const rows = [...game.sb.entries()].map(([id, s]) => [id, s.k, s.d, s.w, s.c, s.m]);
+      this.fillBoard($('#board table'), rows, game.roster, game.me);
+    }
+  }
+
+  update(s) {
+    const L = this.lastHud;
+    const set = (sel, key, val, fn) => { if (L[key] !== val) { L[key] = val; fn($(sel), val); } };
+    const atk = s.myTeam === s.attackers;
+    set('#hud-round', 'round', s.round, (e, v) => { e.textContent = `Round ${v + 1} of 2`; });
+    set('#hud-role', 'role', atk, (e, v) => { e.textContent = v ? 'Attacking' : 'Defending'; e.className = v ? 'atk' : 'def'; });
+    const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(s.phaseT);
+    set('#hud-time', 'time', label, (e, v) => { e.textContent = v; });
+    set('#hud-cap', 'cap', Math.round(s.progress * 100), (e, v) => { e.style.width = v + '%'; e.style.background = TEAMS[s.attackers].main; });
+    const capText = s.contested ? 'Contested!' : s.progress > 0 ? `Banner ${Math.round(s.progress * 100)}%` : atk ? 'Take the banner' : 'Guard the banner';
+    set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
+    // A friend to help up, or something to mend, in front of you.
+    const m = s.mend, h = s.help;
+    set('#mend', 'mendOn', !!(m || h), (e, v) => { e.hidden = !v; document.body.classList.toggle('canmend', v); });
+    set('.tb.build', 'helpBtn', !!h, (e, v) => { e.textContent = v ? 'Help' : 'Mend'; });
+    set('#mend-key', 'mendKey', h ? this.helpKey() : this.mendKey(), (e, v) => { e.textContent = v; });
+    if (h) {
+      set('#mend-text', 'mendT', h.busy ? `Getting ${h.name} up` : `Hold to get ${h.name} up`, (e, v) => { e.textContent = v; });
+      set('#mend-bar', 'mendP', Math.round(h.pct * 100), (e, v) => { e.style.width = v + '%'; });
+      set('#mend', 'mendB', h.busy, (e, v) => { e.classList.toggle('busy', v); });
+    } else if (m) {
+      const what = m.k === 'door' ? 'gate' : 'wall';
+      const text = m.blocked ? "Someone's in the way" : m.busy ? (m.up ? `Mending the ${what}` : `Rebuilding the ${what}`) : m.up ? `Hold to mend the ${what}` : `Hold to rebuild the ${what}`;
+      set('#mend-text', 'mendT', text, (e, v) => { e.textContent = v; });
+      set('#mend-bar', 'mendP', Math.round(m.pct * 100), (e, v) => { e.style.width = v + '%'; });
+      set('#mend', 'mendB', m.busy, (e, v) => { e.classList.toggle('busy', v); });
+    }
+    // How the gate's doing.
+    const gt = s.gateUp ? (s.gate > 0.995 ? 'Gate holds' : `Gate ${Math.max(1, Math.round(s.gate * 100))}%`) : s.gateWork > 0 ? `Gate rising ${Math.round(s.gateWork * 100)}%` : 'Gate down';
+    set('#hud-gate', 'gate', gt, (e, v) => { e.textContent = v; e.className = s.gateUp ? (s.gate < 0.4 ? 'hurt' : '') : 'down'; });
+    const self = s.self, p = s.pred;
+    // On the ground.
+    const dn = s.down;
+    set('#down', 'downOn', !!dn, (e, v) => { e.hidden = !v; $('.tb.jump').textContent = v ? 'Give up' : 'Jump'; });
+    if (dn) {
+      const on = dn.by || dn.help > 0;
+      set('#down-bar', 'downB', !!on, (e, v) => { e.classList.toggle('helped', v); });
+      set('#down-left', 'downP', Math.round((on ? dn.help : dn.left) * 100), (e, v) => { e.style.width = v + '%'; });
+      set('#down-help', 'downHelp', dn.by ? `${dn.by} is getting you up` : 'A friend can get you back up', (e, v) => { e.textContent = v; });
+      set('#down-quit', 'downQ', Math.round(dn.quit * 100), (e, v) => { e.style.width = v + '%'; });
+    }
+    if (self) {
+      const max = SPECIES[self.species] ? SPECIES[self.species].hp : 100;
+      const hp = Math.max(0, self.hp);
+      set('#hud-hp', 'hp', hp, (e, v) => { e.style.width = (v / max) * 100 + '%'; e.classList.toggle('low', v / max < 0.35); });
+      set('#hud-hp-text', 'hpt', hp, (e, v) => { e.textContent = v; });
+      if (!self.alive) {
+        const t = Math.ceil(self.respawn / 10);
+        $('#dead-title').textContent = s.phase === 'end' ? 'Round over' : t > 0 ? `Back in ${t}` : 'Getting up…';
+        const want = self.want + s.myTeam;
+        if (L.deadWant !== want || !$('#dead-species').children.length) {
+          L.deadWant = want;
+          this.speciesCards($('#dead-species'), self.want, (sp) => this.onPick && this.onPick(sp), true, s.myTeam);
+        }
+      }
+    }
+    if (p) {
+      const ab = SPECIES[p.species].ability;
+      // One that can be used several times running shows how many are left, and isn't out until they're all gone.
+      const many = ab.uses > 1;
+      const k = p.cd > 0 && !(many && p.uses > 0) ? p.cd / ab.cd : 0;
+      set('#hud-ab-uses', 'abN', many ? p.uses : -1, (e, v) => {
+        const pips = v < 0 ? '' : Array.from({ length: ab.uses }, (_, i) => `<b class="${i < v ? '' : 'spent'}"></b>`).join('');
+        e.innerHTML = pips; $('#touch-uses').innerHTML = pips;
+        // One coming back while others were still ready.
+        if (v > (L.abWas ?? 0) && L.abWas > 0 && this.onReady) this.onReady();
+        L.abWas = v;
+      });
+      set('#hud-ab-uses', 'abNext', many && p.cd > 0 ? Math.round((1 - p.cd / ab.cd) * 20) : -1, (e, v) => {
+        for (const el of [e, $('#touch-uses')]) el.style.setProperty('--next', v < 0 ? '100%' : v * 5 + '%');
+      });
+      set('.tb.ability', 'tbcd', Math.round(k * 50), (e, v) => { e.style.setProperty('--cd', v * 2 + '%'); e.classList.toggle('out', v > 0); });
+      set('#hud-ab-cd', 'abcd', Math.round(k * 100), (e, v) => {
+        const was = e.parentElement.classList.contains('ready');
+        e.style.height = v + '%'; e.parentElement.classList.toggle('ready', v === 0);
+        // The skill coming back: a pulse and a soft chime.
+        if (v === 0 && !was && this.onReady) { e.parentElement.classList.remove('pulse'); void e.parentElement.offsetWidth; e.parentElement.classList.add('pulse'); this.onReady(); }
+      });
+      set('#hud-buff', 'buff', p.buffT > 0, (e, v) => { e.hidden = !v; });
+      // The guard: what's left of it, and whether it's out until it comes back.
+      const bl = SPECIES[p.species].block;
+      const kicks = !!SPECIES[p.species].kick;
+      set('#hud-guard', 'gShow', !!bl || kicks, (e, v) => { e.style.display = v ? '' : 'none'; });
+      set('.tb.block', 'kickBtn', kicks, (e, v) => { e.textContent = v ? 'Kick' : 'Block'; $('#hud-guard').classList.toggle('kick', v); });
+      // The Fox kicks instead: the bar is how soon it can again.
+      if (kicks) {
+        set('#hud-guard-fill', 'gk', Math.round((1 - p.kickCd / KICK.cd) * 100), (e, v) => { e.style.width = v + '%'; });
+        set('#hud-guard', 'gOut', 'kick', (e) => { e.classList.remove('out'); $('#guard-aim').classList.remove('out'); $('#hud-guard-text').textContent = 'Kick'; });
+      }
+      if (bl) {
+        const k = Math.round((p.guard / bl.guard) * 100);
+        set('#hud-guard-fill', 'gk', k, (e, v) => { e.style.width = v + '%'; $('#guard-aim i').style.width = v + '%'; });
+        set('#hud-guard', 'gOut', p.guardOut, (e, v) => { e.classList.toggle('out', v); $('#guard-aim').classList.toggle('out', v); $('#hud-guard-text').textContent = v ? 'Broken' : 'Block'; });
+      }
+      set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5), (e, v) => { e.classList.toggle('on', v); });
+      const w = SPECIES[p.species].weapon;
+      const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
+      set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });
+      // The bow: whether there's an arrow on the string, and a bar that fills while the next is fetched.
+      const bow = w.kind === 'bow';
+      set('#hud-quiver', 'qshow', bow, (e, v) => { e.hidden = !v; });
+      if (bow) {
+        const busy = p.nockT > 0;
+        set('#hud-q-fill', 'qf', busy ? Math.round((1 - p.nockT / w.nock) * 50) : 0, (e, v) => { e.style.width = v * 2 + '%'; });
+        set('#hud-q-label', 'ql', busy ? 'Reloading' : 'Arrow ready', (e, v) => { e.textContent = v; e.parentElement.classList.toggle('busy', busy); });
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+// Where attackers get into the fort in bot-only rounds, and what state the openings are in.
+const root = process.argv[2], N = +(process.argv[3] || 24); const { Game } = await import(root + '/server/game.js'); const { Bot, pickSpecies } = await import(root + '/server/bot.js'); const noop = () => {};
+if (process.argv[4] === 'nomend') Bot.prototype.mend = () => false;
+const where = {}; let gateDown = 0, on = 0, gateFirst = 0, gn = 0, dmgBy = {}, broke = {};
+for (let seed = 1; seed <= N; seed++) { let s = seed * 7919; Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const g = new Game(new Proxy({}, { get: () => noop })); let id = 1; for (const team of [0, 1]) for (let i = 0; i < 6; i++) g.addPlayer({ id: id++, name: 'b', team, species: pickSpecies(team === 0), bot: true });
+  const doors = g.world.pieces.filter((p) => p.k === 'door'); const F = g.map.fort, prev = new Map(); let gf = null;
+  const od = g.damagePiece.bind(g); g.damagePiece = (pid, d, P, x, y, z) => { const p = g.world.pieces[pid], was = g.world.alive[pid]; od(pid, d, P, x, y, z); if (P && P.team === 0 && (p.wall || p.k === 'log' || p.k === 'door') && was && !g.world.alive[pid]) { const k = P.st.species; dmgBy[k] = (dmgBy[k] || 0) + 1; const seg = p.k === 'door' ? 'gate' : Math.abs(p.z - F.z1) < .1 ? 'south wall' : Math.abs(p.z - F.z0) < .1 ? 'north wall' : 'side walls'; broke[seg] = (broke[seg] || 0) + 1; } };
+  for (let t = 0; t < 320 * 30 && g.round === 0 && g.phase !== 'end'; t++) { g.step(); g.events = [];
+    if (g.phase === 'live') { on++; if (doors.some((p) => !g.world.alive[p.id])) { gateDown++; if (gf == null) gf = 300 - g.phaseT; } }
+    for (const P of g.players.values()) if (P.team === 0 && P.st) { const x = P.st.x, z = P.st.z, inn = x > F.x0 && x < F.x1 && z > F.z0 && z < F.z1; const q = prev.get(P.id); if (q && P.alive && q.n === P.spawnN && inn && !q.inn) { const w = q.z >= F.z1 ? (Math.abs(x) < 2.6 ? 'gate' : 'south wall') : q.z <= F.z0 ? (Math.abs(x) < 1.6 ? 'sally port' : 'north wall') : 'side walls'; where[w] = (where[w] || 0) + 1; } prev.set(P.id, { inn, x, z, n: P.spawnN }); } }
+  if (gf != null) { gateFirst += gf; gn++; } }
+console.log(root.includes('/base') ? 'BEFORE' : 'NOW', process.argv[4] || '', 'entries per round', JSON.stringify(Object.fromEntries(Object.entries(where).map(([k, v]) => [k, +(v / N).toFixed(1)]))), `gate open ${(100 * gateDown / on).toFixed(0)}% of the round, first at ${(gateFirst / gn).toFixed(0)}s`, 'pieces broken per round', JSON.stringify(Object.fromEntries(Object.entries(broke).map(([k, v]) => [k, +(v / N).toFixed(1)]))), 'by', JSON.stringify(dmgBy));

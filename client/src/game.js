@@ -1,0 +1,891 @@
+// The match as seen from one player: predicts your own movement, interpolates everyone else,
+// and turns server events into sounds, effects and HUD feedback.
+import { World } from '../../shared/physics.js';
+import { MAP } from './map-instance.js';
+import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
+import { SPECIES, SPECIES_IDS, EYE_H, DOWN, swingDef } from '../../shared/species.js';
+import { play, setListener, voice, setMuffle, setOccluder, setRush } from './audio.js';
+import { KINDS } from '../../shared/map.js';
+import { groundHeight } from '../../shared/terrain.js';
+import { newClock, onSnap, pick } from './interp.js';
+import { STEP_FEEL } from './render/renderer.js';
+// How far a step carries each of them, and how the view goes with it: up and down, side to side, and tipping.
+const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35 };
+const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006] };
+import { LOOKS } from './art/palette.js';
+
+const SWING_SOUND = { wolf: 'swing', badger: 'heavySwing', hare: 'swingLight', mole: 'pickSwing' };
+const HIT_SOUND = { badger: 'hitHeavy', fox: 'hitArrow', hare: 'hitKnife', mole: 'hitPick' };
+// What each weapon sounds like on a timber wall, and on each kind of guard.
+const WALL_SOUND = { wolf: 'chop', hare: 'chop', badger: 'knockHeavy', mole: 'knock' };
+const GUARD_SOUND = { wolf: 'clang', badger: 'tock', hare: 'ting', mole: 'tock' };
+const ARMOURED = new Set(['wolf', 'badger']);
+const GUARD_PITCH = { wolf: 1, badger: 0.8, hare: 1.5, mole: 0.95 };
+const MAT_HIT = { stone: 'stoneHit', straw: 'strawHit', wood: 'knock' };
+const MAT_BREAK = { stone: 'crumble', straw: 'rustleBreak', wood: 'crack' };
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+export class ClientGame {
+  constructor({ renderer, world, net, input, hud }) {
+    this.r = renderer; this.world = world; this.net = net; this.input = input; this.hud = hud;
+    // Sounds from behind a wall or over the brow of the hill come through muffled.
+    setOccluder((L, p) => {
+      const tx = p[0] - L.x, ty = p[1] + 0.5 - L.y, tz = p[2] - L.z, d = Math.hypot(tx, ty, tz);
+      if (d < 2.5) return 0;
+      return this.world.raycast(L.x, L.y, L.z, tx / d, ty / d, tz / d, d - 1.3, { noTrees: true }) ? 1 : 0;
+    });
+    this.me = null; this.roster = new Map();
+    this.pred = null; this.pending = []; this.seq = 0; this.acc = 0; this.sendBuf = [];
+    this.prev = null; this.smooth = { x: 0, y: 0, z: 0 };
+    this.yaw = Math.PI; this.pitch = 0;
+    this.snaps = []; this.clock = newClock();
+    this.self = null; this.spawnN = 0;
+    this.g = null; this.gAt = 0;
+    this.sb = new Map();
+    this.deathAt = null; this.killer = null;
+    this.stepAcc = 0; this.moving = 0;
+    this.stride = 0; this.dip = { x: 0, v: 0 }; this.push = { f: 0, s: 0 }; this.vlf = 0; this.vls = 0;
+    this.fallen = []; this.tp = 0; // friends on the ground, and how far the view has drawn back to show me on it
+    this.active = false;
+    this.lastHurt = 0;
+    this.newStat();
+  }
+
+  // A move as the server will run it. Attackers are held at their camp until the battle starts; a move made
+  // now reaches the server about a round trip after the last news, so the line lifts that much early.
+  cmd(c) {
+    const g = this.g, cmd = cmdOf(c);
+    const atk = g && this.myTeam() === g[1];
+    cmd.pen = atk && g[2] === 'prep' && g[3] / 10 - (c[0] - (this.self ? this.self.ack : c[0])) * SIM_DT > 0 ? this.world.map.pen : null;
+    cmd.defend = !!g && !atk && g[2] !== 'end';
+    cmd.help = (cmd.b & BTN.build) && this.pred && this.fallen.length ? helpTarget({ x: this.pred.x, y: this.pred.y, z: this.pred.z, yaw: cmd.yaw }, this.fallen, this.world) : 0;
+    return cmd;
+  }
+
+  // How the game is running, for the server's log: frame rate, waits for news, time others stood still.
+  newStat() { this.stat = { at: performance.now(), frames: 0, slow: 0, worst: 0, gap: 0, gaps: 0, still: 0, fix: 0 }; }
+  report(late) {
+    const s = this.stat, secs = (performance.now() - s.at) / 1000;
+    this.newStat();
+    if (secs < 5 || document.hidden) return;
+    this.net.send({ t: 'stat', fps: s.frames / secs, slow: s.slow, worst: s.worst, gap: s.gap, gaps: s.gaps, still: s.still, fix: s.fix, late, ...this.r.shape() });
+  }
+
+  setRoster(list, me) {
+    this.me = me;
+    this.roster = new Map(list.map((p) => [p.id, p]));
+  }
+
+  // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
+  init(msg) {
+    const w = this.world;
+    w.reset();
+    for (const id of msg.broken || []) { w.alive[id] = 0; w.hp[id] = 0; }
+    for (const [id, hp] of msg.damaged || []) w.hp[id] = hp;
+    this.r.pieces.syncAll(msg.work || []);
+    this.r.ribbons.reset(msg.attackers, msg.phase !== 'prep');
+    this.r.resetSupports();
+    this.r.checkSupports(true);
+    this.r.setDefenders(1 - msg.attackers);
+    // The room code picks the weather, so everyone in a room sees the same sky.
+    const code = this.roomCode || '';
+    let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    this.r.setWeather(['fair', 'fair', 'mist', 'drizzle', 'fair'][h % 5]);
+    // Round one in the afternoon, round two at dusk (eased in during the swap).
+    this.r.setTimeOfDay(msg.round === 1 ? 0.9 : 0, msg.round === 0);
+    this.r.setCapture(0);
+    this.r.cheer = null;
+    this.pred = null; this.pending = []; this.snaps = []; this.clock = newClock();
+    if (!this.active) { this.newStat(); this.snapAt = this.frameAt = 0; }
+    this.active = true;
+  }
+
+  stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
+
+  // ---------- network in ----------
+  onSnapshot(s) {
+    const now = performance.now();
+    const st = this.stat;
+    if (this.snapAt) { const gap = now - this.snapAt; if (gap > st.gap) st.gap = gap; if (gap > 200) st.gaps++; }
+    this.snapAt = now;
+    onSnap(this.clock, s.tm, now);
+    const players = new Map();
+    for (const p of s.p) players.set(p[0], p);
+    this.snaps.push({ tm: s.tm, players });
+    if (this.snaps.length > 60) this.snaps.shift();
+    // Your own arrows are already in the air on screen: learn the server's numbers for them first.
+    for (const e of s.ev) if (e[0] === 'fire' && e[1] === this.me) this.r.fx.nameArrow(e[2]);
+    if (s.pr) this.r.fx.setProjectiles(s.pr, (id) => this.r.bowOf(id));
+    if (s.sb) for (const [id, k, d, w, c, m, u] of s.sb) this.sb.set(id, { k, d, w, c, m, u });
+    const prevG = this.g;
+    this.g = s.g; this.gAt = now;
+    if (prevG && prevG[0] !== s.g[0]) this.r.setDefenders(1 - s.g[1]);
+    const mine = this.myTeam();
+    this.fallen = s.p.filter((p) => (p[7] & 2049) === 2049 && p[11] === mine && p[0] !== this.me).map((p) => ({ id: p[0], x: p[1] / 100, y: p[2] / 100, z: p[3] / 100, left: p[15] / 100, help: p[16] / 100, by: p[17] }));
+    this.meRow = players.get(this.me);
+    this.reconcile(s.me);
+    for (const e of s.ev) this.event(e);
+  }
+
+  reconcile(me) {
+    if (!me) return;
+    this.self = me;
+    if (!me.alive) {
+      if (this.pred) { this.deathAt = { x: this.pred.x, y: this.pred.y, z: this.pred.z, yaw: this.yaw }; this.setDown(false); setMuffle(true); document.body.classList.add('ko'); }
+      this.pred = null; this.pending = [];
+      return;
+    }
+    if (!this.pred || me.spawnN !== this.spawnN) {
+      this.spawnN = me.spawnN;
+      this.pred = newPlayerState(me.species, me.x, me.y, me.z, 0);
+      for (const k of PREDICTED) this.pred[k] = me[k];
+      this.pending = []; this.tp = 0; this.setDown(!!me.down);
+      // Face the fort (attackers) or the yard (defenders) on spawn.
+      const atk = this.g && this.myTeam() === this.g[1];
+      this.yaw = atk ? 0 : Math.PI; this.pitch = 0;
+      this.prev = { x: me.x, y: me.y, z: me.z };
+      this.smooth = { x: 0, y: 0, z: 0 };
+      this.deathAt = null; this.deathLook = null;
+      if (!me.down) setMuffle(false); document.body.classList.remove('ko');
+      this.hud.fadeIn();
+      this.r.setViewmodel(me.species, this.myTeam());
+      this.hud.spawned(me.species, this.myTeam());
+      play('spawn', null, 0.7);
+      return;
+    }
+    const p = this.pred;
+    const bx = p.x, by = p.y, bz = p.z;
+    for (const k of PREDICTED) p[k] = me[k];
+    this.setDown(!!me.down);
+    this.pending = this.pending.filter((c) => c[0] > me.ack);
+    for (const c of this.pending) stepPlayer(p, this.cmd(c), this.world, SIM_DT);
+    const ex = bx - p.x, ey = by - p.y, ez = bz - p.z;
+    if (Math.hypot(ex, ey, ez) > 0.3) this.stat.fix++;
+    // The step being drawn runs from prev to here, so both ends move by the correction; smooth then bleeds
+    // the whole of it away. (Moving only this end made the view twitch and twitch back.)
+    if (this.prev) { this.prev.x -= ex; this.prev.y -= ey; this.prev.z -= ez; }
+    if (Math.hypot(ex, ey, ez) > 2.5) this.smooth = { x: 0, y: 0, z: 0 };
+    else { this.smooth.x += ex; this.smooth.y += ey; this.smooth.z += ez; }
+  }
+
+  // On the ground, or back up.
+  setDown(on) {
+    if (!!this.isDown === on) return;
+    this.isDown = on; this.r.selfDown = on;
+    document.body.classList.toggle('down', on);
+    setMuffle(on);
+    if (!on) this.dip = { x: 0, v: 0 };
+  }
+
+  // Hand-inked speed lines round the edge of the view while dashing or charging.
+  speedLines(on) {
+    const el = this.slEl || (this.slEl = document.getElementById('speedlines'));
+    if (!el) return;
+    if (on && !this.slDrawn) {
+      this.slDrawn = true;
+      el.width = 960; el.height = 540;
+      const x = el.getContext('2d');
+      x.strokeStyle = 'rgba(42,29,21,0.55)'; x.lineCap = 'round';
+      for (let i = 0; i < 70; i++) {
+        // From an inner ellipse (clear middle) out past the screen edge.
+        const a = Math.random() * Math.PI * 2, r0 = 0.62 + Math.random() * 0.15, r1 = r0 + 0.25 + Math.random() * 0.4;
+        x.lineWidth = 1.2 + Math.random() * 2.6;
+        x.beginPath(); x.moveTo(480 + Math.cos(a) * r0 * 480, 270 + Math.sin(a) * r0 * 270); x.lineTo(480 + Math.cos(a) * r1 * 480, 270 + Math.sin(a) * r1 * 270); x.stroke();
+      }
+    }
+    el.style.opacity = on ? '1' : '0';
+  }
+
+  // My blow landed on something solid: freeze the weapon a beat and jolt the view.
+  feelImpact(stop, shake) {
+    if (!this.pred || SPECIES[this.pred.species].weapon.kind !== 'melee') return;
+    this.r.viewmodel.hitStop(this.r.t, stop); this.r.fx.shake(shake); this.kickBy(0.01, 0, -1.5); this.input.rumble(0.35, 0.5, 70);
+  }
+
+  // A leaping overhead blow coming down: dust, a thump and a shake for anyone close. (Called for your own
+  // as you predict it, and for others from the server.)
+  leapSlam(id = this.me) {
+    if (id == null || (id !== this.me && !SPECIES[this.speciesOf(id)]?.weapon.leap)) return;
+    const mine = id === this.me;
+    if (mine && !this.pred) return;
+    const av = mine ? null : this.r.avatars.get(id);
+    if (!mine && !av) return;
+    const x = mine ? this.pred.x : av.group.position.x, z = mine ? this.pred.z : av.group.position.z, yaw = mine ? this.yaw : av.lastYaw || 0;
+    const px = x - Math.sin(yaw) * 1.3, pz = z - Math.cos(yaw) * 1.3, py = mine ? this.pred.y : av.group.position.y;
+    for (let i = 0; i < 6; i++) this.r.fx.dust(px + (Math.random() - 0.5) * 0.9, py, pz + (Math.random() - 0.5) * 0.9, 0.4);
+    play('thump', mine ? null : [px, py, pz], mine ? 0.8 : 0.9);
+    const d = this.r.camera.position.distanceTo({ x: px, y: py, z: pz });
+    if (d < 8) this.r.fx.shake(mine ? 0.35 : 0.3 * (1 - d / 8));
+  }
+
+  // A charge coming up short against a wall.
+  crashFeel(x, y, z, mine) {
+    play('thump', mine ? null : [x, y + 0.9, z], 1, 0.8); play('knock', mine ? null : [x, y + 0.9, z], 1, 0.7);
+    for (let i = 0; i < 5; i++) this.r.fx.dust(x + (Math.random() - 0.5), y, z + (Math.random() - 0.5), 0.4);
+    if (mine) { this.kickBy(0.06, (Math.random() - 0.5) * 0.06, -5); this.r.fx.shake(0.6); this.input.rumble(1, 0.5, 200); }
+    else { const d = this.r.camera.position.distanceTo({ x, y, z }); if (d < 9) this.r.fx.shake(0.35 * (1 - d / 9)); }
+  }
+
+  // The whoosh of a blow: the heavy third strike is deeper and longer, the lunge a rushing thrust.
+  swingSound(sp, kind, pos, vol) {
+    const base = SWING_SOUND[sp] || 'swing';
+    if (kind === 3) { play(sp === 'badger' ? 'heavySwing' : base, pos, vol * 1.15, 0.78); play('heavySwing', pos, vol * 0.5, 1.2); }
+    else if (kind === 4) { play(base, pos, vol, 0.9); play('dash', pos, vol * 0.6, 1.1); }
+    else play(base, pos, vol, kind === 2 ? 1.08 : 1);
+  }
+
+  // A weapon swinging behind a turn: a loose spring that overshoots a touch and settles.
+  settle(o, dt) {
+    const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+    for (let i = 0; i < n; i++) { o.vx += (-150 * o.x - 15 * o.vx) * h; o.vy += (-150 * o.y - 15 * o.vy) * h; o.x += o.vx * h; o.y += o.vy * h; }
+  }
+
+  // One stride drives everything that goes with walking: the view, the paws and the footfalls.
+  strideOn(dt) {
+    const p = this.pred;
+    const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+    for (let i = 0; i < n; i++) { this.dip.v += (-170 * this.dip.x - 17 * this.dip.v) * h; this.dip.x += this.dip.v * h; }
+    this.dip.x = Math.max(-0.2, Math.min(0.06, this.dip.x));
+    if (!p || p.down) { this.moving = 0; this.push = { f: 0, s: 0 }; return; }
+    const sp = p.species, top = SPECIES[sp].speed, hs = Math.hypot(p.vx, p.vz), on = p.onGround && hs > 0.6 && !(p.dashT > 0);
+    this.moving += ((on ? Math.min(1, 0.35 + 0.65 * (hs / top)) : 0) - this.moving) * Math.min(1, dt * 9);
+    const was = this.stride;
+    if (on) this.stride += (Math.PI * Math.min(hs, top * 1.6) * dt) / STEP_LEN[sp];
+    if (on && Math.floor(was / Math.PI) !== Math.floor(this.stride / Math.PI)) {
+      const sf = STEP_FEEL[sp] || STEP_FEEL.wolf;
+      play(this.r.stepSound(p.x, p.y, p.z), null, 0.5 * sf[0], sf[1] * (0.95 + Math.random() * 0.1));
+      this.printSide = -(this.printSide || 1); this.r.stepPrint(p.x, p.y, p.z, this.yaw, this.printSide, sp);
+      if ((sp === 'wolf' || sp === 'badger') && Math.random() < 0.5) play('jingle', null, 0.2, 0.92 + Math.random() * 0.16);
+    }
+    // Starting, stopping and strafing: what you carry is a moment behind.
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), vf = -p.vx * sy - p.vz * cy, vs = p.vx * cy - p.vz * sy, k = Math.min(1, dt * 7);
+    this.vlf += (vf - this.vlf) * k; this.vls += (vs - this.vls) * k;
+    const cl = (v) => Math.max(-1, Math.min(1, v));
+    const want = { f: cl((vf - this.vlf) / 4), s: cl((vs - this.vls) / 4) + cl(vs / top) * 0.3 };
+    this.push.f += (want.f - this.push.f) * Math.min(1, dt * 12); this.push.s += (want.s - this.push.s) * Math.min(1, dt * 12);
+  }
+
+  kickYaw(v) { this.kickBy(0, 0, 0); this.kick.yaw = (this.kick.yaw || 0) + v; }
+  kickBy(pitch, roll, fov) { const k = this.kick || (this.kick = { pitch: 0, roll: 0, fov: 0 }); k.pitch += pitch; k.roll += roll; k.fov += fov; }
+
+  speciesOf(id) {
+    const last = this.snaps[this.snaps.length - 1];
+    const p = last && last.players.get(id);
+    return p ? SPECIES_IDS[p[9]] : (this.roster.get(id) || {}).sp;
+  }
+
+  // Which side I'm on: as of the last news of the battle, so it changes at the same moment as everything else in it.
+  myTeam() {
+    const s = this.snaps && this.snaps[this.snaps.length - 1], p = s && s.players.get(this.me);
+    if (p) return p[11];
+    const r = this.roster.get(this.me);
+    return r ? r.team : 0;
+  }
+
+  posOf(id) {
+    if (id === this.me && this.pred) return [this.pred.x, this.pred.y + 1, this.pred.z];
+    const last = this.snaps[this.snaps.length - 1];
+    const p = last && last.players.get(id);
+    return p ? [p[1] / 100, p[2] / 100 + 1, p[3] / 100] : null;
+  }
+  nameOf(id) { const r = this.roster.get(id); return r ? r.name : 'Someone'; }
+
+  event(e) {
+    const fx = this.r.fx;
+    const me = this.me;
+    switch (e[0]) {
+      case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
+      case 'fire': if (e[1] !== me) play('twang', this.posOf(e[1])); break;
+      case 'hit': {
+        const [, att, tgt, dmg, blocked, head, heavy, worn, kicked] = e; // (a kick has its own sound and look, below)
+        const pos = this.posOf(tgt);
+        if (att !== me && !kicked) this.r.holdAvatar(att, blocked ? 0.07 : heavy || dmg > 40 ? 0.08 : 0.05);
+        if (blocked) {
+          this.r.guardAvatar(tgt);
+          play(GUARD_SOUND[this.speciesOf(tgt)] || 'clang', pos, 1, (worn || 0) > 45 ? 0.84 : null);
+          if ((worn || 0) > 45) play('knockHeavy', pos, 0.45);
+          if (this.speciesOf(att) === 'fox' && !kicked) play('thunk', pos, 0.9);
+          if (tgt === me && this.pred) {
+            // I parried: sparks right in front of me.
+            const c = this.r.camera.position, f = { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
+            fx.starBurst(c.x + f.x * 0.9, c.y - 0.25, c.z + f.z * 0.9, 6, true, 2.5);
+            const w = Math.min(1.6, 0.6 + (worn || 0) / 60);
+            this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(0.5, 0.2, 90);
+            this.r.viewmodel.jolt(this.r.t);
+            this.hud.guardHit();
+          } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word('clang', pos[0], pos[1] + 0.6, pos[2], 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], 5, true, 3.5); }
+        }
+        else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
+          if (pos) { fx.puff(pos[0], pos[1], pos[2], { size: 0.35, grow: 0.9, life: 0.5 }); fx.starBurst(pos[0], pos[1] + 0.4, pos[2], dmg > 40 ? 6 : 3); if (!kicked && (att === me || tgt === me || Math.random() < 0.35)) fx.word('thwack', pos[0], pos[1] + 0.7, pos[2], 0.6); } if (!kicked) { play(heavy ? 'hitHeavy' : HIT_SOUND[this.speciesOf(att)] || 'hit', pos); if (ARMOURED.has(this.speciesOf(tgt))) play('jingle', pos, 1.2, 0.85); } this.r.hurtAvatar(tgt, this.posOf(att)); if (this.speciesOf(att) === 'fox' && !kicked) this.r.arrowInto(tgt, this.posOf(att));
+          if (pos) { const ap = this.posOf(att); let dx = 0, dz = 0; if (ap) { const d = Math.hypot(pos[0] - ap[0], pos[2] - ap[2]) || 1; dx = (pos[0] - ap[0]) / d; dz = (pos[2] - ap[2]) / d; } fx.fur(pos[0], pos[1] + 0.2, pos[2], (LOOKS[this.speciesOf(tgt)] || LOOKS.wolf).fur, dmg > 40 ? 5 : 3, dx, dz); } if (tgt !== me && Math.random() < 0.75) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
+        if (att === me && tgt !== me) {
+          this.hud.hitmarker(!!head, !!blocked); play(head ? 'headshot' : 'hitmark', null, 0.8);
+          this.r.showHealth(tgt);
+          if (!blocked) this.input.rumble(0.2, 0.6, dmg > 40 ? 120 : 60);
+          if (!blocked && SPECIES[this.pred?.species || 'wolf'].weapon.kind === 'melee') { this.r.viewmodel.hitStop(this.r.t, heavy || dmg > 40 ? 0.1 : 0.06); this.kickBy(0, 0, heavy ? -4 : -2.5); fx.shake(heavy || dmg > 40 ? 0.4 : 0.15); }
+        }
+        if (tgt === me && !blocked) {
+          const from = att ? this.posOf(att) : null;
+          let side = 0;
+          if (from && this.pred) {
+            const ang = Math.atan2(from[0] - this.pred.x, from[2] - this.pred.z);
+            side = Math.sin(ang - (this.yaw + Math.PI));
+            this.hud.damageFrom(ang - (this.yaw + Math.PI));
+          }
+          this.kickBy(0.035 + Math.min(0.05, dmg / 1500), side * 0.04, 1.5);
+          this.r.viewmodel.flinch(this.r.t, 0.5 + Math.min(0.9, dmg / 50), side); this.dip.v -= Math.min(0.9, 0.25 + dmg / 70);
+          this.input.rumble(0.7, 0.3, 140);
+          this.hud.hurt(dmg, from, this); play('hurt', null, 0.9); fx.shake(0.25);
+        }
+        break;
+      }
+      case 'kick': { // an archer's kick landing (or not)
+        const [, id, tgt] = e, pos = this.posOf(id);
+        if (!tgt) break;
+        const at = this.posOf(tgt);
+        play('kickHit', tgt === me || id === me ? null : at, 1);
+        if (at) { fx.starBurst(at[0], at[1] - 0.1, at[2], 4, true, 3); fx.word('thud', at[0], at[1] + 0.6, at[2], 0.7); for (let i = 0; i < 3; i++) fx.dust(at[0] + (Math.random() - 0.5) * 0.6, at[1] - 1, at[2] + (Math.random() - 0.5) * 0.6, 0.3); }
+        this.r.hurtAvatar(tgt, pos);
+        if (id === me) { this.hud.hitmarker(false, true); this.kickBy(-0.012, 0, -2); fx.shake(0.2); this.input.rumble(0.4, 0.5, 90); }
+        if (tgt === me && this.pred) {
+          if (pos) { const ang = Math.atan2(pos[0] - this.pred.x, pos[2] - this.pred.z); this.hud.damageFrom(ang - (this.yaw + Math.PI)); }
+          this.kickBy(0.06, (Math.random() - 0.5) * 0.05, 4); fx.shake(0.35); this.input.rumble(0.7, 0.4, 160);
+        }
+        break;
+      }
+      case 'crash': if (e[1] !== me) this.crashFeel(e[2] / 100, e[3] / 100 - 0.9, e[4] / 100, false); break;
+      case 'gb': { // a guard worn right down
+        const pos = this.posOf(e[1]);
+        play('guardBreak', e[1] === me ? null : pos, e[1] === me ? 0.9 : 1);
+        if (e[1] === me) { this.hud.guardBroke(); this.kickBy(0.04, 0.03, 3); fx.shake(0.35); this.input.rumble(0.9, 0.4, 220); }
+        else if (pos) { fx.word('krak', pos[0], pos[1] + 0.7, pos[2], 0.6); fx.starBurst(pos[0], pos[1] + 0.2, pos[2], 7, true, 4); if (e[2] === me) this.hud.toast(`You broke ${this.nameOf(e[1])}'s block`); }
+        break;
+      }
+      case 'down': { // knocked to the ground, but not out of it
+        const [, victim, killer, cause] = e;
+        const x = e[4] / 100, y = e[5] / 100, z = e[6] / 100, mine = victim === me;
+        if (mine && this.pred) { const av = this.r.avatar(me, this.pred.species, this.myTeam(), this.nameOf(me), true); av.group.position.set(x, y, z); av.lastYaw = this.yaw; this.tp = 0; this.kickBy(0.12, (Math.random() - 0.5) * 0.3, 6); fx.shake(0.6); this.input.rumble(1, 0.7, 300); }
+        this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
+        for (let i = 0; i < 4; i++) fx.dust(x + (Math.random() - 0.5) * 0.9, y, z + (Math.random() - 0.5) * 0.9, 0.35);
+        fx.word('oof', x, y + 1.4, z, 0.8);
+        play('knockout', [x, y, z], 0.8); setTimeout(() => { if (this.active) play('thump', [x, y, z], 0.7); }, 330);
+        voice(this.speciesOf(victim), 'die', mine ? null : [x, y, z], victim);
+        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, mine || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+        if (mine) { this.killer = killer; this.hud.knockedDown(killer && killer !== me ? this.nameOf(killer) : null, cause, killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team); }
+        if (killer === me && !mine) { this.hud.toast(`You knocked down ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
+        break;
+      }
+      case 'up': { // a friend got them back on their feet
+        const [, id, helper] = e, pos = this.posOf(id);
+        play('gotUp', id === me || helper === me ? null : pos, 0.9);
+        if (pos) { fx.puff(pos[0], pos[1] - 0.4, pos[2], { size: 0.5, grow: 1.4, life: 0.6 }); voice(this.speciesOf(id), 'attack', id === me ? null : pos, id); }
+        if (id === me) { this.hud.toast(`${this.nameOf(helper)} got you back up`); this.input.rumble(0.3, 0.5, 120); this.hud.backUp(); }
+        else if (helper === me) { this.hud.toast(`You got ${this.nameOf(id)} back up`); this.input.rumble(0.3, 0.4, 100); }
+        break;
+      }
+      case 'die': {
+        const [, victim, killer, cause] = e;
+        const x = e[4] / 100, y = e[5] / 100, z = e[6] / 100;
+        if (e[7]) { // out from the ground
+          fx.puff(x, y + 0.4, z, { size: 0.7, grow: 1.6, life: 0.8 });
+          play('knockout', [x, y, z], 0.5, 0.8);
+          this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause === 'bled' || cause === 'quit' || cause === 'swap' || cause === 'change' ? cause : 'finish', this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+          if (victim === me) { if (killer) this.killer = killer; this.hud.died(killer && killer !== me ? this.nameOf(killer) : null, cause === 'swap' || cause === 'change' || cause === 'quit' || cause === 'bled' ? cause : 'finish', killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team, this.myTeam() === this.g?.[1]); }
+          else if (killer === me) this.hud.toast(`${this.nameOf(victim)} is out`);
+          break;
+        }
+        this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
+        fx.puff(x, y + 0.6, z, { size: 0.9, grow: 2, life: 1 });
+        fx.word('oof', x, y + 1.6, z, 0.8);
+        play('knockout', [x, y, z], 0.8);
+        voice(this.speciesOf(victim), 'die', victim === me ? null : [x, y, z], victim);
+        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+        if (victim === me) { this.killer = killer; this.hud.died(killer && killer !== me ? this.nameOf(killer) : null, cause, killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team, this.myTeam() === this.g?.[1]); }
+        if (killer === me && victim !== me) { this.hud.toast(`You knocked out ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
+        break;
+      }
+      case 'pd': {
+        const [, id, hp] = e;
+        const was = this.world.hp[id] / this.world.pieces[id].hp;
+        this.world.hp[id] = hp;
+        // A badly hurt timber groans, so you can hear a wall about to give.
+        if (was > 0.35 && hp / this.world.pieces[id].hp <= 0.35 && KINDS[this.world.pieces[id].k].mat === 'wood') play('groan', [e[3] / 100, e[4] / 100, e[5] / 100], 0.8);
+        this.r.pieces.hit(id);
+        const x = e[3] / 100, y = e[4] / 100, z = e[5] / 100;
+        fx.splinters(x, y, z, this.r.pieces.colorOf(id), 3, 3, 0.12);
+        if (e[6] === me) this.feelImpact(0.05, 0.12);
+        const mat = KINDS[this.world.pieces[id].k].mat, by = this.speciesOf(e[6]);
+        play(mat === 'wood' && WALL_SOUND[by] || MAT_HIT[mat] || 'knock', [x, y, z], mat === 'wood' && by === 'badger' ? 1.1 : 1, by === 'hare' ? 1.25 : null);
+        break;
+      }
+      case 'pb': {
+        const [, ids] = e;
+        const x = e[2] / 100, y = e[3] / 100, z = e[4] / 100;
+        for (const id of ids) {
+          if (!this.world.alive[id]) continue;
+          this.world.alive[id] = 0; this.world.hp[id] = 0;
+          const p = this.world.pieces[id];
+          const vol = p.sx * p.sy * p.sz;
+          fx.splinters(p.x, p.y + p.sy * 0.5, p.z, this.r.pieces.colorOf(id), Math.min(10, 3 + Math.ceil(vol * 2)), 4, Math.min(0.35, 0.12 + vol * 0.05));
+          // A puff where it snapped (low, so it doesn't hide the piece toppling over).
+          fx.puff(p.x, p.y + Math.min(p.sy * 0.4, 0.6), p.z, { size: 0.6, grow: 1.7, life: 0.9 });
+          this.r.pieces.fall(id, x, z);
+          this.r.pieces.refresh(id);
+        }
+        fx.word('krak', x, y + 0.8, z, 0.9);
+        if (ids.some((id) => this.world.pieces[id].k === 'door')) {
+          const atk = this.myTeam() === this.g?.[1];
+          this.hud.toast(atk ? 'The gate is down!' : `The gate is down! ${this.hud.mendKey()} rebuilds it`); play('alarm', [0, this.world.map.fort.floor + 3, this.world.map.fort.z1], atk ? 0.5 : 1);
+        }
+        if (e[5] === me) this.feelImpact(0.08, 0.3);
+        play(MAT_BREAK[KINDS[this.world.pieces[ids[0]].k].mat] || 'crack', [x, y, z]);
+        // A whole section coming down rumbles, and you feel it if you're close.
+        if (ids.length >= 4) {
+          play('collapse', [x, y, z], Math.min(1.3, 0.5 + ids.length * 0.06));
+          const me2 = this.pred;
+          if (me2) { const k = Math.max(0, 1 - Math.hypot(me2.x - x, me2.z - z) / 22) * Math.min(1, ids.length / 10); if (k > 0) { fx.shake(k * 0.45); if (k > 0.25) this.input.rumble(k * 0.6, k * 0.3, 300); } }
+        }
+        fx.unstick(ids);
+        this.r.checkSupports();
+        break;
+      }
+      case 'mw': // a broken wall being raised
+      case 'mh': { // a damaged one being made good
+        const id = e[1], p = this.world.pieces[id];
+        if (e[0] === 'mw') { if (this.world.alive[id]) break; this.r.pieces.setWork(id, e[2] / 100); }
+        else { if (!this.world.alive[id]) break; this.world.hp[id] = e[2]; this.r.pieces.refresh(id); }
+        // Hammering, a few blows a second whoever's doing it.
+        const now = performance.now();
+        if (this.pred && this.pred.build === id) break; // my own blows sound as my mallet lands (see hammerBlow)
+        if (now - ((this.hammerAt ||= new Map()).get(id) || 0) > 300) {
+          this.hammerAt.set(id, now);
+          const y = p.y + p.sy * (e[0] === 'mw' ? 0.12 + 0.6 * (e[2] / 100) : 0.45);
+          play('hammer', [p.x, y, p.z], 0.8);
+          fx.splinters(p.x, y, p.z, this.r.pieces.colorOf(id), 2, 2, 0.08);
+        }
+        break;
+      }
+      case 'rb': { // back up
+        const id = e[1], p = this.world.pieces[id];
+        this.world.alive[id] = 1; this.world.hp[id] = e[2];
+        this.r.pieces.raise(id);
+        fx.puff(p.x, p.y + 0.3, p.z, { size: 0.5, grow: 1.5, life: 0.7, vy: 0.4 });
+        fx.splinters(p.x, p.y + p.sy * 0.6, p.z, this.r.pieces.colorOf(id), 4, 2.5, 0.1);
+        play('raised', [p.x, p.y + 1, p.z], p.k === 'door' ? 1.2 : 0.9);
+        if (p.k === 'door') this.hud.toast(this.myTeam() === this.g?.[1] ? 'The gate is back up' : e[3] === me ? 'You put the gate back up' : 'The gate is back up');
+        break;
+      }
+      case 'ab': {
+        const [, id, ab] = e;
+        const pos = this.posOf(id);
+        if (!pos) break;
+        if (ab !== 'howl') voice(this.speciesOf(id), 'cry', id === me ? null : pos, id);
+        this.r.abilityAvatar(id, ab);
+        if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
+        if (ab === 'dash' && id !== me) play('dash', pos);
+        if (ab === 'charge' && id !== me) play('charge', pos);
+        if (ab === 'keg') play('fuse', pos);
+        break;
+      }
+      case 'smoke': fx.smoke(e[1] / 100, e[2] / 100, e[3] / 100); play('smoke', [e[1] / 100, e[2] / 100, e[3] / 100]); break;
+      case 'boom': {
+        const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100;
+        fx.explosion(x, y, z); play('boom', [x, y, z], 1.4);
+        const near = this.world.map.trees.map((t) => [t, Math.hypot(t.x - x, t.z - z)]).filter(([, d]) => d < 24).sort((a, b) => a[1] - b[1]).slice(0, 3);
+        near.forEach(([t], i) => { fx.birds(t.x, t.y + 3.5 * t.s, t.z, x, z, 3 + Math.floor(Math.random() * 3)); if (i === 0) play('flutter', [t.x, t.y + 4, t.z], 0.9); });
+        const p = this.pred || this.deathAt;
+        if (p) { const k = Math.max(0, 1 - Math.hypot(p.x - x, p.z - z) / 25); fx.shake(k); if (k > 0.2) this.input.rumble(k, k, 250); }
+        break;
+      }
+      case 'stick': fx.stickArrow(e[1] / 100, e[2] / 100, e[3] / 100, e[4] / 1000, e[5] / 1000, e[6] ?? -1); play('thunk', [e[1] / 100, e[2] / 100, e[3] / 100], 0.7); break;
+      case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
+      case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
+      case 'phase': if (e[1] === 'live') { play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons(); const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`); } break;
+      case 'round': {
+        this.hud.roundOver(e[1], e[2], this);
+        const atk = e[1] === 0 ? 0 : 1, atkWon = e[2] >= 0;
+        const weWon = (this.myTeam() === atk) === atkWon;
+        play(weWon ? 'cheer' : 'lose', null, 0.9);
+        // Everyone standing about celebrates or slumps until the next round.
+        this.r.cheer = { team: atkWon ? atk : 1 - atk, at: this.r.t };
+        this.roar((a) => a.team === this.r.cheer.team, 0.15, 2.4);
+        if (atkWon) { const o = this.world.map.objective; fx.leafBurst(o.x, o.y + 6, o.z, 50); }
+        break;
+      }
+    }
+  }
+
+  // Everyone (that `who` picks) calls out, one after another over a second or two.
+  roar(who, from, over) {
+    for (const [id, a] of this.r.avatars) {
+      if (!who(a)) continue;
+      setTimeout(() => { if (!this.active || a.deadAt >= 0 || !a.group.visible) return; const p = a.group.position; voice(a.sp, 'cry', [p.x, p.y + 1, p.z], id); }, (from + Math.random() * over) * 1000);
+    }
+  }
+
+  // My mallet coming down on the wall: heard, seen and felt as it lands.
+  hammerBlow() {
+    const vm = this.r.viewmodel, id = this.pred ? this.pred.build : -1;
+    if (id < 0 || !(vm.buildK > 0.5)) { this.blowN = null; return; }
+    const n = Math.floor((this.r.t - vm.buildFrom) * 2.9 + 0.3); // lands at 0.7 of each stroke
+    if (this.blowN == null) { this.blowN = n; return; }
+    if (n === this.blowN) return;
+    this.blowN = n;
+    const p = this.world.pieces[id], up = this.world.alive[id], c = this.r.camera.position;
+    const x = Math.max(p.x - p.sx / 2, Math.min(p.x + p.sx / 2, c.x - Math.sin(this.yaw) * 1.4)), z = Math.max(p.z - p.sz / 2, Math.min(p.z + p.sz / 2, c.z - Math.cos(this.yaw) * 1.4));
+    const y = Math.min(c.y - 0.1, p.y + p.sy * (up ? 0.7 : 0.2 + 0.7 * (this.r.pieces.work.get(id) || 0)));
+    play('hammer', [x, y, z], 0.9, 0.95 + Math.random() * 0.12);
+    this.r.fx.splinters(x, y, z, this.r.pieces.colorOf(id), 2, 2, 0.07);
+    if (up) this.r.pieces.hit(id);
+    this.kickBy(0.008, 0, -0.5); this.input.rumble(0.25, 0.15, 45);
+  }
+
+  // The ribbons round the camp part, front first, with a ripple of snaps.
+  snapRibbons() {
+    const R = this.r.ribbons;
+    if (!R.snap()) return;
+    const P = this.world.map.pen;
+    for (let i = 0; i < 5; i++) {
+      const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.5, x = P.x + Math.sin(a) * P.r, z = P.z - Math.cos(a) * P.r;
+      setTimeout(() => { if (this.active) play('ribbon', [x, groundHeight(x, z) + 1, z], 1); }, i * 45);
+    }
+  }
+
+  // Draw your arrow leaving the bow now; the server's account of it arrives a moment later.
+  looseArrow(charge) {
+    const p = this.pred, w = SPECIES[p.species].weapon, cam = this.r.camera, at = this.r.viewmodel.arrowPoint();
+    if (!at) return;
+    const cp = Math.cos(this.pitch), f = [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
+    const v = w.speedMin + (w.speedMax - w.speedMin) * charge;
+    // The paws are drawn with their own lens, so scale to land on the same spot of the screen.
+    const k = Math.tan((cam.fov * Math.PI) / 360) / Math.tan((this.r.vmCam.fov * Math.PI) / 360);
+    at.x *= k; at.y *= k;
+    cam.updateMatrixWorld();
+    cam.localToWorld(at);
+    this.r.fx.arrowHit ||= (x, y, z, dx, dy, dz, len) => {
+      const wall = this.world.raycast(x, y, z, dx, dy, dz, len);
+      let best = wall ? wall.t : null;
+      const mine = this.myTeam();
+      for (const a of this.r.avatars.values()) {
+        if (a.team === mine || !a.group.visible) continue;
+        const g = a.group.position, ax = g.x - x, az = g.z - z, dd = dx * dx + dz * dz || 1e-6;
+        const t = Math.max(0, Math.min(best ?? len, (ax * dx + az * dz) / dd));
+        const h = y + dy * t - g.y;
+        if (h > 0 && h < (a.downAt >= 0 ? 0.8 : 1.7) && Math.hypot(x + dx * t - g.x, z + dz * t - g.z) < 0.5) best = t;
+      }
+      return best;
+    };
+    this.r.fx.launchArrow(at, p.x + f[0] * 0.4, p.y + EYE_H + f[1] * 0.4 - 0.05, p.z + f[2] * 0.4, f[0] * v, f[1] * v, f[2] * v);
+  }
+
+  // ---------- per frame ----------
+  frame(dt) {
+    if (!this.active) return;
+    { const n = performance.now(), ms = n - (this.frameAt || n), s = this.stat; this.frameAt = n; s.frames++; if (ms > 50) s.slow++; if (ms > s.worst) s.worst = ms; }
+    const inp = this.input.sample(dt);
+    // Controller and touch aim slows a little while the crosshair is on an enemy.
+    let friction = 1;
+    if (this.pred && this.input.mode !== 'kbm') {
+      const cam = this.r.camera, myTeam = this.myTeam();
+      const fx = -Math.sin(this.yaw) * Math.cos(this.pitch), fy = Math.sin(this.pitch), fz = -Math.cos(this.yaw) * Math.cos(this.pitch);
+      for (const a of this.r.avatars.values()) {
+        if (a.team === myTeam || !a.group.visible || a.downAt >= 0) continue;
+        const dx = a.group.position.x - cam.position.x, dy = a.group.position.y + 0.9 - cam.position.y, dz = a.group.position.z - cam.position.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > 35 || d < 0.5) continue;
+        const cos = (dx * fx + dy * fy + dz * fz) / d;
+        if (cos > Math.cos(Math.max(0.035, 0.5 / d))) { friction = 0.55; break; }
+      }
+    }
+    if (this.pred && this.pred.down) friction *= 0.8;
+    this.yaw += inp.dyaw * friction;
+    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + inp.dpitch * friction));
+    // The weapon trails behind quick turns, then catches up.
+    const sw = this.vmSway || (this.vmSway = { x: 0, y: 0, vx: 0, vy: 0 });
+    sw.x = Math.max(-0.09, Math.min(0.09, sw.x + inp.dyaw * friction * 0.3)); sw.y = Math.max(-0.07, Math.min(0.07, sw.y - inp.dpitch * friction * 0.3));
+    this.settle(sw, dt);
+    this.r.viewmodel.sway = { x: sw.x * 0.8, y: sw.y * 0.8 };
+    const b = (inp.attack ? BTN.attack : 0) | (inp.block ? BTN.block : 0) | (inp.jump ? BTN.jump : 0) | (inp.ability ? BTN.ability : 0) | (inp.build ? BTN.build : 0);
+    this.lastMx = inp.mx;
+
+    // Fixed-step prediction of our own creature.
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= SIM_DT && steps < 5) {
+      this.acc -= SIM_DT; steps++;
+      if (!this.pred) continue;
+      const c = [++this.seq, +inp.mx.toFixed(3), +inp.mz.toFixed(3), +this.yaw.toFixed(4), +this.pitch.toFixed(4), b, this.spawnN];
+      this.prev = { x: this.pred.x, y: this.pred.y, z: this.pred.z };
+      const wasDraw = this.pred.draw, wasLunge = this.pred.lungeC, wasNock = this.pred.nockT, wasVy = this.pred.vy;
+      const wasBlock = this.pred.blocking, ev = stepPlayer(this.pred, this.cmd(c), this.world, SIM_DT);
+      if (this.pred.blocking && !wasBlock) play('guardUp', null, 0.8, GUARD_PITCH[this.pred.species]);
+      this.pending.push(c); this.sendBuf.push(c);
+      if (this.pending.length > 90) this.pending.shift();
+      const sp = this.pred.species;
+      if (ev.strike) {
+        this.swingSound(sp, ev.strike, null, 0.7);
+        if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
+        // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
+        // The view goes with the blow a little.
+        if (ev.strike <= 3 && SPECIES[sp].weapon.kind === 'melee') this.kickYaw((ev.strike === 2 ? -1 : 1) * (ev.strike === 3 ? 0.03 : sp === 'hare' ? 0.006 : 0.013));
+        if (ev.strike === 3) { this.kickBy(0.02, 0, -2); this.input.rumble(0.25, 0.3, 60); }
+        if (ev.strike === 4) { this.input.rumble(0.3, 0.4, 70); if (SPECIES[sp].weapon.leap) { this.leapSlam(); this.kickBy(0.035, 0, -3); } }
+      }
+      if (wasLunge < 0 && this.pred.lungeC >= 0) play('creak', null, 0.5, 1.6);
+      if (ev.lunge != null) this.kickBy(-0.015, 0, 6 + ev.lunge * 4);
+      if (ev.kicked) { play('swing', null, 0.45, 1.25); voice(sp, 'attack', null, this.me); this.input.rumble(0.15, 0.2, 50); }
+      if (ev.kick) this.kickBy(-0.02, 0, 2.5);
+      // Fetching the next arrow: a rustle as the paw reaches the quiver, the arrow sliding out, and the click onto the string.
+      if (wasNock > 0) {
+        const n = SPECIES[sp].weapon.nock, by = (u) => wasNock > n * (1 - u) && this.pred.nockT <= n * (1 - u);
+        if (by(0.3)) play('rustleBreak', null, 0.22, 1.6);
+        if (by(0.5)) play('arrowOut', null, 0.5);
+        if (ev.nocked) { play('nock', null, 0.6); this.input.rumble(0.05, 0.15, 30); }
+      }
+      if (wasDraw <= 0 && this.pred.draw > 0) play('creak', null, 0.8);
+      const wdraw = SPECIES[sp].weapon.draw;
+      if (wdraw && wasDraw < wdraw && this.pred.draw >= wdraw) { play('hitmark', null, 0.6, 1.4); this.hud.drawFull(); this.input.rumble(0.1, 0.3, 40); }
+      if (ev.fire != null) { play('twang'); this.looseArrow(ev.fire); }
+      if (ev.jumped) play(ev.jumped === 2 ? 'boing' : 'jump');
+      if (ev.leapt) play('jump', null, 0.8, 0.8);
+      // Knees: a push as you leave the ground, and they give as you land, the more the harder.
+      if (ev.landed) { play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
+      if (ev.jumped || ev.leapt) this.dip.v += 0.45;
+      if (ev.ability) this.r.viewmodel.gesture(ev.ability, this.r.t);
+      if (ev.ability === 'howl') this.kickBy(0.03, 0, -2);
+      if (ev.ability === 'keg' || ev.ability === 'smoke') { this.kickBy(-0.02, 0, -1.5); this.input.rumble(0.15, 0.25, 60); }
+      if (ev.ability === 'dash') { play('dash', null, 1, 1.16 - 0.16 * this.pred.uses); this.kickBy(-0.012, 0, 5); this.input.rumble(0.15, 0.3, 60); }
+      if (ev.ability === 'charge') play('charge');
+      if (ev.crash) this.crashFeel(this.pred.x, this.pred.y, this.pred.z, true);
+      if (this.pred.down) { this.stepAcc += Math.hypot(this.pred.vx, this.pred.vz) * SIM_DT; if (this.stepAcc > 0.75) { this.stepAcc = 0; play('drag', null, 0.5); } }
+    }
+    if (this.acc > SIM_DT * 5) this.acc = 0;
+    // Send every step: a swing or a step reaches the server up to 33 ms sooner than batching pairs.
+    // The last couple go along again, in case the message carrying them was lost (a direct line doesn't resend).
+    if (this.sendBuf.length >= 1) { this.net.send({ t: 'in', c: [...(this.sentBuf || []), ...this.sendBuf], v: this.clock.pt == null ? undefined : Math.round(this.clock.pt) }); this.sentBuf = [...(this.sentBuf || []), ...this.sendBuf].slice(-2); this.sendBuf = []; }
+
+    // Bleed off reconciliation error a bit each frame.
+    const k = Math.exp(-dt * 12);
+    this.smooth.x *= k; this.smooth.y *= k; this.smooth.z *= k;
+
+    this.strideOn(dt);
+    this.drawOthers();
+    this.placeCamera(dt);
+    this.updateHud();
+    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25;
+    if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
+    if (this.pred) {
+      this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
+      this.r.viewmodel.cheer = this.r.cheer ? (this.myTeam() === this.r.cheer.team ? 1 : -1) : 0;
+      this.r.animateViewmodel(this.pred, this.moving, dt);
+      this.hammerBlow();
+    }
+    this.r.render(dt, showVm);
+  }
+
+  drawOthers() {
+    if (!this.snaps.length) return;
+    const now = performance.now(), dt = Math.min(0.25, (now - (this.drawnAt || now)) / 1000);
+    this.drawnAt = now;
+    const was = this.clock.pt;
+    const { a, b, k } = pick(this.clock, this.snaps, now, dt);
+    if (was != null && dt > 0 && this.clock.pt - was < dt * 200) this.stat.still += dt * 1000;
+    const myTeam = this.myTeam();
+    const seen = new Set();
+    for (const [id, pb] of b.players) {
+      const pa = a.players.get(id) || pb;
+      // A respawn or a teleport isn't movement: don't slide across the map.
+      const t = Math.hypot(pb[1] - pa[1], pb[3] - pa[3]) > 400 ? 1 : k;
+      const isMe = id === this.me;
+      if (isMe && this.pred) {
+        // On the ground (and while the view draws in again) I see myself, where I've predicted I am.
+        if (this.pred.down || this.tp > 0.35) { seen.add(id); this.drawMe(); } else this.r.dropAvatar(id);
+        continue;
+      }
+      seen.add(id);
+      const sp = SPECIES_IDS[pb[9]] || 'wolf';
+      const info = this.roster.get(id);
+      const av = this.r.avatar(id, sp, pb[11], info ? info.name : '', pb[11] === myTeam);
+      const flags = pb[7];
+      const alive = !!(flags & 1);
+      // Don't slide corpses back to spawn: freeze on the last living pose.
+      this.r.poseAvatar(av, {
+        x: lerp(pa[1], pb[1], t) / 100, y: lerp(pa[2], pb[2], t) / 100, z: lerp(pa[3], pb[3], t) / 100,
+        yaw: lerpAngle(pa[4] / 1000, pb[4] / 1000, t), pitch: lerp(pa[5], pb[5], t) / 1000, speed: pb[12] / 10, swingN: pb[8], combo: pb[13] | 0, draw: pb[10] / 100 / (SPECIES[sp].weapon.draw || 1),
+        lungeC: !!(flags & 128), nocking: !!(flags & 256), lunging: !!(flags & 512), building: !!(flags & 1024), down: !!(flags & 2048), helping: !!(flags & 4096), guardOut: !!(flags & 8192), kicking: !!(flags & 16384), guard: SPECIES[sp].block ? (pb[14] ?? 100) / 100 : null,
+        blocking: !!(flags & 2), stunned: !!(flags & 8), charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
+        hpFrac: Math.max(0, Math.min(1, pb[6] / (SPECIES[sp].hp || 100))),
+      });
+    }
+    for (const [id, av] of [...this.r.avatars]) {
+      if (seen.has(id)) continue;
+      // Someone who's left (a bot making way, say) goes in a puff.
+      if (av.deadAt < 0 && av.group.visible) { const q = av.group.position; this.r.fx.puff(q.x, q.y + 0.8, q.z, { size: 0.9, grow: 1.8, life: 0.8 }); }
+      this.r.dropAvatar(id);
+    }
+  }
+
+  drawMe() {
+    const p = this.pred, pv = this.prev || p, a = Math.min(1, this.acc / SIM_DT);
+    const av = this.r.avatar(this.me, p.species, this.myTeam(), this.nameOf(this.me), true);
+    // The body comes round after the view rather than spinning with it.
+    const want = this.yaw, was = av.faceYaw ?? want, turn = Math.atan2(Math.sin(want - was), Math.cos(want - was));
+    av.faceYaw = was + Math.max(-0.05, Math.min(0.05, turn * 0.08));
+    this.r.poseAvatar(av, {
+      x: lerp(pv.x, p.x, a) + this.smooth.x, y: lerp(pv.y, p.y, a) + this.smooth.y, z: lerp(pv.z, p.z, a) + this.smooth.z,
+      yaw: p.down ? av.faceYaw : this.yaw, pitch: 0, speed: Math.hypot(p.vx, p.vz), swingN: p.swingN, combo: 0, draw: 0, down: p.down, downA: p.downA, air: !p.onGround, alive: true, enemy: false, showTag: false,
+    });
+  }
+
+  placeCamera(dt) {
+    const cam = this.r.camera;
+    const fx = this.r.fx;
+    const M = this.motion ?? 1;
+    const shake = fx.shakeAmt * M;
+    if (this.pred) {
+      const a = Math.min(1, this.acc / SIM_DT);
+      const p = this.pred, pv = this.prev || p;
+      const x = lerp(pv.x, p.x, a) + this.smooth.x, y = lerp(pv.y, p.y, a) + this.smooth.y, z = lerp(pv.z, p.z, a) + this.smooth.z;
+      // Lowest as each foot comes down, and over whichever it is.
+      const F = BOB[p.species] || BOB.wolf, bob = -Math.cos(this.stride * 2) * F[0] * this.moving * M, over = Math.sin(this.stride) * F[1] * this.moving * M;
+      const dip = this.dip.x * (M > 0.5 ? 1 : 0.4);
+      cam.position.set(x + Math.cos(this.yaw) * over, y + EYE_H + bob + dip, z - Math.sin(this.yaw) * over);
+      // Knocked down, the view draws back and up to show you on the ground, and comes in again as you're got up.
+      this.tp = Math.max(0, Math.min(1, this.tp + (p.down ? dt / 0.6 : -dt / 0.45)));
+      const tp = this.tp * this.tp * (3 - 2 * this.tp), tpPitch = Math.max(-1.1, Math.min(-0.16, this.pitch - 0.42));
+      const viewPitch = lerp(this.pitch, tpPitch, tp);
+      if (tp > 0) {
+        const cp = Math.cos(viewPitch), bx = Math.sin(this.yaw) * cp, by = -Math.sin(viewPitch), bz = Math.cos(this.yaw) * cp, oy = y + 0.35;
+        const hit = this.world.raycast(x, oy, z, bx, by, bz, 3.5, {});
+        let far = Math.max(0.5, (hit ? hit.t : 3.5) - 0.3);
+        // Not from inside, or behind, a bush.
+        for (const [qx, qz, size] of this.r.bushSpots) {
+          const ax = qx - x, az = qz - z, along = (ax * bx + az * bz) / cp;
+          if (along < 0.4 || along > 4.5 || Math.abs(ax * bz - az * bx) / cp > size || (along / cp) * by + 0.35 > size * 1.3) continue;
+          far = Math.max(0.9, Math.min(far, (along - size) / cp));
+        }
+        this.tpFar = this.tpFar == null ? far : this.tpFar + (far - this.tpFar) * Math.min(1, dt * (far < this.tpFar ? 20 : 4));
+        cam.position.x = lerp(cam.position.x, x + bx * this.tpFar, tp);
+        cam.position.z = lerp(cam.position.z, z + bz * this.tpFar, tp);
+        cam.position.y = Math.max(lerp(cam.position.y, oy + by * this.tpFar, tp), groundHeight(cam.position.x, cam.position.z) + 0.25);
+      } else this.tpFar = null;
+      // Feel: kicks from being hit, a roll into strafes and swings, punches to the field of view.
+      const k = this.kick || (this.kick = { pitch: 0, roll: 0, fov: 0 });
+      const decay = Math.exp(-dt * 9);
+      k.pitch *= decay; k.roll *= decay; k.fov *= Math.exp(-dt * 7); k.yaw = (k.yaw || 0) * Math.exp(-dt * 8);
+      const strafe = this.lastMx || 0;
+      this.roll = (this.roll || 0) + ((-strafe * 0.018) - (this.roll || 0)) * Math.min(1, dt * 6);
+      let swingRoll = 0;
+      const w = SPECIES[p.species].weapon;
+      if (w.kind === 'melee' && p.swing >= 0 && p.combo < 3) {
+        // The view rolls with the blow: one way for the forehand, the other for the backhand, and
+        // further for the heavy sweep.
+        const dir = p.combo === 1 ? -1 : 1, wu = swingDef(w, p.combo).windup, amt = p.combo === 2 ? 0.05 : 0.022;
+        const u = p.swing < wu ? -0.4 * (p.swing / wu) : Math.max(0, 1 - (p.swing - wu) / (p.combo === 2 ? 0.4 : 0.25));
+        swingRoll = dir * amt * u;
+      }
+      const walkRoll = -Math.sin(this.stride) * F[2] * this.moving * M;
+      cam.rotation.set(viewPitch + k.pitch * M + (dip * 0.22 - this.push.f * 0.006) * M + (Math.random() - 0.5) * shake * 0.04, this.yaw + k.yaw * M + (Math.random() - 0.5) * shake * 0.04, (this.roll + k.roll + swingRoll) * M + walkRoll, 'YXZ');
+      // Fox zooms as the string comes back; a dash or charge widens the view.
+      const drawK = w.kind === 'bow' ? Math.min(1, p.draw / w.draw) : 0;
+      const set = this.fovBase || 78, base = this.r.viewFov(set);
+      let want = base - drawK * 20 * (base / set);
+      if (p.dashT > 0) want += 10 * M;
+      if (p.chargeT > 0) want += 7 * M;
+      cam.fov += (want + k.fov * M - cam.fov) * Math.min(1, dt * 10);
+      this.speedLines((p.dashT > 0 || p.chargeT > 0) && M > 0.5 ? 1 : 0);
+      cam.updateProjectionMatrix();
+      setListener(x, y + (p.down ? 0.5 : EYE_H), z, this.yaw);
+      this.r.selfFeet = [x, y, z];
+      // Air rushing past: faster than a run (a dash, a charge) or a long drop.
+      const sp = SPECIES[p.species].speed, hs = Math.hypot(p.vx, p.vz);
+      setRush(Math.max(0, (hs - sp * 1.15) / (sp * 1.1)) + Math.max(0, (-p.vy - 7) / 9));
+    } else {
+      setRush(0); this.r.selfFeet = null;
+      // Knocked out: drift up and back from where you fell.
+      const d = this.deathAt || { x: 0, y: 10, z: 30, yaw: 0 };
+      const back = 4.5, up = 3.2;
+      const tx = d.x + Math.sin(d.yaw) * back, tz = d.z + Math.cos(d.yaw) * back;
+      cam.position.x += (tx - cam.position.x) * Math.min(1, dt * 2);
+      cam.position.y += (d.y + up - cam.position.y) * Math.min(1, dt * 2);
+      cam.position.z += (tz - cam.position.z) * Math.min(1, dt * 2);
+      // Look at your fallen self, turning toward whoever got you.
+      const kp = this.killer && this.killer !== this.me ? this.posOf(this.killer) : null;
+      this.deathLook = this.deathLook || { x: d.x, y: d.y + 0.6, z: d.z };
+      const tx2 = kp ? d.x + (kp[0] - d.x) * 0.6 : d.x, ty2 = kp ? d.y + 0.6 + (kp[1] - 1 - d.y) * 0.6 : d.y + 0.6, tz2 = kp ? d.z + (kp[2] - d.z) * 0.6 : d.z;
+      const lk = Math.min(1, dt * 2.5);
+      this.deathLook.x += (tx2 - this.deathLook.x) * lk; this.deathLook.y += (ty2 - this.deathLook.y) * lk; this.deathLook.z += (tz2 - this.deathLook.z) * lk;
+      cam.lookAt(this.deathLook.x, this.deathLook.y, this.deathLook.z);
+      setListener(cam.position.x, cam.position.y, cam.position.z, d.yaw);
+    }
+  }
+
+  updateHud() {
+    const g = this.g;
+    if (!g) return;
+    const elapsed = (performance.now() - this.gAt) / 1000;
+    const phaseT = Math.max(0, g[3] / 10 - (g[2] === 'end' ? 0 : elapsed));
+    const prog = g[4] / 10;
+    if (g[2] === 'prep') {
+      const sec = Math.ceil(phaseT);
+      this.r.prepLeft = phaseT;
+      if (sec <= 3 && sec >= 1 && sec !== this.lastCount) { this.lastCount = sec; play('countTick', null, 0.8); }
+    } else { this.lastCount = null; this.r.prepLeft = null; if (g[2] === 'live') this.snapRibbons(); }
+    // Defenders: is there a wall in front of you to mend, and how far along is it?
+    let mend = null;
+    // A fallen friend in front of you comes before a wall.
+    let help = null;
+    if (this.pred && !this.pred.down && this.fallen.length) {
+      const id = this.pred.help || helpTarget({ x: this.pred.x, y: this.pred.y, z: this.pred.z, yaw: this.yaw }, this.fallen, this.world), f = id && this.fallen.find((q) => q.id === id);
+      if (f) help = { name: this.nameOf(id), busy: !!this.pred.help, pct: f.help };
+    }
+    this.r.fallenMarks(this.pred || this.deathAt ? this.fallen : []);
+    if (this.pred && !this.pred.down && !help && g[2] !== 'end' && this.myTeam() !== g[1]) {
+      const id = this.pred.build >= 0 ? this.pred.build : this.world.mendTarget(this.pred);
+      if (id >= 0) { const p = this.world.pieces[id], up = !!this.world.alive[id]; mend = { k: p.k, up, busy: this.pred.build >= 0, pct: up ? this.world.hp[id] / p.hp : this.r.pieces.work.get(id) || 0, blocked: !up && (this.r.pieces.work.get(id) || 0) >= 0.995 }; }
+    }
+    this.r.setCapture(prog / 20, g[1], !!g[5]);
+    // The banner coming down ticks, rising in pitch; a contest sounds an alarm.
+    const step = Math.floor(prog);
+    if (g[2] === 'live' && step > (this.lastCapStep ?? 0) && prog > 0.5) play('capTick', null, 0.6, 1 + prog / 20);
+    this.lastCapStep = step;
+    if (g[2] === 'live' && phaseT > 0 && phaseT < 30) {
+      const now = performance.now() / 1000;
+      if (now >= (this.drumAt ?? 0)) {
+        const fast = phaseT < 10;
+        this.drumN = (this.drumN ?? 0) + 1;
+        play('drum', null, (this.drumN % (fast ? 2 : 4) === 1 ? 0.55 : 0.32) * (fast ? 1 : 0.8));
+        this.drumAt = now + (fast ? 0.42 : 0.85);
+      }
+    } else this.drumN = 0;
+    if (g[5] && !this.wasContested) play('contested', null, 0.7);
+    this.wasContested = !!g[5];
+    const me = this.self;
+    document.body.classList.toggle('lowhp', !!(me && me.alive && !me.down && me.hp / (SPECIES[me.species]?.hp || 100) < 0.3));
+    if (me && me.alive && (me.down || me.hp / (SPECIES[me.species]?.hp || 100) < 0.3)) {
+      this.beatT = (this.beatT ?? 0) - 1 / 60;
+      if (this.beatT <= 0) { play('heartbeat', null, 0.8); this.beatT = 0.95; }
+    }
+    // The breach nearest a defender (the gate counts as close).
+    {
+      let best = null, bd = 34;
+      if (this.pred && !this.pred.down && g[2] === 'live' && this.myTeam() !== g[1]) {
+        for (const p of this.walls || (this.walls = this.world.pieces.filter((q) => q.wall))) if (!this.world.alive[p.id]) { const d = Math.hypot(p.x - this.pred.x, p.z - this.pred.z) - (p.k === 'door' ? 10 : 0); if (d < bd) { bd = d; best = p; } }
+      }
+      this.r.breachMark(best ? [best.x, this.world.map.fort.floor + (best.k === 'door' ? 3.0 : 3.4), best.z] : null);
+    }
+    const doors = this.doors || (this.doors = this.world.pieces.filter((p) => p.k === 'door'));
+    let gate = 0; for (const p of doors) gate += (this.world.alive[p.id] ? this.world.hp[p.id] / p.hp : 0) / doors.length;
+    const gateUp = doors.every((p) => this.world.alive[p.id]);
+    this.hud.update({
+      gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
+      round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
+      myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,
+      down: this.pred && this.pred.down && this.meRow && this.meRow.length > 15 ? { left: this.meRow[15] / 100, help: this.meRow[16] / 100, by: this.meRow[17] ? this.nameOf(this.meRow[17]) : '', quit: Math.max(0, this.pred.quitT) / DOWN.quit } : null,
+    });
+  }
+}
+
+function cmdOf(c) { return { mx: c[1], mz: c[2], yaw: c[3], pitch: c[4], b: c[5] }; }

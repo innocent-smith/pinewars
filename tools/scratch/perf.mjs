@@ -1,0 +1,14 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+const browser = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await p.goto('http://localhost:3018/');
+await p.waitForFunction(() => document.querySelector('#loading').classList.contains('gone'), null, { timeout: 60000 });
+await p.click('#btn-quick'); await p.click('#btn-mu-go');
+await p.waitForFunction(() => window.__pw && window.__pw.game.active && window.__pw.game.pred, null, { timeout: 30000 });
+await p.waitForTimeout(9500);
+await p.evaluate(() => window.__pw.net.send({ t: 'dev', x: 0, z: 8, y: 4 }));
+await p.waitForTimeout(1500);
+const info = await p.evaluate(() => { const r = window.__pw.renderer.renderer; r.info.autoReset = false; r.info.reset(); window.__pw.renderer.render(0.016, true); const i = r.info.render; const m = r.info.memory; return { calls: i.calls, tris: i.triangles, geos: m.geometries, tex: m.textures, programs: r.info.programs.length }; });
+console.log(JSON.stringify(info));
+await p.screenshot({ path: '/tmp/claude-1000/-home-jake/7b43e590-d98c-46c3-8c62-b0707f179015/scratchpad/p3-dead.png' });
+await browser.close();

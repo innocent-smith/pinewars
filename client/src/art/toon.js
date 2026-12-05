@@ -1,0 +1,378 @@
+// The illustrated 3D look shared by everything in the world:
+//  - three-band toon shading with warm light and cool, purple-brown shadows
+//  - paper grain over every surface
+//  - ink outlines (inverted hulls) whose width wobbles a few times a second, like redrawn frames
+import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { paperCanvas } from './paint2d.js';
+import { INK } from './palette.js';
+
+export const shared = {
+  boil: { value: 0 },
+  paper: { value: null },
+  cracks: { value: null },
+  wind: { value: 0 },  // seconds, for swaying trees
+  gust: { value: 0 },  // 0 calm .. 1 a strong gust
+  cloud: { value: 0 }, // how strongly the clouds' shadows show as they cross
+  wet: { value: 0 },   // 0 dry .. 1 soaked by drizzle
+};
+
+// Ink cracks for damaged pieces. Each line's grey level is the damage at which it shows (white never
+// shows), so cracks start small, creep along, and branch as a piece weakens.
+function crackCanvas(size = 256, seed = 31) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, size, size);
+  let a = seed;
+  const r = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+  const segs = [];
+  const crack = (px, py, ang, t0, n, w) => {
+    let t = t0;
+    for (let j = 0; j < n; j++) {
+      ang += (r() - 0.5) * 0.9;
+      const l = 9 + r() * 14, qx = px + Math.cos(ang) * l, qy = py + Math.sin(ang) * l;
+      segs.push([px, py, qx, qy, Math.min(0.97, t), w]);
+      if (r() < 0.28 && w > 1.2) crack(qx, qy, ang + (r() < 0.5 ? 1 : -1) * (0.6 + r() * 0.6), t + 0.1, 3 + Math.floor(r() * 4), w * 0.62);
+      px = qx; py = qy; t += 0.045; w *= 0.93;
+    }
+  };
+  for (let i = 0; i < 7; i++) crack(r() * size, r() * size, r() * 6.283, 0.15 + r() * 0.3, 6 + Math.floor(r() * 5), 6);
+  // Highest threshold first, so where lines cross the earliest one wins.
+  segs.sort((p, q) => q[4] - p[4]);
+  x.lineCap = 'round';
+  for (const [px, py, qx, qy, t, w] of segs) {
+    const v = Math.round(t * 255);
+    x.strokeStyle = `rgb(${v},${v},${v})`; x.lineWidth = w;
+    for (const [ox, oy] of [[0, 0], [size, 0], [0, size], [-size, 0], [0, -size]]) {
+      x.beginPath(); x.moveTo(px + ox, py + oy); x.lineTo(qx + ox, qy + oy); x.stroke();
+    }
+  }
+  return c;
+}
+
+let gradient = null;
+function gradientMap() {
+  if (gradient) return gradient;
+  const data = new Uint8Array([56, 56, 146, 255, 255]);
+  gradient = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
+  gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
+  gradient.generateMipmaps = false;
+  gradient.needsUpdate = true;
+  return gradient;
+}
+
+export function initToon() {
+  if (!shared.cracks.value) {
+    const t = new THREE.CanvasTexture(crackCanvas());
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace;
+    shared.cracks.value = t;
+  }
+  if (!shared.paper.value) {
+    const t = new THREE.CanvasTexture(paperCanvas(256, 5));
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.NoColorSpace;
+    shared.paper.value = t;
+  }
+}
+
+// Trees lean with the wind: more at the top, out of step with their neighbours, harder in a gust.
+const SWAY_PARS = `
+uniform float uWind;
+uniform float uGust;
+vec3 pwSway(vec3 p, mat4 im) {
+  float k = max(p.y, 0.0) / 7.0; k *= k;
+  float ph = im[3].x * 0.13 + im[3].z * 0.17;
+  float a = uGust * 0.5 + sin(uWind * 1.3 + ph) * (0.07 + 0.16 * uGust);
+  float b = sin(uWind * 0.9 + ph * 1.7) * (0.04 + 0.08 * uGust);
+  vec3 wd = vec3(0.85, 0.0, 0.53) * a + vec3(-0.53, 0.0, 0.85) * b;
+  mat3 m = mat3(im);
+  return p + transpose(m) * (wd * k) / dot(m[0], m[0]);
+}
+`;
+const CRACK_VERT_PARS = `
+attribute float aDmg;
+varying float vDmg;
+varying vec3 vCrackPos;
+varying vec3 vCrackN;
+`;
+const CRACK_VERT = `
+  {
+    vDmg = aDmg;
+    vec3 isc = vec3(1.0); float iid = 0.0;
+    #ifdef USE_INSTANCING
+      isc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      iid = float(gl_InstanceID);
+    #endif
+    // Fixed to the piece (not the world), so the cracks ride along when it leans or falls.
+    vCrackPos = position * isc + vec3(fract(iid * 0.618), fract(iid * 0.377), fract(iid * 0.291)) * 9.0;
+    vCrackN = abs(normal);
+  }
+`;
+const CRACK_FRAG_PARS = 'varying float vDmg;\nvarying vec3 vCrackPos;\nvarying vec3 vCrackN;\nuniform sampler2D uCracks;\n';
+const CRACK_FRAG = `
+  if (vDmg > 0.05) {
+    vec3 cn = vCrackN;
+    vec2 cuv = (cn.x > cn.y && cn.x > cn.z) ? vCrackPos.zy : ((cn.y > cn.z) ? vCrackPos.xz : vCrackPos.xy);
+    float cv = texture2D(uCracks, cuv * 0.45).r;
+    float crack = 1.0 - smoothstep(vDmg - 0.06, vDmg, cv);
+    outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.22, 0.16, 0.13), crack * 0.92);
+  }
+`;
+const WORLD_VERT_PARS = 'varying vec3 vWorldAt;\n';
+const WORLD_VERT = `
+  {
+    vec4 hp = vec4(transformed, 1.0);
+    #ifdef USE_INSTANCING
+      hp = instanceMatrix * hp;
+    #endif
+    vWorldAt = (modelMatrix * hp).xyz;
+  }
+`;
+const WORLD_FRAG_PARS = `varying vec3 vWorldAt;
+uniform sampler2D uPaper;
+uniform float uCloud;
+uniform float uSky;
+float pwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float pwSoft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(pwHash(i), pwHash(i + vec2(1.0, 0.0)), f.x), mix(pwHash(i + vec2(0.0, 1.0)), pwHash(i + 1.0), f.x), f.y); }
+`;
+const WORLD_FRAG = `
+  {
+    float grain = texture2D(uPaper, gl_FragCoord.xy / 256.0).r;
+    outgoingLight *= 0.86 + 0.2 * grain;
+    // Clouds passing over: broad, soft-edged patches of cooler light, drifting on the wind.
+    if (uCloud > 0.01) {
+      vec2 cp = vWorldAt.xz + uSky * vec2(1.5, 0.9);
+      float cs = smoothstep(0.52, 0.6, pwSoft(cp * 0.03) * 0.72 + pwSoft(cp * 0.075 + 7.0) * 0.28);
+      outgoingLight *= mix(vec3(1.0), vec3(0.66, 0.7, 0.8), cs * uCloud);
+    }
+  }
+  #ifdef PW_CONTOURS
+  {
+    // Ink contour lines on sloping ground, like a hand-drawn map: they crowd together on steep banks.
+    vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    float slope = 1.0 - wn.y;
+    float hh = vWorldAt.y / 0.6;
+    float fw = max(fwidth(hh), 1e-4);
+    float dist = min(fract(hh), 1.0 - fract(hh));
+    float line = 1.0 - smoothstep(fw * 0.7, fw * 1.8, dist);
+    float far = length(vWorldAt - cameraPosition);
+    float strength = smoothstep(0.035, 0.12, slope) * (1.0 - smoothstep(30.0, 75.0, far));
+    outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.4, 0.31, 0.25), line * strength * 0.45);
+  }
+  #endif
+`;
+
+// Rain soaks the world: wood and earth go darker, and puddles gather on flat bare ground with a
+// pale sky reflection and an inked rim.
+const WET_FRAG = `
+  #ifdef PW_WET
+  if (uWet > 0.001) {
+    outgoingLight *= 1.0 - 0.15 * uWet;
+    #ifdef PW_CONTOURS
+    {
+      vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+      float flatK = smoothstep(0.975, 0.995, wn.y);
+      float bare = smoothstep(0.03, 0.12, diffuseColor.r - diffuseColor.g);
+      vec2 q = vWorldAt.xz;
+      float pn = sin(q.x * 0.53 + sin(q.y * 0.41) * 1.9) * sin(q.y * 0.49 + sin(q.x * 0.33) * 2.1) + sin(q.x * 1.9 + q.y * 1.4) * 0.12;
+      float wetK = smoothstep(0.5, 1.0, uWet) * flatK * bare;
+      float pud = smoothstep(0.34, 0.37, pn) * wetK;
+      float rim = (smoothstep(0.3, 0.335, pn) - smoothstep(0.35, 0.385, pn)) * wetK;
+      // (Linear colour: these read as a mid blue-grey on screen.)
+      vec3 refl = vec3(0.11, 0.14, 0.17);
+      #ifdef USE_FOG
+        refl = mix(refl, fogColor * 0.45, 0.4);
+      #endif
+      // Pale streaks of reflected sky across the water.
+      float streak = smoothstep(0.86, 0.98, sin(q.x * 3.7 + q.y * 1.3 + sin(q.y * 2.1) * 0.8));
+      refl = mix(refl, vec3(0.55, 0.6, 0.63), streak * 0.6);
+      outgoingLight = mix(outgoingLight, refl, pud * 0.85);
+      outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.4, 0.31, 0.25), rim * 0.7);
+    }
+    #endif
+  }
+  #endif
+`;
+
+// A cast shadow is the same flat tone as any other shade, with a clean edge. Where the sun only grazes a face the
+// shadow map can't tell lit from unlit, so there it has no say (the face is in half-light anyway).
+const SHADE_LIGHTS = () => THREE.ShaderChunk.lights_fragment_begin.replace(
+  /directLight\.color \*= \( directLight\.visible && receiveShadow \) \? (getShadow\( directionalShadowMap[^;]*?\)) : 1\.0;/,
+  `if ( directLight.visible && receiveShadow ) {
+			vec2 pwEdge = abs( vDirectionalShadowCoord[ i ].xy / vDirectionalShadowCoord[ i ].w - 0.5 );
+			pwShade = mix( smoothstep( 0.3, 0.7, ( $1 - 1.0 ) / max( directionalLightShadow.shadowIntensity, 0.01 ) + 1.0 ), 1.0, smoothstep( 0.43, 0.495, max( pwEdge.x, pwEdge.y ) ) );
+			pwShade = mix( 1.0, pwShade, directionalLightShadow.shadowIntensity );
+		}`);
+const SHADE_PARS = () => THREE.ShaderChunk.lights_toon_pars_fragment
+  .replace('void RE_Direct_Toon(', 'float pwShade = 1.0;\nvoid RE_Direct_Toon(')
+  .replace('vec3 irradiance = getGradientIrradiance( geometryNormal, directLight.direction ) * directLight.color;',
+    `vec3 pwTone = getGradientIrradiance( geometryNormal, directLight.direction );
+	float pwK = mix( 1.0, pwShade, smoothstep( 0.06, 0.3, dot( geometryNormal, directLight.direction ) ) );
+	vec3 irradiance = min( pwTone, mix( vec3( PW_SHADE ), vec3( 1.0 ), pwK ) ) * directLight.color;`)
+  .replace('struct ToonMaterial', '#define PW_SHADE 0.22\nstruct ToonMaterial');
+
+// A soft edge of sky light round a creature, stronger toward the sun, so it stands clear of what's behind.
+const RIM_FRAG = `
+  {
+    vec3 rv = normalize( vViewPosition );
+    float rk = 1.0 - max( dot( normalize( normal ), rv ), 0.0 );
+    float up = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ).y * 0.5 + 0.5;
+    outgoingLight += ( diffuseColor.rgb * 0.75 + vec3( 0.10, 0.11, 0.13 ) ) * smoothstep( 0.62, 0.78, rk ) * ( 0.06 + 0.2 * up );
+  }
+`;
+
+function addWorldLook(material) {
+  const contours = !!material.userData.contours, rim = !!material.userData.rim;
+  const sway = !!material.userData.sway, cracks = !!material.userData.cracks, wet = !!material.userData.wet;
+  material.onBeforeCompile = (sh) => {
+    sh.uniforms.uPaper = shared.paper; sh.uniforms.uCloud = shared.cloud; sh.uniforms.uSky = shared.wind;
+    if (sway) { sh.uniforms.uWind = shared.wind; sh.uniforms.uGust = shared.gust; }
+    if (cracks) sh.uniforms.uCracks = shared.cracks;
+    if (wet) sh.uniforms.uWet = shared.wet;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\n' + WORLD_VERT_PARS + (sway ? SWAY_PARS : '') + (cracks ? CRACK_VERT_PARS : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (sway ? '#ifdef USE_INSTANCING\n transformed = pwSway(transformed, instanceMatrix);\n#endif\n' : ''))
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' + WORLD_VERT + (cracks ? CRACK_VERT : ''));
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <lights_toon_pars_fragment>', SHADE_PARS()).replace('#include <lights_fragment_begin>', SHADE_LIGHTS())
+      .replace('#include <common>', '#include <common>\n' + WORLD_FRAG_PARS + (cracks ? CRACK_FRAG_PARS : '') + (wet ? 'uniform float uWet;\n' : ''))
+      .replace('#include <opaque_fragment>', (rim ? RIM_FRAG : '') + WORLD_FRAG + (wet ? WET_FRAG : '') + (cracks ? CRACK_FRAG : '') + '\n#include <opaque_fragment>');
+  };
+  if (contours) material.defines = { ...(material.defines || {}), PW_CONTOURS: '' };
+  if (wet) material.defines = { ...(material.defines || {}), PW_WET: '' };
+  material.customProgramCacheKey = () => 'pw-world3' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
+  return material;
+}
+
+// The toon material. Use vertexColors for merged multi-colour models.
+export function toonMaterial(opts = {}) {
+  initToon();
+  const { contours, sway, cracks, wet, skin, ...rest } = opts;
+  const m = new THREE.MeshToonMaterial({ gradientMap: gradientMap(), ...rest });
+  m.userData.contours = !!contours;
+  m.userData.sway = !!sway;
+  m.userData.cracks = !!cracks;
+  m.userData.wet = !!wet; m.userData.rim = !!skin;
+  return addWorldLook(m);
+}
+
+// ---------- ink outlines ----------
+
+const OUTLINE_VERT = `
+  uniform float uWidth;
+  uniform float uBoil;
+  #include <common>
+  #include <fog_pars_vertex>
+  #include <skinning_pars_vertex>
+  #ifdef PW_SWAY
+  ${SWAY_PARS}
+  #endif
+  void main() {
+    vec3 transformed = position, objectNormal = normal;
+    #ifdef USE_SKINNING
+      #include <skinbase_vertex>
+      #include <skinnormal_vertex>
+      #include <skinning_vertex>
+    #endif
+    vec4 wp = vec4(transformed, 1.0);
+    vec3 n = objectNormal;
+    #ifdef USE_INSTANCING
+      #ifdef PW_SWAY
+        wp.xyz = pwSway(wp.xyz, instanceMatrix);
+      #endif
+      wp = instanceMatrix * wp;
+      n = mat3(instanceMatrix) * n;
+    #endif
+    wp = modelMatrix * wp;
+    n = normalize(mat3(modelMatrix) * n);
+    vec4 vp = viewMatrix * wp;
+    float dist = max(-vp.z, 0.6);
+    // Width changes a little from place to place and from "frame" to frame of the boil.
+    float j = sin(dot(wp.xyz, vec3(7.3, 5.1, 6.7)) + uBoil * 4.17) * 0.5 + 0.5;
+    float w = uWidth * min(dist, 34.0) * (0.7 + 0.6 * j);
+    wp.xyz += n * w;
+    vec4 mvPosition = viewMatrix * wp;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+const OUTLINE_FRAG = `
+  uniform vec3 uColor;
+  #include <common>
+  #include <fog_pars_fragment>
+  void main() {
+    gl_FragColor = vec4(uColor, 1.0);
+    #include <fog_fragment>
+  }
+`;
+
+const outlineMats = new Map();
+export function outlineMaterial(width = 0.0022, color = INK, sway = false) {
+  const key = width + color + (sway ? 'sway' : '');
+  if (outlineMats.has(key)) return outlineMats.get(key);
+  const m = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uWidth: { value: width }, uColor: { value: new THREE.Color(color) } }]),
+    vertexShader: OUTLINE_VERT,
+    fragmentShader: OUTLINE_FRAG,
+    side: THREE.BackSide,
+    fog: true,
+  });
+  m.uniforms.uBoil = shared.boil;
+  if (sway) { m.defines = { PW_SWAY: '' }; m.uniforms.uWind = shared.wind; m.uniforms.uGust = shared.gust; }
+  outlineMats.set(key, m);
+  return m;
+}
+
+// Hulls need smooth normals, even on boxes, or the outline splits at hard corners.
+export function outlineGeometry(geo) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', geo.getAttribute('position').clone());
+  if (geo.index) g.setIndex(geo.index.clone());
+  const m = mergeVertices(g, 1e-3);
+  m.computeVertexNormals();
+  return m;
+}
+
+export function outlined(geo, mat, width) {
+  const group = new THREE.Group();
+  const mesh = new THREE.Mesh(geo, mat);
+  const line = new THREE.Mesh(outlineGeometry(geo), outlineMaterial(width));
+  group.add(mesh, line);
+  group.userData.mesh = mesh;
+  return group;
+}
+
+export function outlinedInstanced(geo, mat, count, width, sway = false) {
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  const line = new THREE.InstancedMesh(outlineGeometry(geo), outlineMaterial(width, INK, sway), count);
+  line.instanceMatrix = mesh.instanceMatrix;
+  mesh.frustumCulled = line.frustumCulled = false;
+  return { mesh, line };
+}
+
+// ---------- geometry helpers for vertex-coloured models ----------
+
+export function painted(geo, color, matrix) {
+  const g = geo.index ? geo : geo;
+  if (g.getAttribute('uv')) g.deleteAttribute('uv');
+  if (matrix) g.applyMatrix4(matrix);
+  const c = new THREE.Color(color);
+  const n = g.getAttribute('position').count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+export function trs(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
+  _e.set(rx, ry, rz); _q.setFromEuler(_e); _v.set(x, y, z); _s.set(sx, sy, sz);
+  return new THREE.Matrix4().compose(_v.clone(), _q.clone(), _s.clone());
+}
+
+// Ticks the outline "boil" at a hand-animation frame rate.
+let boilT = 0;
+export function tickToon(dt) {
+  boilT += dt;
+  if (boilT > 0.14) { boilT = 0; shared.boil.value = (shared.boil.value + 1) % 7; }
+}

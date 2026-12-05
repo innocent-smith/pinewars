@@ -1,0 +1,5 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs'; import esbuild from 'esbuild'; import { writeFileSync } from 'node:fs';
+const S = '/tmp/claude-1000/-home-jake/7b43e590-d98c-46c3-8c62-b0707f179015/scratchpad'; await esbuild.build({ entryPoints: ['/home/jake/pinewars/tools/scratch/word-edge.js'], bundle: true, outfile: S + '/wedge.bundle.js', format: 'iife', logLevel: 'error' }); writeFileSync(S + '/wedge.html', '<!doctype html><body><script src="wedge.bundle.js"></script>');
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--allow-file-access-from-files'] });
+const p = await b.newPage({ viewport: { width: 960, height: 540 } }); p.on('pageerror', (e) => console.log('ERR', e.message)); await p.goto(`file://${S}/wedge.html`); await p.waitForFunction('window.READY', null, { timeout: 60000 });
+console.log((await p.evaluate(() => window.OUT)).join('\n')); await p.locator('canvas').screenshot({ path: process.argv[2] || S + '/wedge.png' }); await b.close();

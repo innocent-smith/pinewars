@@ -1,0 +1,21 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { execSync } from 'node:child_process';
+const SP = '/tmp/claude-1000/-home-jake/7b43e590-d98c-46c3-8c62-b0707f179015/scratchpad';
+const browser = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await browser.newPage({ viewport: { width: 900, height: 500 } });
+p.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+await p.goto('http://localhost:3018/', { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading').classList.contains('gone'), null, { timeout: 120000 });
+const before = await p.evaluate(() => document.querySelector('meta[name=pw-build]').content);
+// Ship a different build underneath the open page.
+execSync(`cd /home/jake/pinewars && echo "/* stale test */" >> client/style.css && node tools/build.mjs && kill $(cat ${SP}/server.pid) && sleep 0.5 && (PW_DEV=1 PORT=3018 node server/index.js > ${SP}/server.log 2>&1 & echo $! > ${SP}/server.pid) && sleep 1`, { stdio: 'inherit', shell: '/bin/bash' });
+const serverBuild = JSON.parse(execSync('curl -s localhost:3018/health').toString()).build;
+await p.click('#btn-quick'); await p.click('#btn-mu-go');
+await p.waitForFunction((b) => { const m = document.querySelector('meta[name=pw-build]'); return m && m.content !== b; }, before, { timeout: 60000 });
+await p.waitForFunction(() => document.querySelector('#loading').classList.contains('gone'), null, { timeout: 120000 });
+const after = await p.evaluate(() => document.querySelector('meta[name=pw-build]').content);
+console.log('page build before', before, 'server build', serverBuild, 'page build after reload', after);
+await p.click('#btn-quick'); await p.click('#btn-mu-go');
+await p.waitForFunction(() => window.__pw && window.__pw.game.active && window.__pw.game.pred, null, { timeout: 40000 });
+console.log('quick battle started on the new build:', await p.evaluate(() => !!window.__pw.game.pred));
+await browser.close();

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#2a1d15">
+<meta name="description" content="Pine Wars: a woodland siege. Storm the fort or hold it, with friends or bots, right in your browser.">
+<title>Pine Wars</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 12 34h10L8 52h48L42 34h10z' fill='%233f6b4a' stroke='%232a1d15' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='28' y='52' width='8' height='9' fill='%237a4f33' stroke='%232a1d15' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@600;800&family=Alegreya+Sans:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-screen="title">
+<canvas id="view"></canvas>
+<div id="paper"></div><div id="vignette"></div><div id="hurt"></div><canvas id="speedlines"></canvas><div id="fade"></div>
+
+<!-- ================= Title ================= -->
+<section id="title" class="screen">
+  <div class="brand">
+    <h1>Pine Wars</h1>
+    <p class="tag">A woodland siege</p>
+  </div>
+  <div class="card title-card">
+    <div id="invite" hidden>
+      <p class="invite-note">You're invited to room <b id="invite-code"></b></p>
+    </div>
+    <label class="field"><span>Your name</span><input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
+    <div class="stack">
+      <button id="btn-join-invite" class="big primary" hidden>Join the room</button>
+      <button id="btn-quick" class="big primary">Quick battle<small>Pick a side and a creature. Bots fill the rest</small></button>
+      <button id="btn-create" class="big">Make a room<small>Get a link to invite friends</small></button>
+      <div class="join-row"><input id="code" maxlength="5" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="btn-join">Join</button></div>
+    </div>
+    <p id="title-err" class="err" role="alert"></p>
+    <nav class="minor"><button id="btn-howto" class="link">How to play</button><button id="btn-settings" class="link">Settings</button></nav>
+  </div>
+</section>
+
+<!-- ================= Before a quick battle ================= -->
+<section id="muster" class="screen" hidden>
+  <div class="card pick-card">
+    <h2>Choose your side and creature</h2>
+    <div id="mu-pick"></div>
+    <div class="pick-foot">
+      <p class="note" id="mu-note">Sides swap after the first round.</p>
+      <button id="btn-mu-back" class="big">Back</button>
+      <button id="btn-mu-go" class="big primary">To battle</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Lobby ================= -->
+<section id="lobby" class="screen" hidden>
+  <header class="lobby-head card">
+    <div>
+      <p class="eyebrow">Room</p>
+      <p class="room-code" id="room-code">-----</p>
+    </div>
+    <div class="invite-box">
+      <input id="invite-link" readonly aria-label="Invite link">
+      <button id="btn-copy">Copy invite link</button>
+      <button id="btn-share" hidden>Share</button>
+    </div>
+    <button id="btn-leave" class="link">Leave</button>
+  </header>
+  <div class="lobby-body">
+    <div class="teams">
+      <div class="team card" data-team="0"><h2>Russet</h2><p class="first">Attacks first</p><ul></ul></div>
+      <div class="team card" data-team="1"><h2>Bluebell</h2><p class="first">Defends first</p><ul></ul></div>
+      <button id="btn-switch" class="wide">Switch sides</button>
+    </div>
+    <div class="right">
+      <div class="card">
+        <h2>Pick your creature</h2>
+        <div id="species" class="species-grid"></div>
+      </div>
+      <div class="card start-card">
+        <div id="host-settings">
+          <div class="setting"><span>Creatures per side</span><div class="seg" id="seg-size"><button data-size="2">2</button><button data-size="4">4</button><button data-size="6">6</button><button data-size="8">8</button></div></div>
+          <div class="setting"><span>Fill empty places with bots</span><div class="seg" id="seg-bots"><button data-bots="1">On</button><button data-bots="0">Off</button></div></div>
+          <button id="btn-start" class="big primary">Start the battle</button>
+        </div>
+        <p id="wait-host" hidden>Waiting for <b id="host-name"></b> to start the battle.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Results ================= -->
+<section id="results" class="screen overlay" hidden>
+  <div class="card results-card">
+    <h2 id="res-title">Russet wins!</h2>
+    <p id="res-sub"></p>
+    <div id="res-awards" class="awards"></div>
+    <table class="board" id="res-board"></table>
+    <button id="btn-res-close" class="big primary">Back to the lobby</button>
+  </div>
+</section>
+
+<!-- ================= HUD ================= -->
+<section id="hud" hidden>
+  <div class="hud-top">
+    <div class="round-chip"><span id="hud-round">Round 1 of 2</span><span id="hud-role"></span><span id="hud-time">5:00</span></div>
+    <div class="capture"><div class="capture-bar"><i id="hud-cap"></i></div><span id="hud-cap-text">Banner</span><span id="hud-gate">Gate holds</span></div>
+  </div>
+  <div id="killfeed"></div>
+  <div id="crosshair"><svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M-9 0h-5M9 0h5M0-9v-5M0 9v5" stroke="#2a1d15" stroke-width="3.4" stroke-linecap="round"/><path d="M-9 0h-5M9 0h5M0-9v-5M0 9v5" stroke="#fbf1d8" stroke-width="1.4" stroke-linecap="round"/><circle id="draw-ring" r="12" fill="none" stroke="#fbf1d8" stroke-width="2.4" stroke-dasharray="75.4" stroke-dashoffset="75.4" transform="rotate(-90)"/></svg></div>
+  <div id="guard-aim"><i></i></div>
+  <div id="dmgdir"><svg viewBox="-100 -100 200 200" aria-hidden="true"><path d="M-38 -78 A86 86 0 0 1 38 -78" fill="none" stroke="#b0321c" stroke-width="10" stroke-linecap="round"/><path d="M-38 -78 A86 86 0 0 1 38 -78" fill="none" stroke="#2a1d15" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg></div>
+  <div id="hitmarker"><svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M-12-12l6 6M12-12l-6 6M-12 12l6-6M12 12l-6-6" stroke="#2a1d15" stroke-width="4.5" stroke-linecap="round"/><path d="M-12-12l6 6M12-12l-6 6M-12 12l6-6M12 12l-6-6" stroke="#fbf1d8" stroke-width="2" stroke-linecap="round"/></svg></div>
+  <div class="hud-bottom">
+    <div class="vitals card">
+      <img id="hud-portrait" alt="">
+      <div class="who"><span id="hud-species">Wolf</span><span id="hud-buff" hidden>Rallied</span></div>
+      <div class="hp"><i id="hud-hp"></i><span id="hud-hp-text">120</span></div>
+      <div class="guard" id="hud-guard"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l11 3.5v9c0 7-4.5 11-11 13.5C9.5 26.5 5 22.5 5 15.5v-9z"/></svg><div><i id="hud-guard-fill"></i></div><span id="hud-guard-text">Block</span></div>
+    </div>
+    <div class="ability card" id="hud-ability"><span class="key" id="hud-ab-key">E</span><span id="hud-ab-name">Rally Howl</span><span id="hud-ab-uses" class="uses"></span><i id="hud-ab-cd"></i></div>
+    <div class="quiver card" id="hud-quiver" hidden><span class="q-arrows"><svg viewBox="0 0 9 28" aria-hidden="true"><path d="M4.5 1 8 8H5.6v13l2.4 5.5H1L3.4 21V8H1z" fill="#fbf1d8" stroke="#2a1d15" stroke-width="1.6" stroke-linejoin="round"/></svg></span><span class="q-label" id="hud-q-label">Arrow ready</span><i id="hud-q-fill"></i></div>
+  </div>
+  <div id="mend" hidden><span class="key" id="mend-key">F</span><span id="mend-text">Hold to rebuild the wall</span><i><b id="mend-bar"></b></i></div>
+  <div id="toast"></div>
+  <div id="banner" hidden><h2></h2><p></p></div>
+  <div id="board" class="card" hidden><table class="board"></table></div>
+  <div id="clickplay" hidden><p>Click to play</p></div>
+  <div id="down" class="card" hidden>
+    <div class="down-top"><b>Knocked down</b><span id="down-sub"></span></div>
+    <div class="down-bar" id="down-bar"><i id="down-left"></i></div>
+    <div class="down-foot"><span id="down-help">A friend can get you back up</span><span class="down-quit"><span class="key" id="down-key">Space</span>Hold to give up<b id="down-quit"></b></span></div>
+  </div>
+  <div id="dead" class="card" hidden>
+    <h2 id="dead-title">Knocked out</h2>
+    <p id="dead-sub"></p>
+    <p class="dead-pick">Come back as <span class="keys-hint">(press 1 to 5, or B to switch sides too)</span></p>
+    <div class="dead-species" id="dead-species"></div>
+  </div>
+  <!-- touch controls -->
+  <div id="touch" hidden>
+    <div class="stick"><div class="knob"></div></div>
+    <button class="tb attack" data-touch="attack" aria-label="Attack">Attack</button>
+    <button class="tb block" data-touch="block" aria-label="Block">Block</button>
+    <button class="tb jump" data-touch="jump" aria-label="Jump">Jump</button>
+    <button class="tb ability" data-touch="ability" aria-label="Ability">Skill<span id="touch-uses" class="uses"></span></button>
+    <button class="tb build" data-touch="build" aria-label="Mend the wall">Mend</button>
+    <button class="tb small board" data-touch="board" aria-label="Scores">Scores</button>
+    <button class="tb small pause" data-touch="pause" aria-label="Pause">Menu</button>
+    <button class="tb small switch" data-touch="switch" aria-label="Switch creature or side">Switch</button>
+  </div>
+</section>
+
+<!-- ================= Switching mid-battle ================= -->
+<section id="switch" class="screen overlay" hidden>
+  <div class="card pick-card">
+    <h2>Switch creature or side</h2>
+    <div id="sw-pick"></div>
+    <div class="pick-foot">
+      <p class="note" id="sw-note"></p>
+      <button id="btn-sw-cancel" class="big">Never mind</button>
+      <button id="btn-sw-go" class="big primary">Switch</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Pause / Settings / How to ================= -->
+<section id="pause" class="screen overlay" hidden>
+  <div class="card menu-card">
+    <h2>Paused</h2>
+    <p class="note">The battle carries on without you while this is open.</p>
+    <div class="stack">
+      <button id="btn-resume" class="big primary">Back to the battle</button>
+      <button id="btn-p-switch" class="big">Switch creature or side</button>
+      <button id="btn-p-settings" class="big">Settings</button>
+      <button id="btn-p-howto" class="big">How to play</button>
+      <button id="btn-p-lobby" class="big" hidden>End match for everyone</button>
+      <button id="btn-p-leave" class="big">Leave the room</button>
+    </div>
+  </div>
+</section>
+
+<section id="settings" class="screen overlay" hidden>
+  <div class="card menu-card">
+    <h2>Settings</h2>
+    <label class="field"><span>Look speed <output id="o-sens"></output></span><input type="range" id="s-sens" min="0.2" max="3" step="0.05"></label>
+    <label class="check"><input type="checkbox" id="s-invert"> Invert up and down</label>
+    <label class="field"><span>Field of view <output id="o-fov"></output></span><input type="range" id="s-fov" min="60" max="100" step="1"></label>
+    <label class="field"><span>Volume <output id="o-vol"></output></span><input type="range" id="s-vol" min="0" max="1" step="0.05"></label>
+    <label class="field"><span>Menu music <output id="o-music"></output></span><input type="range" id="s-music" min="0" max="1" step="0.05"></label>
+    <div class="setting"><span>Camera motion</span><div class="seg" id="seg-motion"><button data-m="1">Full</button><button data-m="0.25">Reduced</button></div></div>
+    <div class="setting"><span>Graphics</span><div class="seg" id="seg-quality"><button data-q="high">Detailed</button><button data-q="low">Fast</button></div></div>
+    <p class="note" id="q-note" hidden>Graphics change after a reload.</p>
+    <button id="btn-set-close" class="big primary">Done</button>
+  </div>
+</section>
+
+<section id="howto" class="screen overlay" hidden>
+  <div class="card menu-card howto">
+    <h2>How to play</h2>
+    <p>Each battle is two rounds. One side <b>attacks</b> Pinehold, the other <b>defends</b> it. Attackers win the round by holding the ring around the banner in the yard, with no defenders inside it, until the banner comes down. Defenders win by lasting until the clock runs out. Then you swap sides. You can switch to another creature or the other side at any time: it knocks you out, and you come back as your new pick.</p>
+    <p>Every wall, door, tower and hut can be broken. Badgers and moles are best at it. A mole's powder keg blows a hole in almost anything. Defenders can mend the palisade and the gate: stand by a broken or damaged piece and hold the mend button. More of you working together is quicker, but nothing goes back up while someone's standing in the gap.</p>
+    <p><b>Blocking</b> stops everything that comes at you from the front, arrows included, but each blow wears the block bar down. Once it's empty you can't block until it has filled right back up. The Fox has no block: its block button is a kick that shoves back whoever is in front, hurts them a little, and can finish off someone on the ground. <b>Knocked down</b>, you can crawl, and a friend who stands by you and holds the mend button gets you back up. Another blow or two while you're down puts you out for good.</p>
+    <div class="controls">
+      <div><h3>Keyboard and mouse</h3><ul><li><b>WASD</b> move</li><li><b>Mouse</b> look</li><li><b>Left click</b> attack: quick clicks chain three blows, hold then let go to lunge (or draw a bow)</li><li><b>Right click</b> block (Fox: kick)</li><li><b>Space</b> jump</li><li><b>E</b> or <b>Shift</b> skill</li><li><b>F</b> (hold) get a fallen friend up, or mend walls when defending</li><li><b>B</b> switch creature or side</li><li><b>Tab</b> scores, <b>Esc</b> menu</li></ul></div>
+      <div><h3>Controller</h3><ul><li><b>Left stick</b> move</li><li><b>Right stick</b> look</li><li><b>RT</b> attack (hold to lunge), <b>LT</b> block (Fox: kick)</li><li><b>A</b> jump</li><li><b>X</b> or <b>RB</b> skill</li><li><b>Y</b> (hold) get a fallen friend up, or mend walls when defending</li><li><b>D-pad up</b> switch creature or side</li><li><b>View</b> scores, <b>Menu</b> pause</li></ul></div>
+      <div><h3>Phone or tablet</h3><ul><li>Hold your phone sideways</li><li><b>Left thumb</b> anywhere to move</li><li><b>Right thumb</b> drag to look</li><li><b>Attack</b> button also aims as you drag; hold it, then let go, to lunge</li><li><b>Help</b> appears by a fallen friend, <b>Mend</b> by a broken wall when you're defending</li><li><b>Switch</b> (top left) changes your creature or side</li></ul></div>
+    </div>
+    <button id="btn-howto-close" class="big primary">Got it</button>
+  </div>
+</section>
+
+<section id="lost" class="screen overlay" hidden>
+  <div class="card menu-card">
+    <h2 id="lost-title">Lost the connection</h2>
+    <p id="lost-text">The connection to the server dropped.</p>
+    <button id="btn-reconnect" class="big primary">Try again</button>
+    <button id="btn-lost-home" class="big">Back to the start</button>
+  </div>
+</section>
+
+<div id="rotate"><p>Turn your phone sideways to play.</p></div>
+<div id="loading"><p>Painting the forest…</p></div>
+<script src="/game.js"></script>
+</body>
+</html>

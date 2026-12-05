@@ -1,0 +1,6 @@
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs'; import esbuild from 'esbuild'; import { writeFileSync } from 'node:fs';
+const S = '/tmp/claude-1000/-home-jake/7b43e590-d98c-46c3-8c62-b0707f179015/scratchpad';
+await esbuild.build({ entryPoints: ['/home/jake/pinewars/tools/scratch/maul-combo.js'], bundle: true, outfile: S + '/mcombo.bundle.js', format: 'iife', logLevel: 'error' }); const SP = process.argv[2] || 'badger'; writeFileSync(S + '/mcombo.html', `<!doctype html><body><script>window.WATCH="${process.env.WATCH || 'handL'}";window.SP="${SP}";window.WIN=${JSON.stringify(process.env.WIN || '')}</script><script src="mcombo.bundle.js"></script>`);
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--allow-file-access-from-files'] });
+const p = await b.newPage(); p.on('pageerror', (e) => console.log('ERR', e.message)); await p.goto(`file://${S}/mcombo.html`); await p.waitForFunction('window.OUT', null, { timeout: 30000 });
+console.log(SP.padEnd(7), Object.entries(await p.evaluate(() => window.OUT)).filter(([k]) => k !== 'trace' || process.env.WATCH).map(([k, v]) => `${k} ${v.v} (${v.at})`).join(' | ')); await b.close();

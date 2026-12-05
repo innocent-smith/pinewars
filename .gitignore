@@ -1,0 +1,7 @@
+node_modules
+dist
+# Screenshots and bundles the check scripts write
+tools/scratch/out/
+tools/scratch/*.bundle.js
+*.png
+*.gif

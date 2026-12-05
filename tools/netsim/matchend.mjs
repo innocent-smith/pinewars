@@ -1,0 +1,4 @@
+// Does a match ending take the server down? The real room loop, with the clock wound on to the very end.
+const root = process.argv[2]; const { Room } = await import(root + '/server/room.js'); let crashes = 0, overs = 0; process.on('uncaughtException', () => { crashes++; });
+for (let i = 0; i < 12; i++) { const room = new Room('E' + i, () => {}); const c = { id: 1, name: 'x', species: 'wolf', sid: '', send(o) { if (o.t === 'over') overs++; }, sendRaw(s) { if (s.startsWith('{"t":"over"')) overs++; }, drop() {} }; room.join(c); room.setSettings(c, { size: 2, bots: false }); room.start(c); const g = room.game; g.round = 1; g.phase = 'end'; g.phaseT = 0.2 + (i % 6) * 0.017; g.results = [false, false]; await new Promise((r) => setTimeout(r, 520)); room.stop(); }
+console.log(`${12} matches ended: ${overs} told the players, server would have crashed ${crashes} times`); process.exit(0);

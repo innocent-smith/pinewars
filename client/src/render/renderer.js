@@ -1,0 +1,1103 @@
+// Scene setup and per-frame drawing for a match.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toonMaterial, outlined, outlinedInstanced, painted, trs, tickToon, initToon, shared, outlineMaterial } from '../art/toon.js';
+import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush } from '../art/world.js';
+import { setCreatureDetail } from '../art/creature3d.js';
+import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, strideOff } from '../art/motion.js';
+import { Pen } from '../art/paint2d.js';
+import { TEAMS, MAT } from '../art/palette.js';
+import { groundHeight, FORT } from '../../../shared/terrain.js';
+import { SPECIES, SPECIES_IDS, EYE_H, SIGHT, swingDef } from '../../../shared/species.js';
+import { PieceRenderer } from './pieces.js';
+import { CampRibbons } from './ribbon.js';
+import { Effects } from './effects.js';
+import { Viewmodel } from './viewmodel.js';
+import { Butterflies } from './butterflies.js';
+import { SwingTrail } from './trail.js';
+import { swingPhase } from '../art/creature3d.js';
+import { play, setAmbienceMood, setRain, setWindGust, setRainCover } from '../audio.js';
+
+// Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
+const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
+// A creature that's just been hit flashes paper white for a few frames, with a red outline.
+let FLASH_MAT = null;
+const flashMat = () => FLASH_MAT || (FLASH_MAT = toonMaterial({ color: '#fff6e8', emissive: '#ffdcc0', emissiveIntensity: 0.3 }));
+const FLASH_INK = '#c22f1d';
+const TAU = Math.PI * 2;
+const SHADE = 38; // how far the sun's shadows reach, in metres, each way
+export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3] };
+import { rng } from '../art/rng.js';
+
+export class Renderer {
+  constructor(canvas, world, quality) {
+    this.quality = quality;
+    this.world = world;
+    const map = world.map;
+    // How sharply it's drawn: as fine as the screen goes (within reason), and a step coarser each time it can't keep up.
+    // Phones smooth edges for next to nothing, so they do that too.
+    const touch = matchMedia('(pointer: coarse)').matches, dpr = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : touch ? 1.75 : 1);
+    this.sharps = [dpr, dpr * 0.8, dpr * 0.64, 1].map((q) => Math.max(1, q)).filter((q, i, l) => l.indexOf(q) === i);
+    this.sharpAt = 0; try { this.sharpAt = Math.min(this.sharps.length - 1, +sessionStorage.getItem('pw.sharp.' + quality) || 0); } catch {}
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high' || touch, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(this.sharps[this.sharpAt]);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.autoClear = false;
+    initToon();
+
+    const scene = (this.scene = new THREE.Scene());
+    scene.fog = new THREE.Fog('#e6d9b9', 35, 150);
+    this.camera = new THREE.PerspectiveCamera(78, 1, 0.05, 600);
+    const sun = new THREE.DirectionalLight('#fff1d2', 2.3);
+    sun.position.set(-46, 48, 12);
+    this.sunDir = sun.position.clone();
+    const hemi = new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.25);
+    scene.add(sun, hemi);
+    // On High the sun casts real shadows: one map that goes along with the viewer.
+    if (quality === 'high') {
+      const sm = this.renderer.shadowMap;
+      sm.enabled = true; sm.type = THREE.PCFShadowMap; sm.autoUpdate = false;
+      sun.castShadow = true;
+      const sh = sun.shadow, c = sh.camera;
+      sh.mapSize.set(2048, 2048); sh.bias = -0.0005; sh.normalBias = 0.07; sh.radius = 1.4; sh.intensity = 0.75;
+      c.left = c.bottom = -SHADE; c.right = c.top = SHADE; c.near = 1; c.far = 190;
+      scene.add(sun.target);
+      this.shadows = true;
+    }
+    this.sky = buildSky(scene);
+    this.light = { sun, hemi };
+    this.tod = 0; this.todTarget = 0;
+
+    // Ground: a worn dirt road from camp to gate and a trampled yard inside the fort.
+    const road = (x, z) => {
+      if (x > FORT.x0 && x < FORT.x1 && z > FORT.z0 && z < FORT.z1) return 0.35 + Math.max(0, 1 - Math.hypot(x, z + 21) / 7) * 0.6;
+      if (z > FORT.z1 - 0.5 && z < 56) { const dx = Math.abs(x + Math.sin(z * 0.12) * 1.8); return Math.max(0, 1 - dx / 3.2) * 0.9; }
+      if (z < FORT.z0 + 0.5 && z > FORT.z0 - 13) return Math.max(0, 1 - Math.abs(x) / 2.6) * 0.8;
+      if (Math.hypot(x, z - (FORT.z0 - 12)) < 6) return 0.5;
+      return 0;
+    };
+    {
+      // Needles and shade under the trees, earth round the rocks, and bare trodden ground along the foot of the walls.
+      const needles = new THREE.Color('#8f7546'), earth = new THREE.Color('#9d8a56'), worn = new THREE.Color('#b09058'), shady = new THREE.Color('#6f7f42');
+      const near = [];
+      for (const t of map.trees) near.push({ x: t.x, z: t.z, r: 3.4 * t.s, k: 0.5, c: shady }, { x: t.x, z: t.z, r: 2 * t.s, k: 0.75, c: needles });
+      for (const q of map.rocks) near.push({ x: q.x, z: q.z, r: 1.9 * q.s, k: 0.5, c: earth });
+      for (const p of world.pieces) if (['log', 'post', 'panel', 'crate', 'barrel', 'stakes', 'door'].includes(p.k) && p.y < groundHeight(p.x, p.z) + 0.6) near.push({ x: p.x, z: p.z, r: 1.7, k: 0.4, c: worn });
+      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near);
+      t.receiveShadow = true; scene.add(t);
+    }
+    this.road = road;
+    // What a footfall sounds like here: boards, wet ground, the bare earth of the road, the yard and steep banks, or grass.
+    this.stepSound = (x, y, z) => {
+      const h = groundHeight(x, z);
+      if (y > h + 0.3) return 'stepWood';
+      if (this.weather === 'drizzle') return 'stepWet';
+      if (road(x, z) > 0.3) return 'step';
+      const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
+      return gx * gx + gz * gz > 0.17 ? 'step' : 'stepGrass';
+    };
+
+    const worldMat = toonMaterial({ vertexColors: true, wet: true });
+    // Trees and rocks.
+    const treeMat = toonMaterial({ vertexColors: true, sway: true, wet: true });
+    // Mostly pines, of two shapes, and here and there a birch turned gold.
+    this.treeSpots = map.trees;
+    const fine = quality === 'high', kinds = [pineGeometry(7, { fine }), pineGeometry(23, { fine, tiers: fine ? 6 : 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' }), birchGeometry(5, undefined, fine), birchGeometry(9, ['#b9592c', '#d98537', '#c46a2a'], fine)];
+    const kindOf = map.trees.map((t, i) => { const h = ((i * 2654435761) >>> 0) / 4294967296; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
+    // Sink each trunk to the lowest ground around it so nothing floats on a slope.
+    const low = (x, z, r) => Math.min(groundHeight(x - r, z - r), groundHeight(x + r, z - r), groundHeight(x - r, z + r), groundHeight(x + r, z + r), groundHeight(x, z));
+    kinds.forEach((geo, k) => {
+      const list = map.trees.map((t, i) => [t, i]).filter(([, i]) => kindOf[i] === k);
+      if (!list.length) return;
+      const trees = outlinedInstanced(geo, treeMat, list.length, 0.0018, true), c = new THREE.Color();
+      list.forEach(([t, i], j) => {
+        const tallish = 0.94 + ((i * 53) % 17) / 130;
+        trees.mesh.setMatrixAt(j, trs(t.x, low(t.x, t.z, 0.35 * t.s) - 0.12, t.z, 0, (i * 2.3) % 6.28, 0, t.s, t.s * tallish, t.s));
+        const v = 0.88 + ((i * 31) % 19) / 80; trees.mesh.setColorAt(j, c.setRGB(v * (0.97 + ((i * 7) % 5) / 60), v, v * 0.96));
+      });
+      trees.mesh.instanceMatrix.needsUpdate = true;
+      trees.mesh.computeBoundingSphere(); trees.line.computeBoundingSphere();
+      scene.add(trees.mesh, trees.line);
+    });
+    const rocks = outlinedInstanced(rockGeometry(5, fine ? 2 : 1), worldMat, map.rocks.length, 0.0024);
+    map.rocks.forEach((r, i) => rocks.mesh.setMatrixAt(i, trs(r.x, low(r.x, r.z, 0.6 * r.s) - 0.1, r.z, 0, i, 0, r.s, r.s * 1.2, r.s)));
+    rocks.mesh.instanceMatrix.needsUpdate = true;
+    rocks.mesh.computeBoundingSphere(); rocks.line.computeBoundingSphere();
+    scene.add(rocks.mesh, rocks.line);
+    // Stones on the bare ground: the trodden road and yard and the steep earth of the banks. No ink round them, so at a
+    // distance they read as grit, not as marks drawn on the ground.
+    {
+      const geo = rockGeometry(11, 0), col = geo.getAttribute('color'), pos = geo.getAttribute('position'), c = new THREE.Color();
+      for (let i = 0; i < col.count; i += 3) { c.set('#6f685f').lerp(new THREE.Color('#a69f8f'), Math.max(0, Math.min(1, 0.5 + pos.getY(i)))); for (let j = 0; j < 3; j++) col.setXYZ(i + j, c.r, c.g, c.b); }
+      let a = 977; const rnd = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+      const spots = [], near = [];
+      const bare = (x, z) => {
+        const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
+        if (road(x, z) < 0.45 && gx * gx + gz * gz < 0.2) return false;
+        near.length = 0; world.boxesIn(x - 0.3, z - 0.3, x + 0.3, z + 0.3, near);
+        return !near.length;
+      };
+      // In little gatherings, a big one or two with smaller ones round them, as loose stones lie.
+      // (A share kept for the road and the yard, the bare ground fought over most, which the banks would outnumber.)
+      for (let i = 0; i < 24000 && spots.length < (fine ? 1500 : 600); i++) {
+        const lane = spots.length < (fine ? 420 : 170), x = lane ? (rnd() - 0.5) * 16 : (rnd() - 0.5) * 150, z = lane ? FORT.z0 - 14 + rnd() * (70 - FORT.z0) : (rnd() - 0.5) * 150;
+        if (!bare(x, z)) continue;
+        for (let k = 0, n = 2 + Math.floor(rnd() * 5); k < n; k++) {
+          const a2 = rnd() * 6.28, r = k ? 0.15 + rnd() * 0.8 : 0, sx = x + Math.cos(a2) * r, sz2 = z + Math.sin(a2) * r;
+          if (k && !bare(sx, sz2)) continue;
+          spots.push([sx, groundHeight(sx, sz2), sz2, k ? 0.05 + rnd() ** 2 * 0.1 : 0.1 + rnd() * 0.14]);
+        }
+      }
+      const mesh = new THREE.InstancedMesh(geo, worldMat, spots.length), tint = new THREE.Color();
+      spots.forEach(([x, h, z, sz], i) => {
+        mesh.setMatrixAt(i, trs(x, h - sz * 0.15, z, (rnd() - 0.5) * 0.5, rnd() * 6.28, 0, sz * (1 + rnd() * 0.5), sz * 0.8, sz));
+        const v = 0.85 + rnd() * 0.25; mesh.setColorAt(i, tint.setRGB(v, v * 0.98, v * 0.95));
+      });
+      mesh.instanceMatrix.needsUpdate = true; mesh.receiveShadow = true; mesh.computeBoundingSphere(); mesh.name = 'pebbles';
+      scene.add(mesh);
+    }
+    // Soft contact shadows so trees and boulders sit in the ground.
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d');
+      const g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+      g.addColorStop(0, 'rgba(40,30,35,0.42)'); g.addColorStop(0.6, 'rgba(40,30,35,0.18)'); g.addColorStop(1, 'rgba(40,30,35,0)');
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+      const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
+      const spots = [...map.trees.map((t) => [t.x, t.z, 3.2 * t.s]), ...map.rocks.map((r) => [r.x, r.z, 2.6 * r.s])];
+      const sh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }), spots.length);
+      spots.forEach(([px, pz, size], i) => sh.setMatrixAt(i, trs(px, groundHeight(px, pz) + 0.04, pz, 0, 0, 0, size)));
+      sh.instanceMatrix.needsUpdate = true; sh.computeBoundingSphere();
+      sh.renderOrder = 1;
+      scene.add(sh);
+    }
+    // Pollen and seeds drifting in the light around the viewer.
+    {
+      const n = quality === 'high' ? 160 : 60;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i++) pos[i] = (Math.random() - 0.5) * 30;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const c = document.createElement('canvas'); c.width = c.height = 32;
+      const x = c.getContext('2d'); const gr = x.createRadialGradient(16, 16, 0, 16, 16, 15);
+      gr.addColorStop(0, 'rgba(255,250,225,1)'); gr.addColorStop(1, 'rgba(255,250,225,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+      this.motes = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.09, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.75, fog: true }));
+      // (One drifting right past your eye is still only a speck.)
+      this.motes.material.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = min(gl_PointSize, scale * 0.016);\n#include <logdepthbuf_vertex>'); };
+      this.motes.frustumCulled = false;
+      if (quality === 'high') this.butterflies = new Butterflies(scene);
+      this.moteSeed = Array.from({ length: n }, () => Math.random() * 6.28);
+      scene.add(this.motes);
+    }
+    const R = rng(8);
+    const bushes = [];
+    for (let i = 0; i < 70; i++) {
+      const x = (R() - 0.5) * 140, z = (R() - 0.5) * 140;
+      if (x > FORT.x0 - 3 && x < FORT.x1 + 3 && z > FORT.z0 - 3 && z < FORT.z1 + 3) continue;
+      if (Math.abs(x) < 6 && z > -6 && z < 58) continue;
+      bushes.push([x, z]);
+    }
+    const bm = outlinedInstanced(bushGeometry(3, quality === 'high' ? 1 : 0), worldMat, bushes.length, 0.0022);
+    this.bushSpots = bushes.map(([x, z], i) => [x, z, 0.7 + (i % 5) * 0.12]);
+    bushes.forEach(([x, z], i) => bm.mesh.setMatrixAt(i, trs(x, low(x, z, 0.5) - 0.1, z, 0, i, 0, 0.7 + (i % 5) * 0.12)));
+    bm.mesh.instanceMatrix.needsUpdate = true;
+    scene.add(bm.mesh, bm.line);
+
+    const blocked = (x, z) => {
+      if (road(x, z) > 0.45) return true;
+      if (Math.abs(groundHeight(x + 0.4, z) - groundHeight(x - 0.4, z)) + Math.abs(groundHeight(x, z + 0.4) - groundHeight(x, z - 0.4)) > 0.45) return true;
+      for (const id of world.boxesIn(x - 0.5, z - 0.5, x + 0.5, z + 0.5)) return true;
+      return false;
+    };
+    grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks });
+
+    this.pieces = new PieceRenderer(scene, world, quality === 'high');
+    // Draw the hit-flash material once, out of sight, so the first hit doesn't stall on a shader compile.
+    this._warm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), flashMat());
+    this._warm.position.set(0, -80, 0); this._warm.frustumCulled = false; scene.add(this._warm);
+    // (And as worn by a creature, with its red outline.)
+    this._warmUp = () => {
+      const c = makeCreature('wolf', 0); c.root.position.y = -80; scene.add(c.root);
+      const ms = c.root.children.filter((o) => o.isSkinnedMesh); ms.forEach((o) => { o.frustumCulled = false; }); if (this.shadows) { ms[0].castShadow = ms[0].receiveShadow = true; }
+      // (The archer's bow and the paws of the first person too.)
+      try { this.viewmodel.set('wolf', 0); this.renderer.compile(this.vmScene, this.vmCam); } catch {}
+      const b = ms[0].clone(), k = ms[1].clone(); b.material = flashMat(); k.material = outlineMaterial(0.0026, FLASH_INK); b.frustumCulled = k.frustumCulled = false; c.root.add(b, k);
+      this._warmC = c;
+    };
+    // A falling piece hitting the ground kicks up dust and thumps.
+    this.pieces.onLand = (x, y, z, size) => {
+      this.fx.puff(x, y + 0.2, z, { size: 0.45 * size, grow: 1.7 * size, life: 1, vy: 0.3, drag: 2.5 });
+      this.fx.puff(x + (Math.random() - 0.5), y + 0.15, z + (Math.random() - 0.5), { size: 0.35 * size, grow: 1.3 * size, life: 0.8, vy: 0.15, drag: 2.5 });
+      if (this.t - (this._thumpT ?? -1) > 0.08) { this._thumpT = this.t; play('thump', [x, y, z], 0.35 + size * 0.3); }
+    };
+    this.fx = new Effects(scene);
+    this.fx.world = world;
+    setCreatureDetail(quality === 'high');
+
+    // The banner on its pole in the middle of the yard, and pennants on the gate towers.
+    const o = map.objective;
+    const pole = outlined(mergeGeometries([
+      painted(new THREE.CylinderGeometry(0.08, 0.1, 6.5, 7), MAT.woodDark, trs(0, 3.25, 0)),
+      painted(new THREE.SphereGeometry(0.16, 8, 6), MAT.brass, trs(0, 6.55, 0)),
+    ]), worldMat, 0.0022);
+    pole.position.set(o.x, o.y, o.z);
+    scene.add(pole);
+    this.flags = [0, 1].map((t) => { const b = makeBanner(t, 1.5, 2.2); b.visible = false; scene.add(b); return b; });
+    // Pennants stand on the tower roofs (map.decor says which piece holds each one up).
+    this.pennants = [];
+    for (const d of map.decor.filter((q) => q.kind === 'pennant')) {
+      const group = new THREE.Group();
+      group.position.set(d.x, d.y, d.z);
+      const stick = outlined(painted(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 5), MAT.woodDark, trs(0, 0.8, 0)), worldMat, 0.002);
+      const pair = [0, 1].map((t) => { const b = makeBanner(t, 0.8, 1.2); b.position.set(0, 1.25, 0); b.visible = false; group.add(b); return b; });
+      group.add(stick);
+      scene.add(group);
+      this.pennants.push({ group, pair, on: d.on, home: group.position.clone(), state: 'up', t: 0, vy: 0, spin: 0 });
+    }
+    // Torches: a post with a flame and a warm glow, lit at dusk.
+    {
+      const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,200,110,0.9)'); g.addColorStop(0.4, 'rgba(255,160,70,0.35)'); g.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+      this.torches = []; this.glowTex = glowTex;
+      const spots = [[-2.9, FORT.z1 + 0.6], [2.9, FORT.z1 + 0.6], [-3, -21], [3, -21], [0, FORT.z0 - 0.8]];
+      for (const [x, z] of spots) {
+        const g = new THREE.Group();
+        g.add(outlined(painted(new THREE.CylinderGeometry(0.05, 0.06, 2.2, 6), MAT.woodDark, trs(0, 1.1, 0)), worldMat, 0.002));
+        const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
+        flame.position.y = 2.35; flame.scale.setScalar(0.45);
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+        glow.position.y = 2.35; glow.scale.setScalar(3.2);
+        g.add(flame, glow);
+        g.position.set(x, groundHeight(x, z), z);
+        g.userData = { flame, glow, ph: Math.random() * 6 };
+        g.visible = false;
+        scene.add(g); this.torches.push(g);
+      }
+    }
+    // Capture ring drawn on the ground with ink dashes.
+    const ringTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 512;
+      const pen = new Pen(c.getContext('2d'), 3);
+      const x = c.getContext('2d');
+      x.lineCap = 'round';
+      for (let i = 0; i < 48; i++) {
+        const a0 = (i / 48) * Math.PI * 2, a1 = a0 + 0.08;
+        pen.line([[256 + Math.cos(a0) * 236, 256 + Math.sin(a0) * 236], [256 + Math.cos((a0 + a1) / 2) * 238, 256 + Math.sin((a0 + a1) / 2) * 238], [256 + Math.cos(a1) * 236, 256 + Math.sin(a1) * 236]], 7, '#3a2a1e');
+      }
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const ring = new THREE.Mesh(new THREE.PlaneGeometry(o.r * 2, o.r * 2), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(o.x, o.y + 0.06, o.z);
+    scene.add(ring);
+    this.ring = ring;
+    // Capture progress painted on the ground inside the ring, in the attackers' colour.
+    this.capArc = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+    this.capArc.rotation.x = -Math.PI / 2; this.capArc.position.set(o.x, o.y + 0.07, o.z);
+    scene.add(this.capArc);
+    this.capK = -1;
+
+    // The attackers' camp: tents around a fire pit.
+    const tentGeo = mergeGeometries([
+      // Canvas in strips, sagging a little between the poles, the flap laced open on the dark inside.
+      ...[0, 1, 2].map((i) => {
+        const y0 = i * 0.8, R0 = 1.8 * (1 - y0 / 2.4), R1 = Math.max(0.02, 1.8 * (1 - (y0 + 0.8) / 2.4));
+        const g = new THREE.CylinderGeometry(R1, R0, 0.8, 12, 1, true), p = g.getAttribute('position');
+        for (let k = 0; k < p.count; k++) { const x = p.getX(k), z = p.getZ(k), a = Math.atan2(x, z), q = ((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2), f = (Math.cos(Math.PI / 4) / Math.cos(q - Math.PI / 4)) * (1 - 0.05 * Math.sin(q * 2) * (i < 2 || p.getY(k) < 0 ? 1 : 0)); p.setX(k, x * f); p.setZ(k, z * f); }
+        g.computeVertexNormals();
+        return painted(g, ['#d9caa6', '#e6dabb', '#efe5cb'][i], trs(0, y0 + 0.4, 0, 0, Math.PI / 4, 0));
+      }),
+      painted(new THREE.TorusGeometry(1.27, 0.045, 4, 4), TEAMS[0].main, trs(0, 0.03, 0, Math.PI / 2, 0, Math.PI / 4, 1.42, 1.42, 1)),
+      painted(new THREE.ConeGeometry(0.46, 1.25, 3), '#3a2c22', trs(0, 0.62, 0.86, -0.5, 0, 0, 1, 1, 0.35)),
+      painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(-0.36, 0.6, 1.04, -0.5, 0.5, 0.12, 1, 1, 0.3)),
+      painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(0.36, 0.6, 1.04, -0.5, -0.5, -0.12, 1, 1, 0.3)),
+      painted(new THREE.CylinderGeometry(0.05, 0.06, 3.1, 6), MAT.woodDark, trs(0, 1.5, 0)),
+      painted(new THREE.SphereGeometry(0.09, 8, 6), MAT.brass, trs(0, 3.05, 0)),
+      painted(new THREE.ConeGeometry(0.22, 0.5, 3), TEAMS[0].main, trs(0.24, 2.72, 0, 0, 0, -Math.PI / 2, 1, 1, 0.12)),
+      ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].flatMap(([x, z]) => [painted(new THREE.CylinderGeometry(0.012, 0.012, 1.35, 4), MAT.rope, trs(x * 1.5, 0.42, z * 1.5, z * 0.78, 0, -x * 0.78)), painted(new THREE.CylinderGeometry(0.035, 0.02, 0.35, 5), MAT.woodDark, trs(x * 1.92, 0.1, z * 1.92, z * -0.25, 0, x * 0.25))]),
+    ].map((g) => (g.index ? g : g)));
+    const tents = outlinedInstanced(tentGeo, worldMat, 6, 0.0022);
+    // Pitched inside the ring of ribbons that holds the attackers until the battle starts.
+    [[-11, 57.5], [11, 57.5], [-10.5, 48], [10.5, 48], [-5, 63], [5, 63]].forEach(([x, z], i) => tents.mesh.setMatrixAt(i, trs(x, groundHeight(x, z) - 0.05, z, 0, i * 0.7, 0)));
+    tents.mesh.instanceMatrix.needsUpdate = true;
+    scene.add(tents.mesh, tents.line);
+    // Logs leaning together in a ring of stones, on a bed of ash and embers.
+    const fire = outlined(mergeGeometries([
+      ...[0, 1, 2, 3, 4, 5].map((i) => { const a = (i / 6) * Math.PI * 2 + 0.3; return painted(new THREE.CylinderGeometry(0.055, 0.085, 0.95, 7), i % 2 ? MAT.woodDark : '#6b4730', trs(Math.cos(a) * 0.27, 0.36, Math.sin(a) * 0.27, Math.sin(a) * -0.62, 0, Math.cos(a) * 0.62)); }),
+      ...Array.from({ length: 11 }, (_, i) => { const a = (i / 11) * Math.PI * 2, q = 0.16 + ((i * 7) % 5) * 0.018; return painted(new THREE.IcosahedronGeometry(q, 0), ['#8b8a84', '#77766f', '#9b988f'][i % 3], trs(Math.cos(a) * 0.74, 0.06, Math.sin(a) * 0.74, i, i * 2, 0, 1.15, 0.8, 1)); }),
+      painted(new THREE.CylinderGeometry(0.62, 0.66, 0.05, 14), '#4a3c34', trs(0, 0.02, 0)),
+    ].map((g) => { const o = g.index ? g.toNonIndexed() : g; return o; })), worldMat, 0.002);
+    fire.position.set(0, groundHeight(0, 56), 56); scene.add(fire);
+    this.fireSpot = [0, groundHeight(0, 56) + 0.3, 56];
+    // Flames dancing on the logs, and a warm glow that shows at dusk.
+    this.campFlames = [[0, 0.82, 0, 1.25], [-0.2, 0.62, 0.14, 0.85], [0.2, 0.6, -0.12, 0.8]].map(([x, y, z, sc], i) => {
+      const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
+      f.position.set(x, y, z); f.scale.setScalar(sc); f.userData = { sc, ph: i * 2.1, y };
+      fire.add(f); return f;
+    });
+    // Firelight: at dusk the nearest torches (and the camp fire) really light what's round them. High only.
+    if (quality === 'high') this.lamps = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff9f4a', 0, 11, 1.4); l.userData = { at: null, k: 0 }; scene.add(l); return l; });
+    this.campGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: '#ffb46a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
+    this.campGlow.position.set(0, 0.6, 0); this.campGlow.scale.setScalar(6); fire.add(this.campGlow);
+
+    this.ribbons = new CampRibbons(scene, world.map.pen, worldMat);
+
+    // First-person hands live in their own little scene drawn over the world.
+    this.vmScene = new THREE.Scene();
+    this.vmCam = new THREE.PerspectiveCamera(72, 1, 0.01, 10);
+    const vs = new THREE.DirectionalLight('#fff1d2', 2.2); vs.position.set(-2, 4, 3);
+    this.vmScene.add(vs, new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.3));
+    this.viewmodel = new Viewmodel(this.vmScene);
+
+    // What casts and takes shadows: everything solid, but not its ink.
+    if (this.shadows) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
+    this.avatars = new Map();
+    this.t = 0;
+    this.resize();
+    // Phones change the picture's size without saying so (bars sliding away), or say so before it has happened (a
+    // turn), so the canvas itself is watched; it's resized as the next frame is drawn.
+    this.sizeStale = false;
+    const stale = () => { this.sizeStale = true; };
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(stale).observe(canvas);
+    addEventListener('resize', stale);
+    for (const [t, e] of [[window, 'orientationchange'], [document, 'fullscreenchange']]) t.addEventListener(e, () => { stale(); for (const ms of [100, 400, 1000]) setTimeout(stale, ms); });
+  }
+
+  // How tall a view (degrees) to use for one that is `fov` on an ordinary 16:9 screen. On a phone held sideways the
+  // screen is much wider than that, and the same height would pull everything toward its ends out of shape.
+  viewFov(fov) {
+    const wide = this.camera.aspect / (16 / 9);
+    if (!this.capWide || wide <= 1) return fov;
+    return (Math.atan(Math.tan((fov * Math.PI) / 360) / wide) * 360) / Math.PI;
+  }
+
+  // The picture's size on screen and the size it's drawn at, for the server's log.
+  shape() { const c = this.renderer.domElement, b = c.getBoundingClientRect(); return { sw: b.width, sh: b.height, dw: c.width, dh: c.height }; }
+
+  resize() {
+    this.sizeStale = false;
+    const c = this.renderer.domElement;
+    const w = c.clientWidth || innerWidth, h = c.clientHeight || innerHeight, was = this.sized;
+    if (was && was[0] === w && was[1] === h) return;
+    this.sized = [w, h];
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    this.vmCam.aspect = w / h; this.vmCam.updateProjectionMatrix();
+  }
+
+  // ---- match state ----
+  // Weather for the match: 'fair', 'mist' or 'drizzle'. Layered under the time of day.
+  setWeather(kind) {
+    this.weather = kind;
+    shared.wet.value = kind === 'drizzle' ? 1 : kind === 'mist' ? 0.3 : 0;
+    if (kind === 'drizzle' && !this.rain) {
+      const n = this.quality === 'high' ? 650 : 200;
+      const geo = new THREE.PlaneGeometry(0.02, 0.7);
+      this.rain = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#e6edf2', transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide }), n);
+      this.rain.frustumCulled = false;
+      this.rainDrops = Array.from({ length: n }, () => ({ x: (Math.random() - 0.5) * 40, y: Math.random() * 18, z: (Math.random() - 0.5) * 40 }));
+      this.scene.add(this.rain);
+      // Little rings where drops land on the ground near you.
+      const sn = this.quality === 'high' ? 48 : 24;
+      const ring = new THREE.RingGeometry(0.78, 1, 14); ring.rotateX(-Math.PI / 2);
+      this.splash = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ color: '#eef3f4', transparent: true, opacity: 0.42, depthWrite: false, fog: true }), sn);
+      this.splash.frustumCulled = false;
+      this.splashes = Array.from({ length: sn }, () => ({ t: Math.random() * 0.45, x: 0, y: -99, z: 0, s: 1 }));
+      this.scene.add(this.splash);
+    }
+    if (this.rain) { this.rain.visible = kind === 'drizzle'; this.splash.visible = kind === 'drizzle'; }
+    setRain(kind === 'drizzle');
+    this.applyTimeOfDay();
+  }
+
+  // Lend the few lamps there are to whichever fires are nearest, fading as they change hands.
+  lightLamps(dt) {
+    const dusk = Math.max(0, Math.min(1, (this.tod - 0.35) / 0.5)), c = this.camera.position;
+    if (!this._fires) { this._fires = this.torches.map((t) => ({ x: t.position.x, y: t.position.y + 2.3, z: t.position.z, k: 1, ph: t.userData.ph })); this._fires.push({ x: this.fireSpot[0], y: this.fireSpot[1] + 0.7, z: this.fireSpot[2], k: 0.62, ph: 2 }); }
+    if (dusk > 0 && !(this._lampAt > this.t)) {
+      this._lampAt = this.t + 0.4;
+      const near = [...this._fires].sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z)).slice(0, this.lamps.length);
+      for (const l of this.lamps) if (l.userData.at && !near.includes(l.userData.at)) l.userData.go = true;
+      for (const f of near) if (!this.lamps.some((l) => l.userData.at === f)) { const l = this.lamps.find((q) => !q.userData.at || (q.userData.go && q.userData.k < 0.05)); if (l) { l.userData.at = f; l.userData.go = false; l.position.set(f.x, f.y, f.z); } }
+    }
+    for (const l of this.lamps) {
+      const u = l.userData, f = u.at, want = f && !u.go ? dusk : 0;
+      u.k += (want - u.k) * Math.min(1, dt * 5);
+      l.intensity = f && u.k > 0.01 ? u.k * f.k * 14 * (0.88 + Math.sin(this.t * 13 + f.ph) * 0.07 + Math.sin(this.t * 7.3 + f.ph * 2) * 0.06) : 0;
+    }
+  }
+
+  // The sun's shadows cover the ground around and ahead of the viewer, moving in whole steps of the map so they don't crawl.
+  placeSun(now) {
+    if (!this.shadows || !this.sunUse) return;
+    const { sun } = this.light, c = this.camera, d = this.sunUse, f = this._sunF || (this._sunF = new THREE.Vector3());
+    c.getWorldDirection(f); f.y = 0; if (f.lengthSq() > 1e-4) f.normalize();
+    const cx = c.position.x + f.x * SHADE * 0.55, cz = c.position.z + f.z * SHADE * 0.55, cy = groundHeight(c.position.x, c.position.z);
+    // Axes across the map, to snap along.
+    const rx = this._sunR || (this._sunR = new THREE.Vector3()), up = this._sunU || (this._sunU = new THREE.Vector3());
+    rx.set(0, 1, 0).cross(d).normalize(); up.crossVectors(d, rx).normalize();
+    const p = this._sunP || (this._sunP = new THREE.Vector3()), step = (SHADE * 2) / 2048;
+    p.set(cx, cy, cz);
+    const a = p.dot(rx), b = p.dot(up);
+    p.addScaledVector(rx, Math.round(a / step) * step - a).addScaledVector(up, Math.round(b / step) * step - b);
+    sun.target.position.copy(p); sun.position.copy(p).addScaledVector(d, 95);
+    sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+  }
+  dropShadows() { this.shadows = false; this.light.sun.castShadow = false; this.renderer.shadowMap.enabled = false; this.applyTimeOfDay(); }
+
+  // Time of day: 0 is a bright afternoon, 1 is dusk. The second round of a match is fought at dusk.
+  setTimeOfDay(k, instant = false) { this.todTarget = k; if (instant) { this.tod = k; this.applyTimeOfDay(); } }
+
+  applyTimeOfDay() {
+    const k = this.tod, L = (a, b) => new THREE.Color(a).lerp(new THREE.Color(b), k);
+    const { sun, hemi } = this.light;
+    sun.color.copy(L('#fff1d2', '#ffb070')); sun.intensity = 2.5 - k * 0.7;
+    this.sunDir.set(-46 - k * 32, 48 - k * 34, 12 + k * 14);
+    // (Low in the sky at dusk, but not so low that the shadows run on for ever.)
+    sun.position.copy(this.sunDir); if (this.shadows) sun.position.y = Math.max(sun.position.y, 24);
+    this.sunUse = sun.position.clone().normalize();
+    // The lower the sun, the more the shadow map needs to be told to leave the ground itself alone.
+    { const g = 1 / Math.max(0.25, this.sunUse.y) - 1; sun.shadow.normalBias = 0.05 + g * 0.07; sun.shadow.bias = -0.0004 - g * 0.0006; }
+    hemi.color.copy(L('#d9dcef', '#9a86b8')); hemi.groundColor.copy(L('#8a7a62', '#5a4440')); hemi.intensity = 1.16 - k * 0.24;
+    this.scene.fog.color.copy(L('#e6d9b9', '#d8a88a'));
+    // Weather tints and thickens the air.
+    const wx = this.weather || 'fair';
+    if (wx === 'mist') { this.scene.fog.near = 4; this.scene.fog.far = 62; this.scene.fog.color.lerp(new THREE.Color('#e3e6df'), 0.75); sun.intensity *= 0.7; }
+    else if (wx === 'drizzle') { this.scene.fog.near = 20; this.scene.fog.far = 110; this.scene.fog.color.lerp(new THREE.Color('#b9c0c2'), 0.6); sun.intensity *= 0.55; hemi.intensity *= 0.9; }
+    else { this.scene.fog.near = 35; this.scene.fog.far = 150; }
+    const u = this.sky.sky.material.uniforms;
+    u.top.value.copy(L('#5f9fc4', '#3f4f86')); u.mid.value.copy(L('#dbe6da', '#eda777')); u.bot.value.copy(L('#efe0bf', '#d99a7a'));
+    u.glow.value.copy(L('#fff0c4', '#ffd08a')); u.sunAt.value.copy(this.sunDir).normalize(); u.haze.value = wx === 'fair' ? 1 : wx === 'mist' ? 0.5 : 0.25; u.stars.value = wx === 'drizzle' ? 0 : Math.max(0, (k - 0.45) / 0.55) * (wx === 'mist' ? 0.4 : 1);
+    if (wx !== 'fair') { const g = new THREE.Color(wx === 'mist' ? '#dfe3dc' : '#a9b1b5'); const amt = wx === 'mist' ? 0.55 : 0.6; u.top.value.lerp(g, amt); u.mid.value.lerp(this.scene.fog.color, wx === 'mist' ? 0.9 : 0.8); u.bot.value.lerp(g, amt); }
+    else u.mid.value.lerp(this.scene.fog.color, 0.35);
+    this.sky.sun.position.copy(this.sunDir).normalize().multiplyScalar(330);
+    // Thin, hazy or gone, by the weather.
+    sun.shadow.intensity = wx === 'mist' ? 0.4 : wx === 'drizzle' ? 0.3 : 1;
+    shared.cloud.value = this.shadows && wx === 'fair' ? Math.max(0, 1 - k * 1.4) : 0;
+    this.placeSun(true);
+    this.sky.sun.material.color.copy(L('#ffffff', '#ffb27a'));
+    for (const c of this.sky.clouds) { c.material.color.copy(L('#ffffff', '#f6c0a0')); const o = (c.userData.o ??= c.material.opacity) * (wx === 'mist' ? 0.4 : wx === 'drizzle' ? 0.7 : 1); c.material.opacity = o; if (c.material.premultipliedAlpha) c.material.color.multiplyScalar(o); }
+    this.sky.hills.material.color.copy(L('#ffffff', '#b89aa6')); this.sky.hills.material.opacity = wx === 'mist' ? 0.12 : wx === 'drizzle' ? 0.5 : 0.9;
+    if (this.fx) this.fx.tint.copy(L('#ffffff', '#c79f90')).multiplyScalar(wx === 'drizzle' ? 0.86 : 1);
+    for (const t of this.torches || []) t.visible = k > 0.4;
+    // At dusk the drifting motes become fireflies.
+    if (this.motes) {
+      const m = this.motes.material;
+      m.color.copy(L('#ffffff', '#e8ff8a'));
+      m.size = 0.09 + k * 0.07;
+      const glow = k > 0.5;
+      if ((m.blending === THREE.AdditiveBlending) !== glow) { m.blending = glow ? THREE.AdditiveBlending : THREE.NormalBlending; m.needsUpdate = true; }
+    }
+    setAmbienceMood(k);
+  }
+
+  setDefenders(team) {
+    this.defenders = team;
+    this.flags.forEach((f, i) => { f.visible = i === team; });
+    this.pennants.forEach((pn) => pn.pair.forEach((b, i) => { b.visible = i === team; }));
+  }
+
+  setCapture(k, attackers, contested = false) {
+    // The banner slides down the pole as the attackers hold the ring.
+    const o = this.world.map.objective;
+    const kk = Math.round(Math.min(1, Math.max(0, k)) * 240) / 240;
+    if (kk !== this.capK) {
+      this.capK = kk; this.capArc.geometry.dispose();
+      this.capArc.geometry = kk > 0 ? new THREE.RingGeometry(o.r * 0.78, o.r * 0.94, 72, 1, Math.PI / 2, Math.PI * 2 * kk) : new THREE.BufferGeometry();
+    }
+    if (attackers != null) this.capArc.material.color.set(TEAMS[attackers].main);
+    this.capContested = !!contested;
+    const top = o.y + 6.3, bottom = o.y + 2.4;
+    const y = top - (top - bottom) * Math.min(1, k);
+    for (const f of this.flags) f.position.set(o.x + 0.08, y, o.z);
+    if (k >= 1 && attackers != null) this.flags.forEach((f, i) => { f.visible = i === attackers; });
+  }
+
+  // Anything resting on a piece goes when that piece goes.
+  checkSupports(instant = false) {
+    for (const pn of this.pennants) {
+      if (pn.state === 'up' && !this.world.alive[pn.on]) {
+        if (instant) { pn.state = 'gone'; pn.group.visible = false; continue; }
+        pn.state = 'falling'; pn.t = 0; pn.vy = 2; pn.spin = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 2);
+      }
+    }
+  }
+
+  // A new round: everything stands again.
+  resetSupports() {
+    for (const pn of this.pennants) {
+      pn.state = 'up'; pn.group.visible = true; pn.group.position.copy(pn.home); pn.group.rotation.set(0, 0, 0);
+    }
+    this.fx.clearStuck();
+  }
+
+  // A paw print where a foot came down: on the dirt road and yard, or anywhere once the rain has made mud.
+  stepPrint(x, y, z, yaw, side, sp) {
+    const gy = groundHeight(x, z);
+    if (y > gy + 0.3) return;
+    const k = Math.min(1, this.road(x, z));
+    const str = this.weather === 'drizzle' ? 0.3 + 0.35 * k : k > 0.25 ? 0.15 + 0.25 * k : 0;
+    if (str <= 0) return;
+    // A step covers two strides' worth of ground, so press both feet: this one ahead, the other behind.
+    const size = (SPECIES[sp]?.radius || 0.42) * 0.6, life = this.weather === 'drizzle' ? 14 : 8, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    this.fx.footprint(x + fx * 0.3, gy, z + fz * 0.3, yaw, side, size, str, life);
+    this.fx.footprint(x - fx * 0.5, gy, z - fz * 0.5, yaw, -side, size, str, life - 0.4);
+  }
+
+  // ---- avatars ----
+  // How high the ground is under a foot (near enough: the earth, or the boards they're on).
+  get underfoot() { return this._uf || (this._uf = (x, z) => groundHeight(x, z)); }
+  avatar(id, sp, team, name, isAlly) {
+    let a = this.avatars.get(id);
+    if (a && (a.sp !== sp || a.team !== team)) { this.dropAvatar(id); a = null; }
+    if (!a) {
+      const c = makeCreature(sp, team);
+      const group = new THREE.Group();
+      const blob = blobShadow(this.shadows ? 0.42 : 0.6);
+      group.add(c.root, blob);
+      if (this.shadows) for (const me of c.meshes) { me.castShadow = me === c.meshes[0]; me.receiveShadow = me === c.meshes[0]; }
+      const tag = nameTag(name, team, isAlly);
+      tag.position.y = c.height + 0.45;
+      group.add(tag);
+      this.scene.add(group);
+      a = { id, sp, team, c, group, tag, swingAt: -1, lastSwingN: -1, deadAt: -1, name, phase: 0, lastT: this.t, air: false, landAt: -9, hurtAt: -9, relAt: -9, prevDraw: 0, trail: null };
+      this.avatars.set(id, a);
+    }
+    return a;
+  }
+
+  nameTag(name, team) { return nameTag(name, team, true); }
+  dropAvatar(id) { const a = this.avatars.get(id); if (a) { if (a.trail) { a.trail.clear(); a.trail.owner = null; } this.scene.remove(a.group); a.c.skeleton.dispose(); this.avatars.delete(id);
+    // What was drawn just for this one (its name, health bar and glow) goes with it; models are shared.
+    for (const o of [a.tag, a.hpBar, a.rally]) { const m = o && (o.material || o.sp?.material); if (m) { m.map?.dispose(); m.dispose(); } if (o && o === a.rally) o.geometry.dispose(); } } }
+
+  // fl: 0 normal, 1 red outline only, 2 white body and red outline.
+  setFlash(a, fl) {
+    if (!a.flashParts) {
+      a.flashParts = [];
+      a.c.root.traverse((o) => { if (o.isMesh) a.flashParts.push({ o, orig: o.material, ink: !!o.material.uniforms?.uWidth }); });
+    }
+    for (const p of a.flashParts) {
+      if (p.ink) p.o.material = fl ? outlineMaterial(p.orig.uniforms.uWidth.value, FLASH_INK) : p.orig;
+      else p.o.material = fl === 2 ? flashMat() : p.orig;
+    }
+  }
+
+  // Where an archer's bow is drawn, for arrows leaving it.
+  bowOf(id) {
+    const a = this.avatars.get(id), b = a && a.group.visible && a.c.parts.bow;
+    return b ? b.getWorldPosition(new THREE.Vector3()) : null;
+  }
+
+  poseAvatar(a, s) {
+    const dt = Math.min(0.1, this.t - a.lastT); a.lastT = this.t;
+    const ht = this.t - a.hurtAt;
+    const down = s.alive && !!s.down;
+    const fl = !s.alive ? 0 : ht < 0.07 ? 2 : ht < 0.18 ? 1 : 0;
+    if (fl !== (a.flash || 0)) { this.setFlash(a, fl); a.flash = fl; }
+    a.group.position.set(s.x, s.y, s.z);
+    // How it's really moving, in its own frame: worked out from where it's drawn, smoothed over the steps between messages.
+    if (a.px == null || dt <= 0 || Math.hypot(s.x - a.px, s.z - a.pz) > 2.5) { if (dt > 0 || a.px == null) { a.vx = a.vz = a.vy = 0; } }
+    else { const k = 1 - Math.exp(-dt * 16); a.vx += ((s.x - a.px) / dt - a.vx) * k; a.vz += ((s.z - a.pz) / dt - a.vz) * k; a.vy += ((s.y - a.py) / dt - a.vy) * (1 - Math.exp(-dt * 22)); }
+    if (dt > 0 || a.px == null) { a.px = s.x; a.py = s.y; a.pz = s.z; }
+    const sinY = Math.sin(s.yaw), cosY = Math.cos(s.yaw), vf = -a.vx * sinY - a.vz * cosY, vs = a.vx * cosY - a.vz * sinY;
+    const going = Math.hypot(vf, vs);
+    // Lean into turns while moving.
+    const dyaw = Math.atan2(Math.sin(s.yaw - (a.lastYaw ?? s.yaw)), Math.cos(s.yaw - (a.lastYaw ?? s.yaw)));
+    a.lastYaw = s.yaw;
+    // Turning on the spot: the feet shuffle round.
+    a.turnRate = (a.turnRate || 0) + ((dt > 0 ? Math.abs(dyaw) / dt : 0) - (a.turnRate || 0)) * Math.min(1, dt * 10);
+    const shuffle = s.alive && !down && !s.air && s.speed < 0.3 ? Math.max(0, Math.min(1, (a.turnRate - 0.9) / 1.5)) : 0;
+    if (shuffle > 0) a.phase += a.turnRate * dt * 1.4;
+    a.bank = (a.bank || 0) + ((dt > 0 ? Math.max(-0.25, Math.min(0.25, (dyaw / dt) * 0.05 * Math.min(1, s.speed / 3))) : 0) - (a.bank || 0)) * Math.min(1, dt * 8);
+    a.c.root.rotation.y = s.yaw + Math.PI;
+    const sp = SPECIES[a.sp], w = sp.weapon;
+    if (s.swingN !== a.lastSwingN) {
+      if (a.lastSwingN !== -1 && w.kind === 'melee') { a.swingAt = this.t; if (s.enemy) a.glintAt = this.t + (s.combo === 3 ? 0 : 0.04); }
+      a.lastSwingN = s.swingN;
+    }
+    const sd = w.kind === 'melee' ? swingDef(w, s.combo | 0) : { windup: 0.2, recover: 0.4 };
+    // A press held into a lunge never strikes: drop the swing and draw back instead.
+    if (s.lungeC) { if (!(a.lungeAt >= 0)) a.lungeAt = this.t; a.swingAt = -1; } else a.lungeAt = -1;
+    if (s.kicking) { if (!(a.kickAt >= 0)) { a.kickAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('swing', [s.x, s.y + 0.5, s.z], 0.4, 1.25); } } else if (this.t - (a.kickAt ?? -9) > 0.5) a.kickAt = -1; // (with the whoosh of a kick, landing or not)
+    if (s.building) { if (!(a.buildAt >= 0)) a.buildAt = this.t; } else a.buildAt = -1;
+    if (s.nocking) { if (!(a.nockAt >= 0) || a.nockN !== s.swingN) { a.nockAt = this.t; a.nockN = s.swingN; } } else a.nockAt = -1;
+    // A blow that lands holds the weapon in it for a beat.
+    if (a.hold > 0 && a.swingAt >= 0) { const h = Math.min(a.hold, dt); a.hold -= h; a.swingAt += h; }
+    const swingT = a.swingAt >= 0 ? this.t - a.swingAt : -1;
+    if (swingT > sd.windup + sd.recover) a.swingAt = -1;
+    const strikeArm = a.sp === 'hare' && s.combo === 1 ? 'handL' : 'handR';
+    if (!s.alive && a.deadAt < 0) a.deadAt = this.t;
+    // Arrows drop out in time, and a fresh life starts without them.
+    if (a.stuckIn && a.stuckIn.length && (this.t - a.stuckIn[0].t > 14 || (s.alive && a.deadAt >= 0))) { const all = s.alive && a.deadAt >= 0; do { a.stuckIn.shift().m.removeFromParent(); } while (all && a.stuckIn.length); }
+    // Back in the field: up with a hop out of a puff.
+    if (s.alive && a.deadAt >= 0) { a.bornAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 40) this.fx.puff(s.x, s.y + 0.5, s.z, { size: 0.5, grow: 1.5, life: 0.55, vy: 0.3 }); }
+    if (s.alive) a.deadAt = -1;
+    // Knocked down, up again, or out from the ground (which leaves them lying as they are).
+    if (down && !(a.downAt >= 0)) { a.downAt = this.t - (s.downA || 0); a.upAt = -9; }
+    else if (s.alive && !down && a.downAt >= 0) { a.downAt = -1; a.upAt = this.t; }
+    const lying = a.downAt >= 0;
+    // Stride by distance covered, so feet don't slide at any speed.
+    const before = a.phase;
+    a.phase += (down ? s.speed * 2.7 : strideRate(a.sp, going)) * dt;
+    // A footfall each time a foot comes down, for creatures close enough to hear.
+    if (s.alive && !down && !s.air && (Math.floor(before / TAU) !== Math.floor(a.phase / TAU) || Math.floor(before / TAU + strideOff(a.sp)) !== Math.floor(a.phase / TAU + strideOff(a.sp))) && this.camera.position.distanceTo(a.group.position) < 16) {
+      const st = STEP_FEEL[a.sp] || STEP_FEEL.wolf;
+      play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1));
+      this.stepPrint(s.x, s.y, s.z, s.yaw, Math.floor(before / TAU) !== Math.floor(a.phase / TAU) ? 1 : -1, a.sp);
+      if (going > 4.2 && this.weather !== 'drizzle') this.fx.dust(s.x - a.vx * 0.05, s.y, s.z - a.vz * 0.05, a.sp === 'badger' ? 0.3 : 0.2);
+      if ((a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
+    }
+    if (s.blocking && !a.wasBlocking && this.camera.position.distanceTo(a.group.position) < 12) play('guardUp', [s.x, s.y + 1, s.z], 0.8, a.sp === 'hare' ? 1.5 : a.sp === 'badger' ? 0.8 : 1);
+    a.wasBlocking = s.blocking;
+    // Landing: a squash and a little dust.
+    if (a.air && !s.air && s.alive && !down) { a.landAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('land', [s.x, s.y, s.z], 0.5 * (STEP_FEEL[a.sp] || [1])[0], (STEP_FEEL[a.sp] || [1, 1])[1]); this.fx.puff(s.x, s.y + 0.1, s.z, { size: 0.35, grow: 1.1, life: 0.45, vy: 0.3 }); }
+    a.air = s.air;
+    if (a.prevDraw > 0 && s.draw === 0 && !s.kicking) a.relAt = this.t;
+    a.prevDraw = s.draw;
+    // Idle habits every so often when standing about.
+    if (s.alive && !down && s.speed < 0.3) {
+      a.fidgetWait = (a.fidgetWait ?? 3 + Math.random() * 5) - dt;
+      if (a.fidgetWait <= 0) { a.fidget = ['look', 'look', 'sniff', 'shift', 'shrug', 'own', 'own'][Math.floor(Math.random() * 7)]; a.fidgetAt = this.t; a.fidgetWait = 4 + Math.random() * 6; }
+    }
+    // A soft ring underfoot while rallied by a howl.
+    if (s.rallied && s.alive) {
+      if (!a.rally) {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 14, 32, 32, 31);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.7, 'rgba(210,225,255,0.55)'); g.addColorStop(1, 'rgba(210,225,255,0)');
+        x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+        a.rally = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+        a.rally.rotation.x = -Math.PI / 2; a.rally.position.y = 0.06; a.group.add(a.rally);
+      }
+      a.rally.visible = true; a.rally.material.opacity = 0.6 + Math.sin(this.t * 6) * 0.25;
+    } else if (a.rally) a.rally.visible = false;
+    // Cartoon stars circle a stunned head.
+    if ((s.stunned || down) && s.alive) {
+      if (!a.dizzy) { a.dizzy = this.fx.dizzyStars(); a.group.add(a.dizzy); }
+      a.dizzy.position.set(down ? -Math.sin(s.yaw) * 0.6 : 0, down ? 0.85 : a.c.height + 0.1, down ? -Math.cos(s.yaw) * 0.6 : 0);
+      a.dizzy.visible = !down || this.t - a.downAt > 0.5; a.dizzy.rotation.y = this.t * 5;
+    } else if (a.dizzy) a.dizzy.visible = false;
+    // Heads turn toward the nearest enemy they could see, close by; friends glance at you when you walk up.
+    {
+      if (!(a.lookAt > this.t)) {
+        a.lookAt = this.t + 0.2;
+        a.lookTo = null;
+        const inView = (x, y, z) => {
+          const rel = Math.atan2(-(x - s.x), -(z - s.z)) - s.yaw;
+          if (Math.abs(Math.atan2(Math.sin(rel), Math.cos(rel))) > SIGHT.half) return false;
+          const dx = x - s.x, dy = y - (s.y + EYE_H), dz = z - s.z, d = Math.hypot(dx, dy, dz) || 1;
+          return !this.world.raycast(s.x, s.y + EYE_H, s.z, dx / d, dy / d, dz / d, d - 0.4);
+        };
+        if (s.alive && !down && this.camera.position.distanceTo(a.group.position) < 40) {
+          let best = 10;
+          for (const o of this.avatars.values()) {
+            if (o === a || o.team === a.team || o.deadAt >= 0 || o.downAt >= 0 || !o.group.visible) continue;
+            const p = o.group.position, d = Math.hypot(p.x - s.x, p.z - s.z);
+            if (d < best && inView(p.x, p.y + 1, p.z)) { best = d; a.lookTo = [p.x, p.z, o]; }
+          }
+          const c = this.camera.position, dc = Math.hypot(c.x - s.x, c.z - s.z);
+          if (!this.selfDown && dc > 0.8 && (s.enemy ? dc < best : !a.lookTo && dc < 5) && inView(c.x, c.y - 0.3, c.z)) a.lookTo = [c.x, c.z, 0];
+        }
+      }
+      let want = 0;
+      if (a.lookTo && s.alive && !down) {
+        const o = a.lookTo[2], tx = o ? o.group.position.x : this.camera.position.x, tz = o ? o.group.position.z : this.camera.position.z;
+        const rel = Math.atan2(-(tx - s.x), -(tz - s.z)) - s.yaw;
+        want = Math.max(-1, Math.min(1, Math.atan2(Math.sin(rel), Math.cos(rel))));
+      }
+      a.look = (a.look || 0) + (want - (a.look || 0)) * Math.min(1, dt * 5);
+    }
+    // Which way the last blow pushed us, in the creature's own frame (forward, right).
+    let hPF = -1, hPR = 0;
+    if (a.hurtFrom) {
+      const px = s.x - a.hurtFrom[0], pz = s.z - a.hurtFrom[2], pl = Math.hypot(px, pz);
+      if (pl > 0.05) { hPF = (px * -Math.sin(s.yaw) + pz * -Math.cos(s.yaw)) / pl; hPR = (px * -Math.cos(s.yaw) + pz * Math.sin(s.yaw)) / pl; }
+    }
+    const camD = this.camera.position.distanceTo(a.group.position), near = camD < 24;
+    if (this.quality === 'high') { if (a.c.fine ? camD > 21 : camD < 18) setFine(a.c, !a.c.fine); }
+    // Far away, or behind the viewer, they needn't move on every frame.
+    const cam = this.camera, e = cam.matrixWorld.elements, ahead = -(e[8] * (s.x - cam.position.x) + e[9] * (s.y + 0.8 - cam.position.y) + e[10] * (s.z - cam.position.z));
+    a.due = (a.due ?? 0) - 1;
+    const rest = camD < 3 ? 0 : ahead < -1.5 ? 4 : camD > 45 ? 2 : camD > 26 ? 1 : 0;
+    if (a.due < 0 || (rest === 0)) { a.due = rest;
+    animateCreature(a.c, {
+      shuffle, gust: shared.gust.value, cheer: this.cheer && s.alive ? (a.team === this.cheer.team ? 1 : -1) : 0, cheerT: this.cheer ? Math.max(0, this.t - this.cheer.at - (a.id % 5) * 0.13) : 0,
+      hurtPF: hPF, hurtPR: hPR, look: a.look, fidget: a.fidget, fidgetT: this.t - (a.fidgetAt ?? -9), fall: a.fall, bank: a.bank, abil: a.abil, abilT: this.t - (a.abilAt ?? -9),
+      t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: s.swingN, combo: s.combo | 0, windup: sd.windup, recover: sd.recover,
+      lungeC: s.lungeC && s.alive, lungeCT: this.t - a.lungeAt, lunging: s.lunging && s.alive, nocking: s.nocking && s.alive, nockU: w.nock ? Math.min(1, (this.t - a.nockAt) / w.nock) : 0, building: s.building && s.alive, buildT: this.t - a.buildAt,
+      draw: s.draw, relT: this.t - a.relAt < 1 ? this.t - a.relAt : -1, blocking: s.blocking, stunned: s.stunned, charging: s.charging,
+      downT: lying ? (a.deadAt >= 0 ? Math.max(this.t - a.downAt, 0.4) : this.t - a.downAt) : -1, upT: this.t - (a.upAt ?? -9), helping: s.helping && s.alive, kickT: s.alive && !down && a.kickAt >= 0 ? this.t - a.kickAt : -1,
+      deadT: a.deadAt >= 0 ? this.t - a.deadAt : -1, pitch: s.pitch || 0, air: s.air && s.alive, landT: this.t - a.landAt, hurtT: this.t - a.hurtAt,
+    });
+    }
+    { const u = (this.t - (a.bornAt ?? -9)) / 0.42; if (u >= 0 && u < 1) { const q = 1 - Math.exp(-u * 6) * Math.cos(u * 9); a.c.root.scale.multiplyScalar(Math.max(0.02, q)); } }
+    // A glint on an enemy's weapon as the swing begins: your cue to block.
+    if (a.glintAt && this.t >= a.glintAt) {
+      a.glintAt = 0;
+      const arm = a.c.parts[strikeArm];
+      if (arm.userData.tip && this.camera.position.distanceTo(a.group.position) < 14) {
+        a.group.updateMatrixWorld(true);
+        const tip = arm.localToWorld(arm.userData.tip.clone());
+        this.fx.glint(tip.x, tip.y, tip.z);
+      }
+    }
+    // The ground shakes a little when a badger charges past.
+    if (s.charging && s.enemy && this.camera.position.distanceTo(a.group.position) < 7) this.fx.shake(dt * 1.5);
+    // Motion smear on nearby swings.
+    if (swingT >= 0 && a.c.parts) {
+      const [k0, , f] = swingPhase(swingT, sd.windup, sd.recover, a.sp === 'hare', s.combo === 2 || (s.combo === 3 && !!w.leap));
+      const near = this.camera.position.distanceTo(a.group.position) < 20;
+      if (near && ((k0 === 'wind' && f > 0.3) || k0 === 'strike')) { // the strike and its follow-through
+        const arm = a.c.parts[strikeArm];
+        if (arm.userData.tip) {
+          if (!a.trail) a.trail = this.trailFor(a);
+          a.group.updateMatrixWorld(true);
+          const tip = arm.localToWorld(arm.userData.tip.clone());
+          a.trail.push(tip, arm.localToWorld(arm.userData.tipBase.clone()).lerp(tip, 0.7), this.t);
+        }
+      }
+    }
+    // A dashing hare leaves a trail of little puffs.
+    if (s.dashing && s.alive) { a.trailT = (a.trailT ?? 0) - dt; if (a.trailT <= 0) { a.trailT = 0.025; this.fx.puff(s.x, s.y + 0.5 + Math.random() * 0.5, s.z, { size: 0.3, grow: 0.8, life: 0.35, vx: 0, vy: 0.2, vz: 0, tex: this.fx.puffTex[2] }); } }
+    // Dust from a charge or a lunge; a runner kicks up a little at each footfall (above).
+    if (s.alive && !s.air && (s.charging || s.lunging) && camD < 28) { a.dustT = (a.dustT ?? 0) - dt; if (a.dustT <= 0) { a.dustT = 0.06; this.fx.dust(s.x, s.y, s.z, 0.45); } }
+    a.tag.visible = s.alive && s.showTag;
+    a.tag.position.y = down ? 1.15 : a.c.height + 0.45;
+    if (a.hpBar) {
+      const show = s.alive && this.t < (a.hpUntil || 0) && s.hpFrac != null;
+      a.hpBar.sp.visible = show;
+      if (show) this.drawHealth(a, s.hpFrac, s.guard, s.guardOut);
+      a.hpBar.sp.position.y = down ? 1.0 : a.c.height + 0.25;
+    }
+    // Knocked out: topple, then vanish in a puff of stars.
+    const gone = !s.alive && this.t - a.deadAt > (lying ? 1.4 : 2.2);
+    if (gone && !a.poofed) { a.poofed = true; this.fx.poof(s.x, s.y, s.z); }
+    if (s.alive) a.poofed = false;
+    if (gone) a.downAt = -1;
+    a.group.visible = !gone;
+  }
+
+  // A small pool of smears for other creatures' swings.
+  trailFor(a) {
+    this.trails = this.trails || [];
+    let tr = this.trails.find((x) => !x.owner || x.owner.trail !== x);
+    if (!tr) {
+      if (this.trails.length >= 8) { tr = this.trails.reduce((o, x) => (x.lastUse < o.lastUse ? x : o)); if (tr.owner) tr.owner.trail = null; }
+      else { tr = new SwingTrail(this.scene); this.trails.push(tr); }
+    }
+    tr.clear(); tr.owner = a; tr.lastUse = this.t;
+    return tr;
+  }
+
+  // from: where the blow came from, so the creature recoils away from it.
+  // For defenders: a mallet floating over the nearest breach, seen through walls, so you can find it.
+  breachMark(at) {
+    if (!this.mark) {
+      const c = document.createElement('canvas'); c.width = c.height = 96;
+      const x = c.getContext('2d'); x.lineJoin = x.lineCap = 'round';
+      x.beginPath(); x.arc(48, 48, 40, 0, 7); x.fillStyle = 'rgba(242,228,196,.92)'; x.fill(); x.lineWidth = 5; x.strokeStyle = '#2a1d15'; x.stroke();
+      x.translate(48, 50); x.rotate(0.7);
+      x.lineWidth = 13; x.strokeStyle = '#2a1d15'; x.beginPath(); x.moveTo(0, 26); x.lineTo(0, -8); x.stroke();
+      x.lineWidth = 7; x.strokeStyle = '#b07a46'; x.stroke();
+      x.beginPath(); x.roundRect(-20, -26, 40, 20, 5); x.fillStyle = '#7a4e2b'; x.fill(); x.lineWidth = 4.5; x.strokeStyle = '#2a1d15'; x.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      this.mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+      this.mark.renderOrder = 8; this.scene.add(this.mark); this.markK = 0;
+    }
+    this._mp = this._mp || new THREE.Vector3();
+    if (at) this._mp.set(at[0], at[1] + Math.sin(this.t * 2.6) * 0.1, at[2]);
+    const d = at ? this._mp.distanceTo(this.camera.position) : 0;
+    // Fades out close up (the prompt takes over) and far away.
+    const want = at ? Math.max(0, Math.min(1, (d - 3.2) / 2)) * Math.max(0, Math.min(1, (46 - d) / 8)) * 0.85 : 0;
+    const mdt = Math.min(0.2, Math.max(0, this.t - (this.markT ?? this.t))); this.markT = this.t;
+    this.markK += (want - this.markK) * Math.min(1, mdt * 7);
+    this.mark.visible = this.markK > 0.02;
+    if (!this.mark.visible) return;
+    if (at) this.mark.position.copy(this._mp);
+    this.mark.material.opacity = this.markK;
+    this.mark.scale.setScalar(Math.max(0.6, d * 0.075));
+  }
+
+  // Over each fallen friend: a paw print in a ring that runs down with their time (gold, filling, while they're being
+  // helped up), seen through walls so you can find them. list: [{ id, x, y, z, left, help }].
+  fallenMarks(list) {
+    const M = this.fmarks || (this.fmarks = new Map()), keep = new Set();
+    for (const f of list) {
+      keep.add(f.id);
+      let m = M.get(f.id);
+      if (!m) {
+        const c = document.createElement('canvas'); c.width = c.height = 96;
+        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+        sp.renderOrder = 9; this.scene.add(sp);
+        M.set(f.id, (m = { c, tex, sp, key: '' }));
+      }
+      const key = Math.round(f.left * 40) + ':' + Math.round(f.help * 40);
+      if (key !== m.key) {
+        m.key = key;
+        const x = m.c.getContext('2d'), busy = f.help > 0;
+        x.clearRect(0, 0, 96, 96); x.lineCap = 'round';
+        x.beginPath(); x.arc(48, 48, 34, 0, 7); x.fillStyle = busy ? 'rgba(251,225,178,.96)' : 'rgba(242,228,196,.94)'; x.fill();
+        x.lineWidth = 13; x.strokeStyle = '#2a1d15'; x.beginPath(); x.arc(48, 48, 38, 0, 7); x.stroke();
+        x.lineWidth = 8; x.strokeStyle = busy ? '#d9a23f' : f.left < 0.35 ? '#e0552f' : '#c0502c';
+        x.beginPath(); x.arc(48, 48, 38, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (busy ? f.help : f.left)); x.stroke();
+        x.fillStyle = busy ? '#8a5f14' : '#8f3517';
+        x.beginPath(); x.ellipse(48, 57, 13, 10.5, 0, 0, 7); x.fill();
+        for (const [px, py, r] of [[31, 47, 5.5], [42, 36, 6], [54, 36, 6], [65, 47, 5.5]]) { x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }
+        m.tex.needsUpdate = true;
+      }
+      const d = this.camera.position.distanceTo(m.sp.position.set(f.x, f.y + 1.75 + Math.sin(this.t * 3 + f.id) * 0.06, f.z));
+      const near = Math.max(0, Math.min(1, (d - 1.2) / 1.2)), far = Math.max(0, Math.min(1, (60 - d) / 12));
+      m.sp.material.opacity = near * far * (f.left < 0.35 && !(f.help > 0) ? 0.7 + 0.3 * Math.sin(this.t * 9) : 0.95);
+      m.sp.visible = m.sp.material.opacity > 0.02;
+      m.sp.scale.setScalar(Math.max(0.55, d * 0.06));
+    }
+    for (const [id, m] of M) if (!keep.has(id)) { this.scene.remove(m.sp); m.tex.dispose(); m.sp.material.dispose(); M.delete(id); }
+  }
+
+  // An arrow that found its mark stays in them a while.
+  arrowInto(id, from) {
+    const a = this.avatars.get(id), body = a && a.c.parts.body;
+    if (!body || !from || !a.group.visible) return;
+    const p = a.group.position, d = new THREE.Vector3(p.x - from[0], (p.y + 0.8 - from[1]) * 0.6, p.z - from[2]).normalize();
+    const m = new THREE.Mesh(this.fx.arrowMesh.geometry, this.fx.arrowMat);
+    body.updateWorldMatrix(true, false);
+    const r = new THREE.Vector3((Math.random() - 0.5) * 0.22, (a.c.height || 1.4) * (0.48 + Math.random() * 0.16), (Math.random() - 0.5) * 0.22);
+    const at = body.worldToLocal(r.add(p).addScaledVector(d, -0.38));
+    d.add(new THREE.Vector3((Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2)).normalize();
+    const q = body.getWorldQuaternion(new THREE.Quaternion()).invert();
+    m.position.copy(at); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.applyQuaternion(q)); m.scale.setScalar(0.72);
+    body.add(m);
+    (a.stuckIn || (a.stuckIn = [])).push({ m, t: this.t });
+    if (a.stuckIn.length > 4) { const o = a.stuckIn.shift(); o.m.removeFromParent(); }
+  }
+
+  holdAvatar(id, secs) { const a = this.avatars.get(id); if (a) a.hold = secs; }
+  hurtAvatar(id, from = null) { const a = this.avatars.get(id); if (a) { a.hurtAt = this.t; a.hurtFrom = from; } }
+  // A blow that landed on someone's guard.
+  guardAvatar(id) { const a = this.avatars.get(id); if (a) a.guardAt = this.t; }
+  abilityAvatar(id, kind) { const a = this.avatars.get(id); if (a) { a.abil = kind; a.abilAt = this.t; } }
+
+  // A small health bar over an enemy you've just hit, for a few seconds.
+  showHealth(id) {
+    const a = this.avatars.get(id);
+    if (!a) return;
+    if (!a.hpBar) {
+      const c = document.createElement('canvas'); c.width = 96; c.height = 24;
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+      sp.scale.set(0.8, 0.2, 1); sp.position.y = a.c.height + 0.25; sp.renderOrder = 6;
+      a.group.add(sp);
+      a.hpBar = { sp, c, tex, shown: -1 };
+    }
+    a.hpUntil = this.t + 3;
+  }
+
+  // Health, with the guard (if it has one) as a thin blue line beneath, red while it's worn out.
+  drawHealth(a, frac, guard, out) {
+    const b = a.hpBar, k = Math.round(frac * 40), gk = guard == null ? -1 : Math.round(guard * 30) + (out ? 100 : 0);
+    if (b.shown === k && b.shownG === gk) return;
+    b.shown = k; b.shownG = gk;
+    const x = b.c.getContext('2d');
+    x.clearRect(0, 0, 96, 24);
+    x.fillStyle = '#f6ecd4'; x.strokeStyle = '#2a1d15'; x.lineWidth = 3;
+    x.beginPath(); x.roundRect(2, 2, 92, gk < 0 ? 12 : 20, 4); x.fill(); x.stroke();
+    x.fillStyle = frac < 0.35 ? '#c0502c' : '#6b8a3e';
+    x.beginPath(); x.roundRect(5, 5, Math.max(0, 86 * frac), 6, 2); x.fill();
+    if (gk >= 0) { x.fillStyle = out ? '#c0502c' : '#4d7396'; x.beginPath(); x.roundRect(5, 14, Math.max(0, 86 * guard), 5, 2); x.fill(); }
+    b.tex.needsUpdate = true;
+  }
+
+  // Which way a knocked-out creature falls, from where the blow came.
+  setFall(id, from) {
+    const a = this.avatars.get(id);
+    if (!a) return;
+    if (!from) { a.fall = 'back'; return; }
+    const yaw = a.lastYaw != null ? a.lastYaw + Math.PI : a.c.root.rotation.y; // model faces +Z after the yaw
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const dx = from[0] - a.group.position.x, dz = from[2] - a.group.position.z, l = Math.hypot(dx, dz) || 1;
+    const front = (fx * dx + fz * dz) / l, side = (fz * dx - fx * dz) / l;
+    a.fall = front > 0.5 ? 'back' : front < -0.5 ? 'front' : side > 0 ? 'left' : 'right';
+  }
+
+  // ---- first-person hands ----
+  setViewmodel(sp, team) { this.viewmodel.set(sp, team); }
+  animateViewmodel(p, moving) {
+    const vm = this.viewmodel, sw = vm.sway || { x: 0, y: 0 }, push = vm.push || { f: 0, s: 0 };
+    // Both paws swing round together behind a turn, and tip into a strafe.
+    this.vmCam.rotation.set(sw.y * 0.5 - push.f * 0.02, -sw.x * 0.7, -sw.x * 0.5 + push.s * 0.03, 'YXZ');
+    vm.update(p, moving, this.t);
+  }
+
+  render(dt, showVm) {
+    if (this.sizeStale) this.resize();
+    this.t += dt;
+    tickToon(dt);
+    windTime.value = this.t;
+    // Gusts come and go every half minute or so; trees lean into them and the wind swells with them.
+    {
+      const wx = this.weather === 'mist' ? 0.35 : this.weather === 'drizzle' ? 1.25 : 1;
+      const g = Math.max(0, Math.sin(this.t * 0.21) * 0.65 + Math.sin(this.t * 0.53 + 1.7) * 0.35) ** 1.5 * wx;
+      shared.wind.value = this.t; shared.gust.value = g;
+      if ((this._gustN = (this._gustN || 0) + 1) % 15 === 0) setWindGust(g);
+      // The banner snaps in the wind when you're near it, faster in a gust.
+      {
+        const ob = this.world.map.objective, c = this.camera.position, bd = Math.hypot(ob.x - c.x, ob.z - c.z);
+        if (bd < 16 && this.t > (this._flapAt || 0)) { play('flap', [ob.x, ob.y + 5, ob.z], 0.45 + g * 0.6, 0.9 + Math.random() * 0.2); this._flapAt = this.t + Math.max(0.3, 1.2 - g * 0.8) * (0.7 + Math.random() * 0.6); }
+      }
+      // Leaves blow past in a gust.
+      if (g > 0.45 && Math.random() < dt * 7 * g) this.fx.windLeaf(this.camera.position, g);
+      // In a strong gust the nearest pine creaks now and then.
+      if (g > 0.55 && this.t > (this._creakAt || 0)) {
+        const c = this.camera.position;
+        let best = null, bd = 15;
+        for (const tr of this.treeSpots) { const d = Math.hypot(tr.x - c.x, tr.z - c.z); if (d < bd) { bd = d; best = tr; } }
+        if (best) play('pineCreak', [best.x, (best.y ?? groundHeight(best.x, best.z)) + 4, best.z], 1.0, 0.9 + Math.random() * 0.2);
+        this._creakAt = this.t + 5 + Math.random() * 7;
+      }
+    }
+    // Creatures push the grass aside as they walk through it (the nearest eight to the camera).
+    {
+      const c = this.camera.position, arr = grassPush.value, cand = this._pushC || (this._pushC = []);
+      cand.length = 0;
+      const f = this.selfFeet;
+      if (f && f[1] - groundHeight(f[0], f[2]) < 0.5) cand.push([f[0], f[2], 0, 1]);
+      for (const a of this.avatars.values()) {
+        if (!a.group.visible) continue;
+        const p = a.group.position, d = Math.hypot(p.x - c.x, p.z - c.z);
+        if (d > 25 || p.y - groundHeight(p.x, p.z) > 0.5) continue;
+        cand.push([p.x, p.z, d, a.deadAt >= 0 ? 1.4 : 1.05]);
+      }
+      cand.sort((u, v) => u[2] - v[2]);
+      for (let i = 0; i < 8; i++) { const q = cand[i]; if (q) arr[i].set(q[0], q[1], q[3], 1); else arr[i].w = 0; }
+    }
+    if (this.rain && this.rain.visible) {
+      // Under a roof the rain goes dull and stops falling right around you.
+      if ((this._coverT = (this._coverT || 0) - dt) <= 0) {
+        const cp = this.camera.position;
+        this._coverT = 0.25;
+        this.covered = !!this.world.raycast(cp.x, cp.y + 0.3, cp.z, 0, 1, 0, 14, { noTrees: true });
+        setRainCover(this.covered ? 1 : 0);
+      }
+      // Rain falls on a slant around the viewer and wraps back to the top.
+      // (Each streak turns its flat side to the eye; near ones are thin and the very nearest are left out.)
+      const c = this.camera.position, m = this._rm || (this._rm = new THREE.Matrix4()), e = m.elements, k0 = Math.hypot(1.6, 15), ux = -1.6 / k0, uy = 15 / k0;
+      this.rainDrops.forEach((d, i) => {
+        d.y -= dt * 15; d.x += dt * 1.6;
+        if (d.y < c.y - 3) { d.y = c.y + 12 + Math.random() * 6; d.x = c.x + (Math.random() - 0.5) * 40; d.z = c.z + (Math.random() - 0.5) * 40; }
+        if (Math.abs(d.x - c.x) > 22) d.x = c.x + (Math.random() - 0.5) * 40;
+        if (Math.abs(d.z - c.z) > 22) d.z = c.z + (Math.random() - 0.5) * 40;
+        const tx = c.x - d.x, tz = c.z - d.z, near = Math.hypot(tx, tz);
+        if (near < 1.3 || (this.covered && near < 3)) { this.rain.setMatrixAt(i, ZERO_M); return; }
+        const w = Math.min(1.5, 0.28 + near * 0.06), l = Math.min(1.15, 0.5 + near * 0.06);
+        let rx = uy * tz, ry = -ux * tz, rz = -uy * tx; const rl = Math.hypot(rx, ry, rz) || 1; rx *= w / rl; ry *= w / rl; rz *= w / rl;
+        e[0] = rx; e[1] = ry; e[2] = rz; e[4] = ux * l; e[5] = uy * l; e[6] = 0; e[8] = tx / near; e[9] = 0; e[10] = tz / near; e[12] = d.x; e[13] = d.y; e[14] = d.z;
+        this.rain.setMatrixAt(i, m);
+      });
+      this.rain.instanceMatrix.needsUpdate = true;
+      // Splashes: each ring spreads and vanishes, then pops up somewhere else nearby.
+      const fw = this.camera.getWorldDirection(this._sf || (this._sf = new THREE.Vector3())), yaw = Math.atan2(fw.x, fw.z);
+      const eq = this._sq || (this._sq = new THREE.Quaternion()), sc = this._sv || (this._sv = new THREE.Vector3()), sp = this._sp || (this._sp = new THREE.Vector3());
+      this.splashes.forEach((d, i) => {
+        d.t += dt;
+        if (d.t > 0.45) {
+          d.t = Math.random() * 0.1;
+          const a = yaw + (Math.random() - 0.5) * 2.6, r = 1.5 + Math.random() * 11;
+          d.x = c.x + Math.sin(a) * r; d.z = c.z + Math.cos(a) * r;
+          d.y = groundHeight(d.x, d.z) + 0.03; d.s = 0.7 + Math.random() * 0.6;
+          // No splashes under a roof.
+          if (this.world.raycast(d.x, d.y + 0.2, d.z, 0, 1, 0, 12, { noTrees: true })) d.y = -99;
+        }
+        const k = d.t / 0.45, r = (0.03 + k * 0.15) * d.s;
+        m.compose(sp.set(d.x, d.y, d.z), eq, sc.set(r, 1, r));
+        this.splash.setMatrixAt(i, k > 0.92 ? ZERO_M : m);
+      });
+      this.splash.instanceMatrix.needsUpdate = true;
+    }
+    if (Math.abs(this.todTarget - this.tod) > 0.001) { this.tod += Math.sign(this.todTarget - this.tod) * Math.min(Math.abs(this.todTarget - this.tod), dt * 0.25); this.applyTimeOfDay(); }
+    for (const t of this.torches) if (t.visible) { const u = t.userData, f = 0.85 + Math.sin(this.t * 13 + u.ph) * 0.08 + Math.sin(this.t * 7.3 + u.ph * 2) * 0.07; u.flame.scale.set(0.42 * f, 0.5 * f, 1); u.glow.material.opacity = 0.75 * f; }
+    if (this.lamps) this.lightLamps(dt);
+    this.sky.update(this.t);
+    if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < 0.35);
+    // Motes drift and wrap around the camera so there are always some nearby.
+    {
+      const p = this.motes.geometry.getAttribute('position'), c = this.camera.position;
+      for (let i = 0; i < p.count; i++) {
+        const sd = this.moteSeed[i];
+        let x = p.getX(i) + Math.sin(this.t * 0.3 + sd) * dt * 0.4 + dt * 0.25, y = p.getY(i) + Math.sin(this.t * 0.5 + sd * 2) * dt * 0.15, z = p.getZ(i) + Math.cos(this.t * 0.27 + sd) * dt * 0.4;
+        const wrap = (v, o) => (v - o > 15 ? v - 30 : v - o < -15 ? v + 30 : v);
+        x = wrap(x, c.x); z = wrap(z, c.z); y = wrap(y, c.y + 4);
+        p.setXYZ(i, x, y, z);
+      }
+      p.needsUpdate = true;
+    }
+    this.pieces.update(dt);
+    this.ribbons.update(dt, this.t, shared.gust.value, this.prepLeft ?? null, this.camera.position, (this._rl || (this._rl = new THREE.Color())).set('#ffffff').lerp(this._rd || (this._rd = new THREE.Color('#b08a8c')), this.tod || 0));
+    if (this._warm) { this._warmN = (this._warmN || 0) + 1; if (this._warmN === 2) this._warmUp(); if (this.quality === 'high' && this._warmN > 3 && this._warmN < 14) creatureTemplate(SPECIES_IDS[(this._warmN - 4) % 5], this._warmN < 9 ? 0 : 1, false); if (this._warmN > 20) { this.scene.remove(this._warm, this._warmC.root); this._warmC.skeleton.dispose(); this._warm = this._warmC = null; } }
+    this.fx.update(dt, this.camera);
+    for (const tr of this.trails || []) { if (tr.owner && tr.owner.trail === tr) tr.lastUse = this.t; tr.update(this.t); }
+    this.flagT = (this.flagT || 0) + dt * (1 + 0.7 * shared.gust.value);
+    for (const f of this.flags) f.userData.wave(this.flagT, 1 + shared.gust.value * 1.2);
+    for (const pn of this.pennants) {
+      if (pn.state === 'up') { for (const b of pn.pair) if (b.visible) b.userData.wave(this.flagT * 1.3, 1 + shared.gust.value * 1.2); continue; }
+      if (pn.state !== 'falling') continue;
+      // Topple: tip over and drop with the roof, then gone in a puff.
+      pn.t += dt; pn.vy -= 16 * dt;
+      pn.group.position.y += pn.vy * dt;
+      pn.group.rotation.z += pn.spin * dt; pn.group.rotation.x += pn.spin * 0.4 * dt;
+      const floor = groundHeight(pn.group.position.x, pn.group.position.z);
+      if (pn.t > 1.4 || pn.group.position.y < floor) {
+        pn.state = 'gone'; pn.group.visible = false;
+        this.fx.puff(pn.group.position.x, Math.max(floor, pn.group.position.y) + 0.3, pn.group.position.z, { size: 0.7, grow: 1.8, life: 0.8 });
+      }
+    }
+    if (Math.random() < dt * 4) this.fx.puff(this.fireSpot[0], this.fireSpot[1] + 1.0, this.fireSpot[2], { vy: 1.2, vx: 0.2, vz: 0, size: 0.4, grow: 1.4, life: 1.8, tex: this.fx.smokeTex[0] });
+    {
+      const [fx0, fy0, fz0] = this.fireSpot, c = this.camera.position, fd = Math.hypot(c.x - fx0, c.z - fz0);
+      if (fd < 70) {
+        for (const f of this.campFlames) {
+          const u = f.userData, k = 0.85 + Math.sin(this.t * 11 + u.ph) * 0.1 + Math.sin(this.t * 6.7 + u.ph * 1.7) * 0.08;
+          f.scale.set(u.sc * k * 0.85, u.sc * k * (1.05 + Math.sin(this.t * 9 + u.ph) * 0.1), 1);
+          f.position.y = u.y + (k - 0.85) * 0.3;
+        }
+        // Embers float up out of the fire.
+        if (Math.random() < dt * 5) this.fx.ember(fx0 + (Math.random() - 0.5) * 0.4, fy0 + 0.6, fz0 + (Math.random() - 0.5) * 0.4);
+        // A crackle now and then when you're close enough to hear it.
+        if (fd < 22 && this.t > (this._crackleAt || 0)) { play('crackle', [fx0, fy0 + 0.4, fz0], 0.8, 0.9 + Math.random() * 0.25); this._crackleAt = this.t + 0.25 + Math.random() * 0.9; }
+      }
+      // The ring turns slowly while a capture is under way; the progress arc throbs when it's contested.
+    if (this.capK > 0 && !this.capContested) this.ring.rotation.z += dt * 0.3;
+    this.capArc.material.opacity = this.capContested ? 0.4 + 0.35 * Math.abs(Math.sin(this.t * 7)) : 0.72;
+    this.campGlow.material.opacity = Math.max(0, (this.tod - 0.25) / 0.75) * (0.55 + Math.sin(this.t * 13) * 0.05);
+    }
+    const r = this.renderer;
+    if (this.shadows) {
+      // Too much for this machine? Then do without. (Judged over a few seconds of real play.)
+      const fast = dt < 0.5 ? dt : 0.016;
+      this.slowFor = this.avatars.size > 2 && fast > 1 / 42 ? (this.slowFor || 0) + fast : Math.max(0, (this.slowFor || 0) - fast * 2);
+      if (this.slowFor > 5 && !this.keepShadows) this.dropShadows();
+      else if (((this._sf2 = (this._sf2 || 0) + 1) & 1) || fast > 1 / 70) { this.placeSun(); r.shadowMap.needsUpdate = true; }
+    }
+    else if (this.sharpAt < this.sharps.length - 1) {
+      const q = dt < 0.5 ? dt : 0.016;
+      this.dragFor = this.avatars.size > 2 && q > 1 / 44 ? (this.dragFor || 0) + q : Math.max(0, (this.dragFor || 0) - q * 2);
+      if (this.dragFor > 4 && !this.keepShadows) { this.dragFor = 0; this.sharpAt++; this.renderer.setPixelRatio(this.sharps[this.sharpAt]); try { sessionStorage.setItem('pw.sharp.' + this.quality, this.sharpAt); } catch {} }
+    }
+    r.clear();
+    r.render(this.scene, this.camera);
+    if (showVm && this.viewmodel.cur) { r.clearDepth(); r.render(this.vmScene, this.vmCam); }
+  }
+}
+
+// Floating name over a creature: allies by name in team colour, foes unlabelled.
+function nameTag(name, team, isAlly) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const x = c.getContext('2d');
+  x.font = '800 30px "Alegreya Sans", system-ui, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  x.lineWidth = 7; x.strokeStyle = '#f6ecd4'; x.strokeText(name, 128, 32);
+  x.fillStyle = TEAMS[team].dark; x.fillText(name, 128, 32);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
+  s.scale.set(1.2, 0.3, 1);
+  s.renderOrder = 5;
+  return s;
+}
