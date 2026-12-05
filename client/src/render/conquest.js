@@ -488,6 +488,21 @@ export function buildConquest(r, scene, map, worldMat) {
     const axle = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, axLen, 8), '#5d3f27', trs(m.x, m.y, (m.z + m.wall) / 2, Math.PI / 2, 0, 0)), worldMat, 0.002);
     scene.add(grp, axle);
     out.wheels.push({ grp, m, splashT: 0 });
+    // By the door on the yard side: a spare millstone leaning on the wall, and sacks of flour.
+    {
+      const s2 = m.s, door = m.wall + s2 * 5.25, by = m.base, dress = [];
+      const stone = new THREE.CylinderGeometry(0.72, 0.72, 0.24, 18);
+      dress.push(faceTint(stone.applyMatrix4(trs(m.x + 1.9 * s2, by + 0.68, door + 0.05 * s2, Math.PI / 2 - 0.22 * s2, 0, 0)), (x, y, z, nx, ny, nz) => (Math.abs(nz) > 0.7 ? mixHex('#a59d8a', '#bdb59f', N(x * 4, y * 4)) : '#8f8875')));
+      dress.push(painted(new THREE.CylinderGeometry(0.16, 0.16, 0.26, 10), '#6d665a', trs(m.x + 1.9 * s2, by + 0.68, door + 0.06 * s2, Math.PI / 2 - 0.22 * s2, 0, 0)));
+      for (const [ox, oz, h, tilt] of [[-1.5, 0.05, 0.62, 0.08], [-2.05, 0.1, 0.55, -0.12], [-1.75, 0.55, 0.5, 0.2], [-2.35, 0.55, 0.42, 0.35]]) {
+        const g = new THREE.SphereGeometry(0.3, 9, 7), pp = g.getAttribute('position');
+        for (let i = 0; i < pp.count; i++) { const y = pp.getY(i); pp.setY(i, y > 0 ? y * 1.35 : y * 0.7); pp.setX(i, pp.getX(i) * (1 - Math.max(0, y) * 0.5)); pp.setZ(i, pp.getZ(i) * (1 - Math.max(0, y) * 0.5)); }
+        g.computeVertexNormals();
+        dress.push(faceTint(g.applyMatrix4(trs(m.x + ox * s2, by + h * 0.42, door + oz * s2, tilt, ox * 3, 0)), (x, y) => mixHex('#e2d5b4', '#c9b98f', N(x * 6, y * 6))));
+        dress.push(painted(new THREE.TorusGeometry(0.1, 0.025, 4, 8), '#a08055', trs(m.x + ox * s2, by + h * 0.42 + 0.32, door + oz * s2, Math.PI / 2, 0, 0)));
+      }
+      scene.add(outlined(mergeGeometries(dress.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+    }
   }
 
   // ---------------- camps ----------------

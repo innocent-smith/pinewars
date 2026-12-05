@@ -937,6 +937,9 @@ export class ClientGame {
       if (zone != null) {
         const mine = this.myTeam(), c = cq[3 + zone * 4] / 100, by = cq[5 + zone * 4], k = mine === 1 ? c : -c, step = Math.floor((k + 1) * 10);
         if (this.zoneLast === zone && step !== this.zoneStep && by >= 0) play('capTick', null, 0.55, by === mine ? 0.9 + (k + 1) * 0.35 : 0.75 + (k + 1) * 0.12);
+        // The rope creaks as the banner is hauled up or down.
+        const now = performance.now();
+        if (by >= 0 && now > (this.ropeAt || 0)) { const m = this.world.map.flags[zone]; this.ropeAt = now + 650 + Math.random() * 500; play('creak', [m.x, m.y + (m.cave ? 2.5 : 5), m.z], 0.45, 1.3 + Math.random() * 0.3); }
         this.zoneStep = step; this.zoneLast = zone;
       } else this.zoneLast = null;
       // A side nearly out of tickets: say so, once at a quarter of what they started with and again near the end.

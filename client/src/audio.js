@@ -561,8 +561,18 @@ export function voice(species, kind, pos, who = 0, gain = 1) {
 
 // How far in under a cave's roof the listener is (0 .. 1): the stone echo follows it.
 let caveVerb = null, caveSend = null, caveK = 0;
+let dripAt = 0;
 export function setCave(k) {
-  if (!caveSend || Math.abs(k - caveK) < 0.02) return;
+  if (!caveSend) return;
+  // Water dripping somewhere in the dark, now and then, echoing.
+  if (k > 0.5 && ambOn && ctx.currentTime > dripAt) {
+    dripAt = ctx.currentTime + 1.5 + Math.random() * 4;
+    const g = ctx.createGain(); g.gain.value = 0.12 + Math.random() * 0.1;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; g.connect(pan); pan.connect(sfx); } else g.connect(sfx);
+    SOUNDS.plop(g, ctx.currentTime + 0.02, 1.7 + Math.random() * 0.6);
+  }
+  if (Math.abs(k - caveK) < 0.02) return;
   caveK = k;
   caveSend.gain.setTargetAtTime(k * 0.42, ctx.currentTime, 0.25);
 }
