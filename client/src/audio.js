@@ -280,8 +280,14 @@ export const made = () => bank.size;
 // Which to use while the proper one isn't made yet, or has no live version.
 const STAND_IN = { stepGrass: 'step', hitKnife: 'hit', hitPick: 'hit', tock: 'clang', ting: 'clang', chop: 'knock', knockHeavy: 'knock' };
 
+// For the sound lab (soundlab.html): play these buffers in place of a sound's own takes, look at the takes, reach the context.
+const override = new Map();
+export function setOverride(name, bufs) { if (bufs && bufs.length) override.set(name, bufs); else override.delete(name); }
+export const takesOf = (name) => bank.get(name) || [];
+export const audioContext = () => ctx;
+
 function take(name) {
-  const l = bank.get(name);
+  const l = override.get(name) || bank.get(name);
   if (!l) return null;
   let i = Math.floor(Math.random() * l.length);
   if (l.length > 1 && i === lastTake.get(name)) i = (i + 1) % l.length; // never the same one twice running

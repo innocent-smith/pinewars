@@ -2,7 +2,7 @@
 // The id goes into the asset URLs (so browsers and Cloudflare can never mix versions) and into
 // dist/build.json (so the server can turn away a page from an older build).
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const root = new URL('..', import.meta.url).pathname;
 mkdirSync(root + 'dist', { recursive: true });
@@ -24,3 +24,11 @@ writeFileSync(root + 'dist/index.html', html);
 writeFileSync(root + 'dist/build.json', JSON.stringify({ build: id, at: new Date().toISOString() }) + '\n');
 const bytes = Object.values(r.metafile.outputs).reduce((n, o) => n + o.bytes, 0);
 console.log(`built dist/ ${id} (game.js ${(bytes / 1024).toFixed(0)} KB)`);
+// The sound lab (soundlab.html) is built only when asked for (LAB=1, `npm run lab`), so a deploy never carries it.
+const LAB = ['soundlab.html', 'soundlab.js', 'soundlab.css'];
+if (process.env.LAB === '1') {
+  await build({ entryPoints: [root + 'client/src/soundlab.js'], bundle: true, minify: false, format: 'iife', target: 'es2020', outfile: root + 'dist/soundlab.js', legalComments: 'none', logLevel: 'warning' });
+  writeFileSync(root + 'dist/soundlab.css', readFileSync(root + 'client/soundlab.css'));
+  writeFileSync(root + 'dist/soundlab.html', readFileSync(root + 'client/soundlab.html', 'utf8').replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pw-build" content="${id}">`));
+  console.log('built the sound lab: /soundlab.html');
+} else for (const f of LAB) rmSync(root + 'dist/' + f, { force: true });

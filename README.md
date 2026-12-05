@@ -37,6 +37,14 @@ npm run build     # bundles client/ into dist/
 npm start         # serves the game on http://localhost:3008
 ```
 
+### The sound lab
+
+```bash
+npm run lab       # builds with the lab, then serves; open http://localhost:3008/soundlab.html
+```
+
+The lab plays every sound in the game through the game's own mix, sorted by creature and by moment. Pick a moment and it loops on a stage with the game's own creatures and effects. Each sound fires on the frame where the game plays it, and its mark lights up on the timeline. Slow it to ½× or ¼× to check the sync, drop in your own file to compare it with the game's take at matched loudness (or load a whole folder: a file named for a sound, such as `step_grass_03.wav`, lands on that sound as one of its variants, and `jingle_keys_03.wav` as a variant of the option "keys", so you can switch between options on the stage), and copy your notes out as Markdown. A plain `npm run build` leaves the lab out, so it never ships.
+
 ## What's where
 
 - `client/` the game page: rendering (Three.js), creatures, input, sound, menus
