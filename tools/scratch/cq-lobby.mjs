@@ -1,0 +1,25 @@
+// Making a room, choosing Conquest in the lobby, and starting: the battle should be at Brackenford.
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { spawn } from 'node:child_process';
+const PORT = 3099;
+const srv = spawn('node', ['server/index.js'], { cwd: '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
+let log = ''; srv.stdout.on('data', (d) => { log += d; });
+await new Promise((r) => { const t = setInterval(() => { if (/listening/.test(log)) { clearInterval(t); r(); } }, 100); });
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const p = await b.newPage({ viewport: { width: 1100, height: 620 } });
+p.on('pageerror', (e) => errs.push('PAGE ' + e.message));
+await p.addInitScript(() => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low' })); });
+await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
+await p.click('#btn-create');
+await p.waitForFunction(() => document.body.dataset.screen === 'lobby', null, { timeout: 30000 });
+await p.click('#seg-mode button[data-mode="conquest"]');
+await p.waitForTimeout(800);
+console.log('lobby says', await p.evaluate(() => [document.querySelector('#room-mode').textContent, document.querySelector('.team[data-team="0"] .first').textContent, document.querySelector('#seg-mode button[aria-pressed="true"]')?.dataset.mode]));
+await p.screenshot({ path: 'tools/scratch/out/cq-lobby.png' });
+await p.click('#btn-start');
+await p.waitForFunction(() => window.__pw.game.active, null, { timeout: 120000 });
+console.log('battle on', await p.evaluate(() => window.__pw.world.map.id), 'mode', await p.evaluate(() => window.__pw.game.mode));
+console.log('errors', [...new Set(errs)].join(' | ') || 'none');
+await b.close(); srv.kill('SIGTERM'); setTimeout(() => process.exit(0), 300);

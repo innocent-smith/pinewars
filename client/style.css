@@ -457,3 +457,9 @@ body.cq .hud-top { display: none; }
 @media (max-width: 900px) { #minimap { width: 120px; height: 120px; } }
 @media (max-height: 520px) { #minimap { width: 104px; height: 104px; } }
 body.touch #minimap { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 88px); width: 104px; height: 104px; }
+@media (max-height: 520px) {
+  .mode-seg { margin: 0 0 4px; }
+  .mode-seg button { min-height: 0; padding: 3px 12px; }
+  .mode-seg button b { font-size: 17px; }
+  .mode-seg button small { display: none; }
+}
