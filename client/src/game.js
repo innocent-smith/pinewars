@@ -86,7 +86,7 @@ export class ClientGame {
   // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
   init(msg) {
     this.mode = msg.mode || 'siege';
-    this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {};
+    this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
@@ -946,6 +946,18 @@ export class ClientGame {
         if (by >= 0 && now > (this.ropeAt || 0)) { const m = this.world.map.flags[zone]; this.ropeAt = now + 650 + Math.random() * 500; play('creak', [m.x, m.y + (m.cave ? 2.5 : 5), m.z], 0.45, 1.3 + Math.random() * 0.3); }
         this.zoneStep = step; this.zoneLast = zone;
       } else this.zoneLast = null;
+      // The balance of banners tipping one way or the other: that's what drains tickets, so say so.
+      if (g[2] === 'live') {
+        const held = [0, 0]; this.world.map.flags.forEach((m, i) => { const own = cq[2 + i * 4]; if (own >= 0) held[own]++; });
+        const mine = this.myTeam(), lead = held[mine] > held[1 - mine] ? 1 : held[mine] < held[1 - mine] ? -1 : 0;
+        const nowT = performance.now();
+        if (this.cqLead !== undefined && lead !== this.cqLead && lead !== 0 && nowT > (this.leadToldAt || 0)) {
+          this.leadToldAt = nowT + 20000;
+          if (lead > 0) { this.hud.toast('We hold more banners: their tickets are draining', 2800); play('horn', null, 0.3); }
+          else { this.hud.toast('They hold more banners: our tickets are draining!', 2800); play('alarm', null, 0.3); }
+        }
+        this.cqLead = lead;
+      }
       // Up against their camp: say why you can't go in.
       if (this.pred && g[2] === 'live') {
         const pen = this.world.map.pens[1 - this.myTeam()], now = performance.now();
