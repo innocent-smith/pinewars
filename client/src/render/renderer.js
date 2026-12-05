@@ -172,9 +172,11 @@ export class Renderer {
     this.road = road;
     // What a footfall sounds like here: boards, wet ground, the bare earth of the road, the yard and steep banks, or grass.
     const wl = map.water ? map.water.level : -1e9;
+    const stoneDecks = (map.bridges || []).filter((b) => b.kind !== 'wood');
     this.stepSound = (x, y, z) => {
       const h = groundHeight(x, z);
-      if (y > h + 0.3) return 'stepWood';
+      // (A stone bridge sounds like stone, not boards.)
+      if (y > h + 0.3) return stoneDecks.some((b) => Math.abs(x - b.x) < b.w / 2 && z > b.z0 - 0.2 && z < b.z1 + 0.2) ? 'step' : 'stepWood';
       if (h < wl + 0.02) return 'stepWet'; // (wading in the shallows)
       if (this.weather === 'drizzle') return 'stepWet';
       if (road(x, z) > 0.3) return 'step';
