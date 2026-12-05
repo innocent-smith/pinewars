@@ -99,8 +99,26 @@ function padded(x, z, h) {
   return h;
 }
 
+// Earth banked up round the foot of each crag, so the rock rises out of a slope; open at the three tunnel mouths.
+// (dx, dz) from the crag's middle, in the south crag's own frame.
+function mound(x, z) {
+  for (const sg of [1, -1]) {
+    const dx = (x - CAVE.x * sg) * sg, dz = (z - CAVE.z * sg) * sg;
+    if (Math.abs(dx) > 22 || Math.abs(dz) > 17) continue;
+    const e = Math.hypot(dx / 13.2, dz / 9.2);
+    if (e < 0.95 || e > 1.6) continue;
+    let k = (1 - smooth(1.0, 1.55, e)) * smooth(0.95, 1.0, e);
+    // The mouths: north (toward the river), south (toward the camp), west.
+    if (dz < 0) k *= smooth(3.2, 5.2, Math.abs(dx - 1));
+    if (dz > 0) k *= smooth(3.2, 5.2, Math.abs(dx + 1));
+    if (dx < 0) k *= smooth(3.2, 5.2, Math.abs(dz + 1));
+    return 1.2 * k;
+  }
+  return 0;
+}
+
 export function brackenGround(x, z) {
-  const L = padded(x, z, land(x, z));
+  const L = padded(x, z, land(x, z)) + mound(x, z);
   const v = riverV(x, z), dv = Math.abs(v), hw = halfW(x);
   let h = dv < hw + 2.8 ? bankProfile(dv, hw) : mix(BANK_TOP, L, smooth(hw + 2.8, hw + 13, dv));
   // The isle: a flat top on low banks.
@@ -201,7 +219,8 @@ export function buildBrackenford(KINDS) {
       if ((j === -1 || j === 0) && i <= -3) return true;                   // west tunnel
       return false;
     };
-    const inCrag = (i, j) => (i / 6.6) ** 2 + (j / 4.6) ** 2 < 1;
+    // A ragged outline: notches and buttresses, the same for both crags (looked up by the first one's numbering).
+    const inCrag = (i, j) => { const li = s > 0 ? i : -i, lj = s > 0 ? j : -j; return (i / 6.6) ** 2 + (j / 4.6) ** 2 < 0.8 + 0.42 * rng(500 + (li + 7) * 31 + (lj + 5) * 7)(); };
     const cave = { x: cx0, z: cz0, floor: caveFloor, cells: [], roofs: [], sky: [] };
     for (let i = -6; i <= 6; i++) for (let j = -4; j <= 4; j++) {
       if (!inCrag(i, j)) continue;
@@ -211,7 +230,7 @@ export function buildBrackenford(KINDS) {
       const edge = Math.max(Math.abs(i) / 6.6, Math.abs(j) / 4.6);
       // (The same heights both sides: the second cave's cells are looked up by the first one's numbering.)
       const hr = rng(1000 + (li + 7) * 31 + (lj + 5) * 7)();
-      const top = caveFloor + 4.6 + (1 - edge) * 1.9 + hr * 1.1;
+      const top = caveFloor + 4.4 + (1 - edge) * 2.2 + hr * 1.3; // (never low enough to climb from the bank of earth below)
       if (open(li, lj)) {
         const sky = li === 1 && lj === 0;
         if (!sky) cave.roofs.push(add('cavetop', x, caveFloor + 3.35, z, CELL, top - (caveFloor + 3.35), CELL, fixed).id);
@@ -351,6 +370,8 @@ export function buildBrackenford(KINDS) {
     }
     for (const f of flags) { const d = Math.hypot(x - f.x, z - f.z); if (d < f.r) best = Math.max(best, 0.55 * (1 - d / f.r) + 0.15); }
     for (const sgn of [1, -1]) { const d = Math.hypot(x, z - sgn * CAMP.z); if (d < 9) best = Math.max(best, 0.4 * (1 - d / 9)); }
+    for (const c of caves) for (const id of c.roofs) { const p = pieces[id]; const ox = Math.abs(x - p.x) - 1.3, oz = Math.abs(z - p.z) - 1.3; if (ox < 0.8 && oz < 0.8) best = Math.max(best, 0.95 - Math.max(0, ox, oz) * 0.5); }
+    for (const c of caves) for (const [sx, sz] of c.sky) if (Math.abs(x - sx) < 1.4 && Math.abs(z - sz) < 1.4) best = Math.max(best, 0.8);
     return best;
   };
 

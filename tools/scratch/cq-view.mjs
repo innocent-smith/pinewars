@@ -22,15 +22,18 @@ await p.click('#btn-mu-go');
 await p.waitForFunction(() => window.__pw.game.active && window.__pw.world.map.id === 'brackenford', null, { timeout: 120000 });
 await p.waitForTimeout(4000);
 if (tod) await p.evaluate((t) => window.__pw.renderer.setTimeOfDay(+t, true), tod);
+await p.evaluate((w) => window.__pw.renderer.setWeather(w), process.env.WX || 'fair');
 const files = [];
 const shot = async (name) => { const f = `tools/scratch/out/cq-${tag}-${name}.png`; await p.screenshot({ path: f }); files.push(f); };
 // [name, camera x, y, z, look at x, y, z]
 const SPOTS = [
   ['fp', null],
   ['over', 0, 60, 70, 0, 0, 0],
-  ['isle', 14, 6, 22, 0, 1, 0],
-  ['stone', 6, 3, 24, 0, 0.6, 6],
-  ['wood', -40, 3.5, 16, -47, 0, -4],
+  ['isle', 9, 5, 24, 0, 1, 0],
+  ['isle2', -16, 3.5, -2, 0, 1, 0],
+  ['stone', 9, 1.2, 13, 0, 0.2, 7],
+  ['wood', -38, 2.2, 13, -47, 0, -4],
+  ['woodon', -47, 1.9, 9, -47, 1.2, -10],
   ['mill', -30, 3, 0, -39, 1, 6],
   ['cave', 36, 2.5, 50, 35, 1.5, 34],
   ['inside', 35.5, 1.5, 36, 35, 1.2, 28],

@@ -151,6 +151,15 @@ const SOUNDS = {
     o.connect(f); f.connect(g); g.connect(d); o.start(t); o.stop(t + 0.95);
     for (let i = 0; i < 3; i++) noise(d, t + 0.1 + i * 0.18 + Math.random() * 0.05, 0.05, 1600 * r, 900, 4, 'bandpass', 0.1);
   },
+  // Something going into the river: the slap on the surface, the gulp of water closing over it, spray falling back.
+  splash(d, t, r) {
+    noise(d, t, 0.09, 2600 * r, 900, 0.9, 'bandpass', 0.55, 0.003);
+    tone(d, t + 0.02, 0.22, 420 * r, 130, 'sine', 0.35, 0.004);
+    noise(d, t + 0.03, 0.55, 1800 * r, 600, 0.6, 'lowpass', 0.35, 0.02);
+    for (let i = 0; i < 9; i++) { const k = t + 0.12 + Math.random() * 0.55; noise(d, k, 0.05, 3000 + Math.random() * 3000, 1500, 2.5, 'bandpass', 0.06 + Math.random() * 0.07); }
+  },
+  // A fish, or a frog, plopping in somewhere along the bank.
+  plop(d, t, r) { tone(d, t, 0.09, 900 * r, 380, 'sine', 0.3, 0.002); noise(d, t, 0.05, 1500 * r, 700, 2, 'bandpass', 0.08); },
   thump(d, t, r) { tone(d, t, 0.24, 92 * r, 42, 'sine', 0.75); noise(d, t, 0.2, 650 * r, 140, 0.8, 'lowpass', 0.5); noise(d, t + 0.01, 0.05, 1700 * r, 900, 3, 'bandpass', 0.12); },
   collapse(d, t) {
     noise(d, t, 1.5, 700, 70, 0.7, 'lowpass', 0.55, 0.1); tone(d, t, 0.9, 52, 33, 'sine', 0.45, 0.06);
@@ -371,10 +380,41 @@ export function startAmbience() {
   };
   ambTimer = setTimeout(chirp, 1200);
 }
+// The river: running water whose loudness follows how near it you are (0 far off .. 1 on the bank), babbling as it goes.
+let riverNodes = null, riverK = 0, plopAt = 0;
+export function setRiver(k) {
+  if (!ctx) return;
+  riverK = k;
+  if (!riverNodes) {
+    if (k <= 0.001 || !ambOn) return;
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.45;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+    const g = ctx.createGain(); g.gain.value = 0;
+    // The babble: the band wanders, quickly and a little, slowly and more.
+    const l1 = ctx.createOscillator(); l1.frequency.value = 2.3; const lg1 = ctx.createGain(); lg1.gain.value = 140; l1.connect(lg1); lg1.connect(bp.frequency);
+    const l2 = ctx.createOscillator(); l2.frequency.value = 0.37; const lg2 = ctx.createGain(); lg2.gain.value = 260; l2.connect(lg2); lg2.connect(bp.frequency);
+    src.connect(bp); bp.connect(lp); lp.connect(g); g.connect(amb);
+    const sv = ctx.createGain(); sv.gain.value = 0.25; g.connect(sv); sv.connect(verb);
+    src.start(); l1.start(); l2.start();
+    riverNodes = { src, g, l1, l2 };
+  }
+  const t = ctx.currentTime;
+  riverNodes.g.gain.setTargetAtTime(ambOn ? 0.16 * k * k : 0, t, 0.4);
+  // Now and then something plops in.
+  if (ambOn && k > 0.35 && t > plopAt) { plopAt = t + 2 + Math.random() * 6; const g2 = ctx.createGain(); g2.gain.value = 0.25 * k; g2.connect(amb); SOUNDS.plop(g2, t + 0.05, 0.85 + Math.random() * 0.4); }
+  if (k <= 0.001 && riverNodes) {
+    const n = riverNodes; riverNodes = null;
+    n.g.gain.setTargetAtTime(0, t, 0.3);
+    setTimeout(() => { try { n.src.stop(); n.l1.stop(); n.l2.stop(); } catch {} }, 1500);
+  }
+}
+
 export function stopAmbience() {
   if (!ambOn) return;
   ambOn = false; clearTimeout(ambTimer);
   if (windNodes) { const [src, lfo, f2, g] = windNodes; g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { try { src.stop(); lfo.stop(); f2.stop(); } catch {} }, 1500); windNodes = null; }
+  setRiver(0);
 }
 
 // ---------- menu music: a gentle folk tune on a plucked lute over a drone ----------

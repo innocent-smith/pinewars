@@ -151,16 +151,14 @@ float pwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
 float pwSoft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(pwHash(i), pwHash(i + vec2(1.0, 0.0)), f.x), mix(pwHash(i + vec2(0.0, 1.0)), pwHash(i + 1.0), f.x), f.y); }
 `;
 const WORLD_FRAG = `
+  float pwCave = 0.0;
   {
     float grain = texture2D(uPaper, gl_FragCoord.xy / 256.0).r;
     outgoingLight *= 0.86 + 0.2 * grain;
-    // In under the rock of a cave: dim and cool, deepest away from its mouths.
+    // In under the rock of a cave (dimmed at the end, after any puddles).
     if (uCaveBox.w > 0.5) {
       vec2 cuv = (vWorldAt.xz - uCaveBox.xy) / uCaveBox.z;
-      if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) {
-        float ck = texture2D(uCave, cuv).r * (1.0 - smoothstep(uCaveRoof + 0.15, uCaveRoof + 0.7, vWorldAt.y));
-        outgoingLight *= mix(vec3(1.0), uCaveTint, ck);
-      }
+      if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) pwCave = texture2D(uCave, cuv).r * (1.0 - smoothstep(uCaveRoof + 0.15, uCaveRoof + 0.7, vWorldAt.y));
     }
     // Clouds passing over: broad, soft-edged patches of cooler light, drifting on the wind.
     if (uCloud > 0.01) {
@@ -198,7 +196,7 @@ const WET_FRAG = `
       float bare = smoothstep(0.03, 0.12, diffuseColor.r - diffuseColor.g);
       vec2 q = vWorldAt.xz;
       float pn = sin(q.x * 0.53 + sin(q.y * 0.41) * 1.9) * sin(q.y * 0.49 + sin(q.x * 0.33) * 2.1) + sin(q.x * 1.9 + q.y * 1.4) * 0.12;
-      float wetK = smoothstep(0.5, 1.0, uWet) * flatK * bare;
+      float wetK = smoothstep(0.5, 1.0, uWet) * flatK * bare * (1.0 - pwCave);
       float pud = smoothstep(0.34, 0.37, pn) * wetK;
       float rim = (smoothstep(0.3, 0.335, pn) - smoothstep(0.35, 0.385, pn)) * wetK;
       // (Linear colour: these read as a mid blue-grey on screen.)
@@ -215,6 +213,11 @@ const WET_FRAG = `
     #endif
   }
   #endif
+`;
+
+// In under the rock of a cave: dim and cool, deepest away from its mouths.
+const CAVE_FRAG = `
+  if (pwCave > 0.0) outgoingLight *= mix(vec3(1.0), uCaveTint, pwCave);
 `;
 
 // A cast shadow is the same flat tone as any other shade, with a clean edge. Where the sun only grazes a face the
@@ -260,11 +263,11 @@ function addWorldLook(material) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <lights_toon_pars_fragment>', SHADE_PARS()).replace('#include <lights_fragment_begin>', SHADE_LIGHTS())
       .replace('#include <common>', '#include <common>\n' + WORLD_FRAG_PARS + (cracks ? CRACK_FRAG_PARS : '') + (wet ? 'uniform float uWet;\n' : ''))
-      .replace('#include <opaque_fragment>', (rim ? RIM_FRAG : '') + WORLD_FRAG + (wet ? WET_FRAG : '') + (cracks ? CRACK_FRAG : '') + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', (rim ? RIM_FRAG : '') + WORLD_FRAG + (wet ? WET_FRAG : '') + (cracks ? CRACK_FRAG : '') + CAVE_FRAG + '\n#include <opaque_fragment>');
   };
   if (contours) material.defines = { ...(material.defines || {}), PW_CONTOURS: '' };
   if (wet) material.defines = { ...(material.defines || {}), PW_WET: '' };
-  material.customProgramCacheKey = () => 'pw-world4' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
+  material.customProgramCacheKey = () => 'pw-world5' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
   return material;
 }
 

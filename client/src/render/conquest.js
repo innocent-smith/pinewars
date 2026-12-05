@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, shared } from '../art/toon.js';
-import { plantField, plantTexture, blade, stemLine } from '../art/world.js';
+import { plantField, plantTexture, blade, stemLine, bushGeometry, pineGeometry } from '../art/world.js';
 import { Pen } from '../art/paint2d.js';
 import { TEAMS, MAT, INK, mixHex } from '../art/palette.js';
 import { emblem } from '../art/standee.js';
@@ -12,7 +12,7 @@ import { groundHeight } from '../../../shared/terrain.js';
 import { rng, noise2 } from '../art/rng.js';
 import { CampRibbons } from './ribbon.js';
 import { tentGeometry, campFire, ribbonSet } from './renderer.js';
-import { play } from '../audio.js';
+import { play, setRiver } from '../audio.js';
 
 const N = noise2(83);
 const NEUTRAL = { main: '#ece0c0', dark: '#a8916a', trim: '#5b4a3a' };
@@ -163,16 +163,17 @@ export function buildConquest(r, scene, map, worldMat) {
         const segZ = Math.max(4, Math.round(len / 0.55));
         const deck = new THREE.BoxGeometry(b.w, 0.36, len, 6, 1, segZ);
         parts.push(faceTint(deck.translate(cx, top - 0.18, b.z0 + len / 2), (x, y, z, nx, ny, nz, f) => (ny > 0.5 ? ['#b9ae95', '#a99f88', '#c4baa0', '#9e957f'][(Math.floor((x + 9) * 1.7) * 7 + Math.floor(z * 2.1) * 3) % 4] : '#8d8471')));
-        const arches = Math.max(1, Math.round(len / 6.5));
+        // Low arches, a little flattened: the deck is only a pace above the water.
+        const arches = Math.max(2, Math.round(len / 3.6));
         const sh = new THREE.Shape();
         const lo = map.water.level - 1.9, deckLo = top - 0.36;
         sh.moveTo(0, lo); sh.lineTo(len, lo); sh.lineTo(len, deckLo); sh.lineTo(0, deckLo); sh.lineTo(0, lo);
         for (let a = 0; a < arches; a++) {
-          const zc = ((a + 0.5) / arches) * len, aw = (len / arches) * 0.36, spring = L + 0.25;
+          const zc = ((a + 0.5) / arches) * len, aw = (len / arches) * 0.37, spring = L - 0.15, ah = deckLo - 0.3 - spring;
+          // (Holes have to lie inside the shape: the arch's legs stop just above its foot.)
           const hole = new THREE.Path();
-          hole.moveTo(zc - aw, lo - 0.5); hole.lineTo(zc - aw, spring); hole.absarc(zc, spring, aw, Math.PI, 0, true); hole.lineTo(zc + aw, lo - 0.5); hole.lineTo(zc - aw, lo - 0.5);
-          // (Only where the arch clears the deck.)
-          if (spring + aw < deckLo - 0.15) sh.holes.push(hole);
+          hole.moveTo(zc - aw, lo + 0.05); hole.lineTo(zc - aw, spring); hole.absellipse(zc, spring, aw, ah, Math.PI, 0, true); hole.lineTo(zc + aw, lo + 0.05); hole.lineTo(zc - aw, lo + 0.05);
+          sh.holes.push(hole);
         }
         const wall = new THREE.ExtrudeGeometry(sh, { depth: b.w - 0.1, bevelEnabled: false, curveSegments: fine ? 10 : 6 });
         wall.rotateY(-Math.PI / 2); wall.translate(cx + (b.w - 0.1) / 2, 0, b.z0);
@@ -200,39 +201,86 @@ export function buildConquest(r, scene, map, worldMat) {
   {
     const rockMat = toonMaterial({ vertexColors: true, wet: true });
     const parts = [];
-    const seg = fine ? [3, 4, 3] : [2, 2, 2];
-    const block = (p, roof) => {
-      const g = mergeVertices((() => { const b = new THREE.BoxGeometry(1, 1, 1, ...seg); b.deleteAttribute('normal'); b.deleteAttribute('uv'); return b; })(), 1e-4);
-      const pos = g.getAttribute('position');
-      const over = roof ? 1.12 : 1.16;
-      for (let i = 0; i < pos.count; i++) {
-        let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-        const wx = p.x + x * p.sx * over, wy = p.y + (y + 0.5) * p.sy, wz = p.z + z * p.sz * over;
-        // Round the edges and corners in; lump the faces with noise that runs on across neighbouring blocks.
-        const ex = Math.abs(x) > 0.49 ? 1 : 0, ey = y > 0.49 ? 1 : 0, ez = Math.abs(z) > 0.49 ? 1 : 0;
-        const edge = ex + ez + ey;
-        const nIn = (N(wx * 0.45 + 11, wz * 0.45 + wy * 0.3) - 0.5) * 0.55 + (N(wx * 1.3, wz * 1.3 + wy) - 0.5) * 0.2;
-        let dx = 0, dz = 0, dy = 0;
-        if (ex) dx = -Math.sign(x) * (0.12 + nIn * 0.6 + (edge > 1 ? 0.22 : 0));
-        if (ez) dz = -Math.sign(z) * (0.12 + nIn * 0.6 + (edge > 1 ? 0.22 : 0));
-        if (ey) dy = (N(wx * 0.35, wz * 0.35) - 0.5) * 0.9 - (edge > 1 ? 0.3 : 0);
-        if (roof && y < -0.49) dy = (N(wx * 0.9, wz * 0.9) - 0.5) * 0.18 - 0.05; // (the underside stays above heads)
-        pos.setXYZ(i, wx + dx, wy + dy, wz + dz);
-      }
-      return faceTint(g, (x, y, z, nx, ny) => {
-        if (ny > 0.55) return N(x * 0.6 + 3, z * 0.6) > 0.38 ? mixHex('#6f8843', '#8ea456', N(x * 1.7, z * 1.7)) : '#9a927f';
-        if (ny < -0.5) return '#4b453f';
-        const st = Math.floor(y * 1.6 + N(x * 0.3, z * 0.3) * 2) % 3, low = Math.max(0, Math.min(1, (y - map.caves[0].floor) / 1.2));
-        return mixHex('#5d554b', ['#8c8272', '#a0968a', '#7f776b'][(st + 3) % 3], 0.35 + low * 0.65);
-      });
-    };
+    const seg = fine ? [4, 5, 4] : [2, 3, 2];
     for (const cave of map.caves) {
+      // Which cells are rock, roofed tunnel, or open: a face is only rough where it looks out on open air or a tunnel.
+      const kind = new Map();
+      const key = (x, z) => `${Math.round(x)},${Math.round(z)}`;
+      for (const id of cave.cells) { const p = map.pieces[id]; kind.set(key(p.x, p.z), 'rock'); }
+      for (const id of cave.roofs) { const p = map.pieces[id]; kind.set(key(p.x, p.z), 'roof'); }
+      const C = map.pieces[cave.cells[0]].sx;
+      // The top of the crag, flowing from cell to cell: each cell's own height, blended with its neighbours'.
+      const topOf = new Map();
+      for (const id of [...cave.cells, ...cave.roofs]) { const p = map.pieces[id]; topOf.set(key(p.x, p.z), p.y + p.sy); }
+      const topAt = (x, z) => {
+        const fx = (x - cave.x) / C, fz = (z - cave.z) / C, i0 = Math.floor(fx), j0 = Math.floor(fz), u = fx - i0, v = fz - j0;
+        let sum = 0, wsum = 0;
+        for (const [di, dj, w] of [[0, 0, (1 - u) * (1 - v)], [1, 0, u * (1 - v)], [0, 1, (1 - u) * v], [1, 1, u * v]]) {
+          const h = topOf.get(key(cave.x + (i0 + di) * C, cave.z + (j0 + dj) * C));
+          if (h != null) { sum += h * w; wsum += w; }
+        }
+        return (wsum > 0 ? sum / wsum : cave.floor + 3.6) + (N(x * 0.5 + 7, z * 0.5) - 0.5) * 0.7;
+      };
+      const roofY = cave.floor + 3.35;
+      const block = (p, roof) => {
+        const g = mergeVertices((() => { const bx = new THREE.BoxGeometry(1, 1, 1, ...seg); bx.deleteAttribute('normal'); bx.deleteAttribute('uv'); return bx; })(), 1e-4);
+        const pos = g.getAttribute('position');
+        const open = (dx, dz) => { const k = kind.get(key(p.x + dx * C, p.z + dz * C)); return roof ? !k : k !== 'rock'; };
+        const oxp = open(1, 0), oxn = open(-1, 0), ozp = open(0, 1), ozn = open(0, -1);
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+          let wx = p.x + x * p.sx * 1.08, wz = p.z + z * p.sz * 1.08;
+          const ox = (x > 0.49 && oxp) || (x < -0.49 && oxn), oz = (z > 0.49 && ozp) || (z < -0.49 && ozn);
+          const top = y > 0.49, bottom = y < -0.49;
+          let wy = p.y + (y + 0.5) * p.sy;
+          if (top) wy = topAt(wx, wz);
+          else if (roof && bottom) wy = roofY + Math.max(0, N(wx * 0.8, wz * 0.8) - 0.45) * 0.35;
+          else if (roof) wy = roofY + (y + 0.5) * (topAt(wx, wz) - roofY);
+          else wy = p.y + (y + 0.5) * (topAt(wx, wz) - p.y);
+          // Rough where it faces the open: lumps, a foot that spreads, rounded where two open faces meet.
+          const n = (N(wx * 0.42 + 11, wz * 0.42 + wy * 0.35) - 0.5) * 0.9 + (N(wx * 1.4, wz * 1.4 + wy * 1.1) - 0.5) * 0.3;
+          const h = Math.max(0, Math.min(1, (wy - cave.floor) / 4.5));
+          const batter = roof ? 0 : (0.35 - h * 0.55);
+          const round = ox && oz ? 0.45 : 0;
+          if (ox) wx += Math.sign(x) * (batter - 0.1 + n * 0.55 - round);
+          if (oz) wz += Math.sign(z) * (batter - 0.1 + n * 0.55 - round);
+          // (The top's open edges roll over a little.)
+          if (top && (ox || oz)) wy -= 0.35 + round * 0.4;
+          pos.setXYZ(i, wx, wy, wz);
+        }
+        return faceTint(g, (x, y, z, nx, ny) => {
+          if (ny > 0.5) return N(x * 0.6 + 3, z * 0.6) > 0.35 ? mixHex('#6c8742', '#8fa857', N(x * 1.7, z * 1.7)) : mixHex('#8d8676', '#a39b88', N(x, z));
+          if (ny < -0.5) return mixHex('#3f3934', '#544c44', N(x * 1.3, z * 1.3));
+          const st = Math.floor(y * 1.5 + N(x * 0.3, z * 0.3) * 2.2) % 3, low = Math.max(0, Math.min(1, (y - cave.floor) / 1.4));
+          // Moss and grass hanging over the lip; a damp, darker foot.
+          const lip = Math.max(0, Math.min(1, (y - (topAt(x, z) - 0.6)) / 0.5));
+          return mixHex(mixHex('#574f45', ['#8c8272', '#a0968a', '#7f776b'][(st + 3) % 3], 0.3 + low * 0.7), '#6f8843', lip * 0.75);
+        });
+      };
       for (const id of cave.cells) parts.push(block(map.pieces[id], false));
       for (const id of cave.roofs) parts.push(block(map.pieces[id], true));
+      // Bushes and a few stunted pines up on top of the rock.
+      const RT = rng(cave.x > 0 ? 61 : 62);
+      cave.tops = [];
+      for (const id of cave.cells) {
+        const p = map.pieces[id];
+        if (RT() < 0.55) cave.tops.push([p.x + (RT() - 0.5) * 1.2, p.z + (RT() - 0.5) * 1.2, RT() < 0.25 ? 'pine' : 'bush', 0.5 + RT() * 0.5, topAt(p.x, p.z) - 0.2]);
+      }
     }
     const g = mergeGeometries(parts, false);
     const m = outlined(g, rockMat, 0.0024);
     scene.add(m);
+    {
+      const tops = map.caves.flatMap((c) => c.tops || []);
+      for (const [k, geo] of [['bush', bushGeometry(7, fine ? 1 : 0)], ['pine', pineGeometry(31, { fine, tiers: 4, wide: 1.4 })]]) {
+        const list = tops.filter((t) => t[2] === k);
+        if (!list.length) continue;
+        const im = outlinedInstanced(geo, toonMaterial({ vertexColors: true, sway: k === 'pine', wet: true }), list.length, 0.0022, k === 'pine');
+        list.forEach(([x, z, , s2, y], i) => im.mesh.setMatrixAt(i, trs(x, y, z, 0, i * 2.1, 0, k === 'pine' ? s2 * 0.7 : s2 * 1.3)));
+        im.mesh.instanceMatrix.needsUpdate = true;
+        scene.add(im.mesh, im.line);
+      }
+    }
 
     // Dark under the rock: a map of where it's roofed over, softened at the mouths.
     const S = 256, W = 160, c = document.createElement('canvas'); c.width = c.height = S;
@@ -413,6 +461,12 @@ export function buildConquest(r, scene, map, worldMat) {
   // ---------------- every frame ----------------
   out.update = (dt, t, gust) => {
     out.t = t;
+    // The river heard from wherever you stand (looked at a few times a second).
+    if ((out.riverT = (out.riverT || 0) - dt) <= 0) {
+      out.riverT = 0.25;
+      const c = r.camera.position, edge = Math.abs(R.riverV(c.x, c.z)) - R.halfW(c.x);
+      setRiver(Math.max(0, 1 - Math.max(0, edge) / 26) * (c.y > L - 0.5 ? 1 : 0.3));
+    }
     out.water.material.uniforms.uTime.value = t;
     for (const w of out.wheels) {
       w.grp.rotation.z -= dt * 0.55;

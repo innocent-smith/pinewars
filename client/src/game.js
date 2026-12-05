@@ -558,8 +558,7 @@ export class ClientGame {
     const fx = this.r.fx;
     for (let i = 0; i < 10; i++) { const a = (i / 10) * 6.283; fx.puff(x + Math.cos(a) * 0.5 * size, L + 0.15, z + Math.sin(a) * 0.5 * size, { vx: Math.cos(a) * 2.6 * size, vz: Math.sin(a) * 2.6 * size, vy: 2.2 + Math.random() * 1.5, size: 0.35 * size, grow: 1.5, life: 0.75, drag: 3 }); }
     fx.puff(x, L + 0.3, z, { vy: 3.2, size: 0.6 * size, grow: 1.8, life: 0.9, drag: 2 });
-    play('boom', [x, L, z], 0.25 * size, 2.2);
-    play('rustleBreak', [x, L, z], 0.7, 0.6);
+    play('splash', [x, L, z], 0.9 * Math.min(1.3, size));
   }
 
   // Everyone (that `who` picks) calls out, one after another over a second or two.

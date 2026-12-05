@@ -16,7 +16,7 @@ import { Viewmodel } from './viewmodel.js';
 import { Butterflies } from './butterflies.js';
 import { SwingTrail } from './trail.js';
 import { swingPhase } from '../art/creature3d.js';
-import { play, setAmbienceMood, setRain, setWindGust, setRainCover } from '../audio.js';
+import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver } from '../audio.js';
 
 // Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -139,6 +139,7 @@ export class Renderer {
     this.fx.world = world;
     this.fx.clearStuck?.();
     shared.caveBox.value.w = 0; // (Conquest's caves turn it back on)
+    setRiver(0);
     this._fires = null;
     for (const l of this.lamps || []) { l.userData.at = null; l.userData.k = 0; l.intensity = 0; }
     const map = world.map, scene = (this.mapRoot = new THREE.Group());
@@ -157,9 +158,11 @@ export class Renderer {
     }
     this.road = road;
     // What a footfall sounds like here: boards, wet ground, the bare earth of the road, the yard and steep banks, or grass.
+    const wl = map.water ? map.water.level : -1e9;
     this.stepSound = (x, y, z) => {
       const h = groundHeight(x, z);
       if (y > h + 0.3) return 'stepWood';
+      if (h < wl + 0.02) return 'stepWet'; // (wading in the shallows)
       if (this.weather === 'drizzle') return 'stepWet';
       if (road(x, z) > 0.3) return 'step';
       const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
@@ -191,6 +194,13 @@ export class Renderer {
       trees.mesh.instanceMatrix.needsUpdate = true;
       trees.mesh.computeBoundingSphere(); trees.line.computeBoundingSphere();
       scene.add(trees.mesh, trees.line);
+      // A willow's hanging tresses, as their own two-sided, unlined mesh in the same places.
+      if (k === 4) {
+        const hang = new THREE.InstancedMesh(willowGeometry(13, fine, 'tresses'), toonMaterial({ vertexColors: true, sway: true, wet: true, side: THREE.DoubleSide }), list.length);
+        list.forEach(([t, i], j) => { const mm = new THREE.Matrix4(); trees.mesh.getMatrixAt(j, mm); hang.setMatrixAt(j, mm); });
+        hang.instanceMatrix.needsUpdate = true; hang.computeBoundingSphere(); hang.name = 'plants';
+        scene.add(hang);
+      }
     });
     const rocks = outlinedInstanced(rockGeometry(5, fine ? 2 : 1), worldMat, map.rocks.length, 0.0024);
     map.rocks.forEach((r, i) => rocks.mesh.setMatrixAt(i, trs(r.x, low(r.x, r.z, 0.6 * r.s) - 0.1, r.z, 0, i, 0, r.s, r.s * 1.2, r.s)));
@@ -541,6 +551,13 @@ export class Renderer {
   stepPrint(x, y, z, yaw, side, sp) {
     const gy = groundHeight(x, z);
     if (y > gy + 0.3) return;
+    // Wading: a ring on the water and a little spray, no print.
+    const W = this.world.map.water;
+    if (W && gy < W.level + 0.02) {
+      this.fx.puff(x, W.level + 0.08, z, { size: 0.16, grow: 2.2, life: 0.5, vy: 0.5, drag: 3 });
+      if (this.fx.footprint) this.fx.footprint(x, W.level + 0.005, z, yaw, side, 0.32, 0.25, 1.2);
+      return;
+    }
     const k = Math.min(1, this.road(x, z));
     const str = this.weather === 'drizzle' ? 0.3 + 0.35 * k : k > 0.25 ? 0.15 + 0.25 * k : 0;
     if (str <= 0) return;

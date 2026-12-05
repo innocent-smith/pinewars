@@ -11,7 +11,7 @@ export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
 // Conquest: seconds for one creature to take a neutral banner (twice that from the other side), tickets a side starts
 // with, tickets a second lost per banner short, how long the battle may last, the wait to come back.
-export const CQ = { capture: 9, tickets: (size) => Math.round(80 + size * 20), bleed: 0.3, time: 720, prep: 10, respawn: 6, crowd: 0.3, crowdMax: 2.2 };
+export const CQ = { capture: 9, tickets: (size) => Math.round(60 + size * 18), bleed: 0.3, time: 720, prep: 10, respawn: 6, crowd: 0.3, crowdMax: 2.2 };
 
 const r2 = (v) => Math.round(v * 100);
 // How squarely someone is facing a spot: 1 dead ahead, -1 directly behind.

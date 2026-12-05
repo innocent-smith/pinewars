@@ -163,28 +163,44 @@ function birchGeometry(seed, hues = ['#d99a3a', '#e8bd55', '#c9772f'], fine = tr
   return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
 }
 
-// A weeping willow: a stout, leaning trunk, a rounded crown, and long tresses hanging nearly to the ground.
-export function willowGeometry(seed, fine = true) {
+// A weeping willow: a stout, leaning trunk forking low, an airy crown, and a curtain of long, thin tresses that sweep
+// down nearly to the ground, paler at their tips.
+export function willowGeometry(seed, fine = true, part = 'body') {
   const r = rng(seed);
-  const parts = [trunk(0.2, 0.38, 2.9, 9, '#6e5843', '#4b392a')];
-  for (let i = 0; i < 4; i++) { const a = i * 1.7 + r(); parts.push(painted(new THREE.CylinderGeometry(0.07, 0.15, 2.1, 6), '#5d4836', trs(Math.cos(a) * 0.45, 3.2, Math.sin(a) * 0.45, Math.sin(a) * 0.62, 0, -Math.cos(a) * 0.62))); }
-  const blobs = fine ? 7 : 4;
+  const hang = [];
+  const parts = [trunk(0.18, 0.36, 2.4, 9, '#6e5843', '#4b392a')];
+  // Boughs arching up and out, then over.
+  const boughs = [];
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.26 + r() * 0.5, out = 0.9 + r() * 0.5;
+    boughs.push([Math.cos(a) * out * 1.4, 4.1 + r() * 0.5, Math.sin(a) * out * 1.4]);
+    parts.push(painted(new THREE.CylinderGeometry(0.06, 0.13, 2.3, 6), '#5d4836', trs(Math.cos(a) * 0.55, 3.2, Math.sin(a) * 0.55, Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55)));
+  }
+  // The crown: small soft clumps spread wide and thin, not one heavy dome.
+  const blobs = fine ? 11 : 6;
   for (let i = 0; i < blobs; i++) {
-    const a = i * 2.3 + r(), rad = i === 0 ? 0 : 0.9 + r() * 0.6, y = 4.1 + r() * 0.7, sz = 1.15 + r() * 0.4;
+    const a = i * 2.39 + r() * 0.4, rad = i === 0 ? 0.2 : 0.8 + r() * 1.5, y = 4.3 + r() * 0.9 - rad * 0.12, sz = 0.75 + r() * 0.35;
     const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
     const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
-    for (let k = 0; k < p.count; k++) { const q = 0.85 + N(p.getX(k) * 2.1 + i * 9 + seed, p.getZ(k) * 2.1 + p.getY(k) * 2) * 0.3; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.7, p.getZ(k) * q); }
+    for (let k = 0; k < p.count; k++) { const q = 0.82 + N(p.getX(k) * 2.4 + i * 9 + seed, p.getZ(k) * 2.4 + p.getY(k) * 2) * 0.34; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.62, p.getZ(k) * q); }
     m.computeVertexNormals();
-    parts.push(tint(m, (x, yy) => mixHex('#62803a', '#b4c46a', 0.45 + yy * 0.5), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
+    parts.push(tint(m, (x, yy) => mixHex('#6a8a3c', '#b9c96e', 0.42 + yy * 0.6), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
   }
-  // Tresses: narrow, flattened cones hanging from the crown's rim, paler at their tips.
-  const n = fine ? 30 : 16;
+  // Tresses: thin ribbons hanging in a ring under the crown's edge and a few inside, swaying with the tree.
+  const n = fine ? 64 : 30;
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * 6.283 + r() * 0.25, R = 1.55 + r() * 0.75, top = 4.3 + r() * 0.5, len = 2.3 + r() * 1.5;
-    const g = new THREE.ConeGeometry(0.26 + r() * 0.12, len, 4, fine ? 2 : 1, true);
-    g.rotateX(Math.PI); g.scale(1, 1, 0.45);
-    parts.push(tint(g, (x, yy) => mixHex('#9fb65c', '#5f7d36', 0.5 + yy / len), trs(Math.cos(a) * R, top - len / 2, Math.sin(a) * R, Math.sin(a) * 0.1, -a + Math.PI / 2, -Math.cos(a) * 0.1)));
+    const inner = i % 4 === 3;
+    const a = (i / n) * 6.283 * (inner ? 3 : 1) + r() * 0.3, R = inner ? 0.9 + r() * 0.7 : 1.7 + r() * 0.8, top = 4.4 + r() * 0.6, len = (inner ? 2.2 : 2.7) + r() * 1.3;
+    const w = 0.13 + r() * 0.08;
+    const g = new THREE.PlaneGeometry(w, len, 1, fine ? 3 : 2);
+    const p = g.getAttribute('position');
+    // Taper to a point and curve outward as it falls.
+    for (let k = 0; k < p.count; k++) { const u = 0.5 - p.getY(k) / len; p.setX(k, p.getX(k) * (1 - u * 0.75)); p.setZ(k, u * u * 0.35); }
+    g.translate(0, -len / 2, 0);
+    hang.push(tint(g, (x, yy) => mixHex('#a7bb62', '#5e7c35', Math.max(0, Math.min(1, 1 + yy / len))), trs(Math.cos(a) * R, top, Math.sin(a) * R, 0, -a + Math.PI / 2, 0)));
   }
+  // (The tresses are drawn on their own, two-sided and without ink: an outline round a thin ribbon is a black stick.)
+  if (part === 'tresses') return mergeGeometries(hang, false);
   return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
 }
 
