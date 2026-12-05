@@ -61,7 +61,8 @@ export function dropAll(p) {
 }
 
 // cmd: { mx, mz (-1..1 strafe/forward), yaw, pitch, b (buttons), idle (a stand-in step while input is late),
-//        pen { x, z, r } (attackers are held inside it until the battle starts), defend (may mend walls),
+//        pen { x, z, r } (attackers are held inside it until the battle starts), out { x, z, r } (kept out of it),
+//        defend (may mend walls),
 //        help (id of a fallen friend in reach, or 0) }
 // Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), nocked, ability, jumped, landed, quit, kicked (begun), kick (lands), crash (pieces a charge ran into) }
 export function stepPlayer(p, cmd, world, dt = SIM_DT) {
@@ -241,6 +242,11 @@ function settle(p, cmd, world, dt, ev) {
   p.vy -= GRAVITY * dt;
   const was = p.onGround;
   world.move(p, dt);
+  if (cmd.out) {
+    // Kept out of the other side's camp (Conquest): no waiting over those just come back.
+    const dx = p.x - cmd.out.x, dz = p.z - cmd.out.z, d = Math.hypot(dx, dz) || 1e-6, min = cmd.out.r + p.r;
+    if (d < min) { const nx = dx / d, nz = dz / d, vn = p.vx * nx + p.vz * nz; p.x = cmd.out.x + nx * min; p.z = cmd.out.z + nz * min; if (vn < 0) { p.vx -= vn * nx; p.vz -= vn * nz; } p.hitWall = true; }
+  }
   if (cmd.pen) {
     // Held inside the ribbons at the camp.
     const dx = p.x - cmd.pen.x, dz = p.z - cmd.pen.z, d = Math.hypot(dx, dz), max = cmd.pen.r - p.r - 0.15;

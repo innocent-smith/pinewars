@@ -59,6 +59,7 @@ export class ClientGame {
     const g = this.g, cmd = cmdOf(c);
     const cq = this.mode === 'conquest', atk = g && (cq || this.myTeam() === g[1]);
     cmd.pen = atk && g[2] === 'prep' && g[3] / 10 - (c[0] - (this.self ? this.self.ack : c[0])) * SIM_DT > 0 ? (cq ? this.world.map.pens[this.myTeam()] : this.world.map.pen) : null;
+    cmd.out = cq && g && g[2] === 'live' ? this.world.map.pens[1 - this.myTeam()] : null;
     // (In Conquest anyone may mend.)
     cmd.defend = !!g && (cq || !atk) && g[2] !== 'end';
     cmd.help = (cmd.b & BTN.build) && this.pred && this.fallen.length ? helpTarget({ x: this.pred.x, y: this.pred.y, z: this.pred.z, yaw: cmd.yaw }, this.fallen, this.world) : 0;
@@ -942,6 +943,11 @@ export class ClientGame {
         if (by >= 0 && now > (this.ropeAt || 0)) { const m = this.world.map.flags[zone]; this.ropeAt = now + 650 + Math.random() * 500; play('creak', [m.x, m.y + (m.cave ? 2.5 : 5), m.z], 0.45, 1.3 + Math.random() * 0.3); }
         this.zoneStep = step; this.zoneLast = zone;
       } else this.zoneLast = null;
+      // Up against their camp: say why you can't go in.
+      if (this.pred && g[2] === 'live') {
+        const pen = this.world.map.pens[1 - this.myTeam()], now = performance.now();
+        if (Math.hypot(this.pred.x - pen.x, this.pred.z - pen.z) < pen.r + 1 && now > (this.campToldAt || 0)) { this.campToldAt = now + 9000; this.hud.toast("That's their camp: there's no way in", 2400); }
+      }
       // One of ours being pulled down: say so (again only once it's been left alone a while).
       {
         const mine = this.myTeam(), now = performance.now();

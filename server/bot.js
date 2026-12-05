@@ -149,6 +149,8 @@ export class Bot {
     for (const [id, K] of this.known) {
       const Q = g.players.get(id);
       if (!Q || !Q.alive || Q.team === P.team || !K.sure) continue;
+      // (In Conquest, one inside its own camp can't be reached.)
+      if (g.cq) { const pen = g.map.pens[Q.team]; if (Math.hypot(K.x - pen.x, K.z - pen.z) < pen.r + 1) continue; }
       const d = Math.hypot(K.x - st.x, K.z - st.z);
       let score = d;
       // A foe on the ground is left be, unless it's right here, nobody else is about, and it's that sort of bot.

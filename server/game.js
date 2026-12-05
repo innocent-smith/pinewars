@@ -185,6 +185,7 @@ export class Game {
     const st = P.st;
     // Before the battle starts attackers are held at their camp; their own pages know the line too.
     cmd.pen = this.phase !== 'prep' ? null : this.cq ? this.map.pens[P.team] : this.isAttacker(P) ? this.map.pen : null;
+    cmd.out = this.cq && this.phase === 'live' ? this.map.pens[1 - P.team] : null;
     cmd.defend = !this.isAttacker(P) && this.phase !== 'end';
     cmd.help = (cmd.b & BTN.build) && !st.down && this.fallen[P.team].length ? helpTarget({ x: st.x, y: st.y, z: st.z, yaw: cmd.yaw }, this.fallen[P.team], this.world) : 0;
     const ev = stepPlayer(st, cmd, this.world, SIM_DT);
