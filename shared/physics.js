@@ -1,6 +1,6 @@
 // Collision world: terrain height function + breakable boxes + tree trunks and rocks (circles).
 // Bodies are upright cylinders. Used identically by the server and for client prediction.
-import { groundHeight } from './terrain.js';
+import { pineholdGround, makeGrade } from './terrain.js';
 import { STEP, MEND, CHARGE } from './species.js';
 
 const CELL = 4;
@@ -8,6 +8,11 @@ const CELL = 4;
 export class World {
   constructor(map) {
     this.map = map;
+    // This map's own ground (rooms on different maps run side by side on the server).
+    this.ground = map.ground || pineholdGround;
+    this.grade = map.grade || makeGrade(this.ground);
+    // A river nobody can wade: { level } (the water's surface), or null.
+    this.water = map.water || null;
     this.pieces = map.pieces;
     this.alive = new Uint8Array(this.pieces.length).fill(1);
     this.hp = new Float32Array(this.pieces.length);
@@ -65,7 +70,7 @@ export class World {
 
   // Highest walkable surface under a body of radius r whose feet are at `feetY`.
   groundAt(x, z, r, feetY, tmp = []) {
-    let g = groundHeight(x, z);
+    let g = this.ground(x, z);
     this.boxesIn(x - r, z - r, x + r, z + r, tmp);
     for (const i of tmp) {
       const p = this.pieces[i];
@@ -86,7 +91,16 @@ export class World {
     const sdt = dt / steps;
     b.hitWall = false;
     for (let s = 0; s < steps; s++) {
+      const ox = b.x, oz = b.z;
       b.x += b.vx * sdt; b.z += b.vz * sdt;
+      // Deep water can't be waded into from its banks: you stop at the edge (and slide along it). Only a body that
+      // last stood on something built (a bridge) goes over it, and falls in if it goes off the side.
+      if (this.water && !b.deck && this.deep(b.x, b.z) && !this.deep(ox, oz)) {
+        if (!this.deep(b.x, oz)) { b.z = oz; b.vz = 0; }
+        else if (!this.deep(ox, b.z)) { b.x = ox; b.vx = 0; }
+        else { b.x = ox; b.z = oz; b.vx = 0; b.vz = 0; }
+        b.hitWall = true;
+      }
       // Push out of boxes we overlap at body height (anything taller than a step).
       this.boxesIn(b.x - b.r, b.z - b.r, b.x + b.r, b.z + b.r, tmp);
       for (const i of tmp) {
@@ -116,6 +130,8 @@ export class World {
       if (b.onGround && b.vy <= 0 && ny - g < 0.35) { b.y = g; b.vy = 0; b.onGround = true; }
       else { b.y = ny; b.onGround = false; }
     }
+    // Standing on something built rather than the ground itself (what lets you out over the water on a bridge).
+    if (b.onGround && this.water) b.deck = g > this.ground(b.x, b.z) + 0.05;
     if (b.vy > 0) {
       this.boxesIn(b.x - b.r * 0.7, b.z - b.r * 0.7, b.x + b.r * 0.7, b.z + b.r * 0.7, tmp);
       for (const i of tmp) {
@@ -158,10 +174,10 @@ export class World {
     }
     // Terrain: march, then refine.
     const step = 0.5;
-    let prevT = 0, prevAbove = oy - groundHeight(ox, oz);
+    let prevT = 0, prevAbove = oy - this.ground(ox, oz);
     for (let t = step; t <= best; t += step) {
       const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
-      const above = y - groundHeight(x, z);
+      const above = y - this.ground(x, z);
       if (above < 0) {
         const tt = prevT + (t - prevT) * (prevAbove / (prevAbove - above));
         if (tt < best) { best = tt; hit = { t: tt, kind: 'terrain', id: -1 }; }
@@ -171,6 +187,11 @@ export class World {
     }
     return hit;
   }
+
+  // Too deep to wade.
+  deep(x, z) { return !!this.water && this.ground(x, z) < this.water.level - 0.3; }
+  // Under the water's surface out in the deep: swept away.
+  inRiver(b) { return !!this.water && b.y < this.water.level - 0.35 && this.deep(b.x, b.z); }
 
   // Remove a piece and everything that was resting on it. Returns the list of removed ids.
   destroy(id, out = []) {

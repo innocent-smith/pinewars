@@ -1,0 +1,57 @@
+// Conquest at Brackenford: starts a quick Conquest battle on a local server and photographs it.
+// node tools/scratch/cq-view.mjs <tag> [quality] [spots,comma,list] [tod]
+// Spots are scenery views from set places (the camera is moved, the battle carries on); 'fp' is your own view.
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { spawn, execSync } from 'node:child_process';
+const [,, tag = 'cq', quality = 'high', only = '', tod = ''] = process.argv;
+const PORT = 3093;
+const srv = spawn('node', ['server/index.js'], { cwd: '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
+await new Promise((r) => srv.stdout.on('data', (d) => /listening/.test(d) && r()));
+process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message.slice(0, 600)); srv.kill('SIGKILL'); process.exit(1); });
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const p = await b.newPage({ viewport: { width: 1000, height: 562 } });
+p.on('pageerror', (e) => errs.push('PAGE ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' ')));
+p.on('console', (m) => { if (m.type() === 'error' || /THREE/.test(m.text())) errs.push(m.text().slice(0, 300)); });
+await p.addInitScript((q) => { localStorage.setItem('pw.settings', JSON.stringify({ quality: q })); localStorage.setItem('pw.battle', '"conquest"'); }, quality);
+await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
+await p.click('#btn-quick');
+await p.click('#mu-mode button[data-mode="conquest"]');
+await p.click('#btn-mu-go');
+await p.waitForFunction(() => window.__pw.game.active && window.__pw.world.map.id === 'brackenford', null, { timeout: 120000 });
+await p.waitForTimeout(4000);
+if (tod) await p.evaluate((t) => window.__pw.renderer.setTimeOfDay(+t, true), tod);
+const files = [];
+const shot = async (name) => { const f = `tools/scratch/out/cq-${tag}-${name}.png`; await p.screenshot({ path: f }); files.push(f); };
+// [name, camera x, y, z, look at x, y, z]
+const SPOTS = [
+  ['fp', null],
+  ['over', 0, 60, 70, 0, 0, 0],
+  ['isle', 14, 6, 22, 0, 1, 0],
+  ['stone', 6, 3, 24, 0, 0.6, 6],
+  ['wood', -40, 3.5, 16, -47, 0, -4],
+  ['mill', -30, 3, 0, -39, 1, 6],
+  ['cave', 36, 2.5, 50, 35, 1.5, 34],
+  ['inside', 35.5, 1.5, 36, 35, 1.2, 28],
+  ['chamber', 31.5, 1.6, 29, 38, 1.0, 30.5],
+  ['camp', 0, 4, 44, 0, 2, 62],
+  ['north', 0, 30, -80, 0, 0, -20],
+].filter((s) => !only || only.split(',').includes(s[0]));
+for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
+  if (x == null) { await p.waitForTimeout(800); await shot(n); continue; }
+  await p.evaluate(([x, y, z, tx, ty, tz]) => {
+    const r = window.__pw.renderer;
+    document.querySelectorAll('#hud').forEach((e) => { e.style.visibility = 'hidden'; });
+    window.__pw.view = () => { r.camera.position.set(x, y, z); r.camera.lookAt(tx, ty, tz); r.camera.updateMatrixWorld(); };
+    if (!r._wrapped) { r._wrapped = true; const orig = r.render.bind(r); r.render = (dt, vm) => { window.__pw.view && window.__pw.view(); orig(dt, false); }; }
+  }, [x, y, z, tx, ty, tz]);
+  // (Headless drawing is slow: wait for two fresh frames.)
+  await p.evaluate(() => new Promise((res) => { let n = 0; const f = () => (++n >= 3 ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }));
+  await shot(n);
+}
+const info = await p.evaluate(() => ({ calls: window.__pw.renderer.renderer.info.render.calls, tris: window.__pw.renderer.renderer.info.render.triangles, hud: document.querySelector('#cq-flags')?.children.length }));
+console.log('errors', [...new Set(errs)].join(' | ') || 'none', 'shots', files.length, JSON.stringify(info));
+await b.close(); srv.kill('SIGTERM');
+if (files.length > 1) execSync(`ffmpeg -y -loglevel error ${files.map((f) => `-i ${f}`).join(' ')} -filter_complex "${files.map((_, i) => `[${i}:v]scale=500:281[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}xstack=inputs=${files.length}:layout=${files.map((_, i) => `${(i % 2) * 500}_${Math.floor(i / 2) * 281}`).join('|')}" tools/scratch/out/cq-${tag}.png`);
+setTimeout(() => process.exit(0), 300);

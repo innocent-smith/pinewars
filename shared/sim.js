@@ -1,7 +1,6 @@
 // One fixed simulation step for a player, from one input command. Pure and shared, so the client
 // can predict its own movement and attacks and the server can confirm them.
 import { SPECIES, BODY_H, EYE_H, GRAVITY, LUNGE, LEAP, MEND, GUARD, KICK, CHARGE, DOWN, swingDef } from './species.js';
-import { grade } from './terrain.js';
 
 export const SIM_DT = 1 / 30;
 // The server sends timers rounded, so anything this close to a threshold counts as having reached it;
@@ -14,7 +13,7 @@ export function newPlayerState(species, x, y, z, yaw) {
   const sp = SPECIES[species];
   return {
     species, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, r: sp.radius, h: BODY_H,
-    onGround: false, jumps: 0, prevBtn: 0,
+    onGround: false, jumps: 0, prevBtn: 0, deck: false, // deck: last stood on something built (a bridge), not the ground
     swing: -1, swingN: 0, draw: 0, nockT: 0, blocking: false, // nockT: seconds until the next arrow is on the string
     combo: 0, comboT: 0, queued: false, holdT: -1, ownHold: false, lungeC: -1, lungeK: 0, lungeT: 0, lungeV: 0,
     cd: 0, uses: sp.ability.uses || 1, dashT: 0, // cd: seconds till the skill (or its next use) is back; uses: how many are ready
@@ -28,7 +27,7 @@ export function newPlayerState(species, x, y, z, yaw) {
 }
 
 // Fields the server sends back for its own player so the client can rewind and replay.
-export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
+export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'deck', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
   'combo', 'comboT', 'queued', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
 
 // The fallen friend someone standing here could help up: the nearest within reach that they're facing, with
@@ -214,7 +213,7 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
     // Climbing a steep bank is slow going; the ramp is the quick way up.
     const wl = Math.hypot(wx, wz);
     if (p.onGround && wl > 0.1 && p.chargeT <= 0) {
-      const gr = grade(p.x, p.z, wx / wl, wz / wl);
+      const gr = world.grade(p.x, p.z, wx / wl, wz / wl);
       if (gr > 0.18) speed *= Math.max(0.45, 1 - (gr - 0.18) * 1.1);
     }
     const tx = wx * speed, tz = wz * speed;

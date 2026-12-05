@@ -8,7 +8,8 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
-const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up' };
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
+const TEAM_COL = ['#c0502c', '#3d6d9b'];
 
 export class UI {
   constructor() {
@@ -40,18 +41,30 @@ export class UI {
   anyOverlay() { return ['results', 'switch', 'pause', 'settings', 'howto', 'lost'].some((id) => !$('#' + id).hidden); }
 
   // ---------- choosing a side and a creature ----------
-  openMuster(team, sp) {
-    const words = (role) => role === 'attack' ? { title: 'Attack first', text: 'Storm the fort and take the banner' } : { title: 'Defend first', text: 'Hold the walls until time runs out' };
+  openMuster(team, sp, mode = 'siege') {
     this.muster ||= new Picker($('#mu-pick'), (s, t) => this.pic(s, t), () => this.onTap && this.onTap());
-    this.muster.show({ team, sp, attackers: 0, words });
+    this.muster.show({ team, sp, attackers: 0, words: this.musterWords(mode) });
+    this.setMusterMode(mode);
     this.musterBusy('');
     this.show('muster');
     $('#btn-mu-go').focus({ preventScroll: true });
   }
+  musterWords(mode) {
+    return mode === 'conquest'
+      ? (role, t) => (t === 0 ? { title: 'Russet', text: 'Camp on the south bank' } : { title: 'Bluebell', text: 'Camp on the north bank' })
+      : (role) => (role === 'attack' ? { title: 'Attack first', text: 'Storm the fort and take the banner' } : { title: 'Defend first', text: 'Hold the walls until time runs out' });
+  }
+  setMusterMode(mode) {
+    this.muster.mode = mode;
+    $$('#mu-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    this.muster.show({ words: this.musterWords(mode) });
+    if (!$('#btn-mu-go').disabled) this.musterBusy('');
+  }
   musterBusy(text, err = false) {
     $('#btn-mu-go').disabled = !!text && !err;
     $('#btn-mu-go').textContent = text && !err ? text : 'To battle';
-    $('#mu-note').textContent = err ? text : 'Sides swap after the first round.';
+    const cq = this.muster && this.muster.mode === 'conquest';
+    $('#mu-note').textContent = err ? text : cq ? 'Take and hold the banners. Three bridges cross the river.' : 'Sides swap after the first round.';
     $('#mu-note').classList.toggle('err', err);
   }
 
@@ -92,6 +105,82 @@ export class UI {
       : phase === 'prep' ? `The battle hasn't started, so you'll be back right away as ${as}${side ? `, ${where}` : ''}.`
       : !self.alive ? `You'll come back as ${as}${side ? `, ${where}, in ${secs} seconds` : ''}.`
       : `This knocks you out. You'll be back in ${secs} seconds as ${as}${side ? `, ${where}` : ''}.`;
+  }
+
+  // ---------- Conquest ----------
+  // Tickets, the five banners, the time, the banner you're on, and markers over the banners in the world.
+  updateCq(s, set) {
+    const v = s.cq, flags = s.flags || [], start = s.tickets0 || Math.max(v[0], v[1], 1);
+    for (const t of [0, 1]) {
+      set(`#cq-n${t}`, 'cqn' + t, v[t], (e, x) => { e.textContent = x; });
+      set(`#cq-b${t}`, 'cqb' + t, Math.round((v[t] / start) * 200), (e, x) => { e.style.width = Math.min(100, x / 2) + '%'; });
+    }
+    // A side holding fewer banners is bleeding tickets.
+    const held = [0, 0];
+    flags.forEach((f, i) => { const own = v[2 + i * 4]; if (own >= 0) held[own]++; });
+    set('.cq-side.t0', 'cqbl0', held[0] < held[1], (e, x) => e.classList.toggle('bleed', x));
+    set('.cq-side.t1', 'cqbl1', held[1] < held[0], (e, x) => e.classList.toggle('bleed', x));
+    set('#cq-time', 'cqtime', s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Battle over' : fmtTime(s.phaseT), (e, x) => { e.textContent = x; });
+    const wrap = $('#cq-flags');
+    if (wrap.children.length !== flags.length) wrap.innerHTML = flags.map((f) => `<div class="cqf" title="${esc(f.name)}"><span>${f.id}</span></div>`).join('');
+    flags.forEach((f, i) => {
+      const own = v[2 + i * 4], c = v[3 + i * 4] / 100, cont = v[4 + i * 4], el = wrap.children[i];
+      const key = `${own}|${Math.round(c * 50)}|${cont}|${s.zone === i}`;
+      if (el.dataset.k === key) return;
+      el.dataset.k = key; el.dataset.own = own;
+      el.style.setProperty('--k', Math.abs(c).toFixed(2));
+      el.style.setProperty('--c', c > 0 ? TEAM_COL[1] : c < 0 ? TEAM_COL[0] : 'transparent');
+      el.classList.toggle('cont', !!cont);
+      el.classList.toggle('here', s.zone === i);
+    });
+    // On a banner: how it's going.
+    const z = s.zone;
+    set('#cq-zone', 'cqzOn', z != null && s.phase === 'live', (e, x) => { e.hidden = !x; });
+    if (z != null) {
+      const f = flags[z], own = v[2 + z * 4], c = v[3 + z * 4] / 100, cont = v[4 + z * 4], by = v[5 + z * 4], me = s.myTeam;
+      const mineK = me === 1 ? c : -c; // how far it's ours (-1 theirs .. 1 ours)
+      const text = cont ? `${f.id}, ${f.name}: contested!` : own === me && mineK > 0.995 ? `Holding ${f.id}, ${f.name}` : by === me ? (own === 1 - me ? `Pulling down their banner at ${f.id}` : `Taking ${f.id}, ${f.name}`) : by === 1 - me ? `Losing ${f.id}, ${f.name}!` : `${f.id}, ${f.name}`;
+      set('#cq-zone-text', 'cqzt', text, (e, x) => { e.textContent = x; });
+      set('#cq-zone-bar', 'cqzb', Math.round(Math.abs(c) * 100) + (c > 0 ? 1000 : 0), (e) => { e.style.width = Math.round(Math.abs(c) * 100) + '%'; e.style.background = c > 0 ? TEAM_COL[1] : TEAM_COL[0]; });
+      set('#cq-zone', 'cqzc', !!cont, (e, x) => e.classList.toggle('cont', x));
+    }
+    // Markers over the banners, where they are on screen.
+    const marks = $('#cq-marks');
+    if (marks.children.length !== flags.length) marks.innerHTML = flags.map((f) => `<div class="cqm"><b>${f.id}</b><small></small></div>`).join('');
+    (s.marks || []).forEach((m, i) => {
+      const el = marks.children[i];
+      if (!el) return;
+      if (!m || i === z) { if (el.dataset.at !== 'off') { el.dataset.at = 'off'; el.style.transform = 'translate(-999px,-999px)'; } return; }
+      el.dataset.at = 'on';
+      el.style.transform = `translate(${Math.round(m.x - 14)}px, ${Math.round(m.y - 14)}px)`;
+      const own = String(v[2 + i * 4]), cont = !!v[4 + i * 4], d = `${Math.round(m.d)}m`;
+      if (el.dataset.own !== own) el.dataset.own = own;
+      el.classList.toggle('cont', cont);
+      el.classList.toggle('far', m.d > 60);
+      const sm = el.lastChild; if (sm.textContent !== d) sm.textContent = d;
+    });
+  }
+
+  // Knocked out in Conquest: come back at the camp or at one of our banners.
+  spawnChoice(s) {
+    const v = s.cq, flags = s.flags || [], me = s.myTeam, want = s.spawnAt ?? -1;
+    const ok = flags.map((f, i) => v[2 + i * 4] === me && !v[4 + i * 4] && v[5 + i * 4] !== 1 - me);
+    const key = `${me}|${want}|${ok.join('')}`;
+    const box = $('#dead-spawn');
+    if (box.hidden) box.hidden = false;
+    if (box.dataset.k === key) return;
+    box.dataset.k = key;
+    const btn = (i, label, name, okay) => `<button data-i="${i}" data-team="${me}" class="${i < 0 ? 'camp' : ''}" aria-pressed="${want === i}"${okay ? '' : ' disabled'}><b>${label}</b>${esc(name)}</button>`;
+    $('#spawn-row').innerHTML = btn(-1, '⌂', 'Camp', true) + flags.map((f, i) => btn(i, f.id, f.name, ok[i])).join('');
+    for (const b of $$('#spawn-row button')) b.onclick = () => { if (!b.disabled && this.onSpawnAt) this.onSpawnAt(+b.dataset.i); };
+    this.spawnOk = ok;
+  }
+  // Q and E step through where to come back.
+  cycleSpawn(dir, current) {
+    const ok = this.spawnOk || [], list = [-1, ...ok.map((o, i) => (o ? i : null)).filter((i) => i != null)];
+    const at = Math.max(0, list.indexOf(current));
+    const next = list[(at + dir + list.length) % list.length];
+    if (next !== current && this.onSpawnAt) this.onSpawnAt(next);
   }
 
   // ---------- species cards ----------
@@ -146,6 +235,11 @@ export class UI {
     $('#host-name').textContent = hp ? hp.name : 'the host';
     $$('#seg-size button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === room.settings.size)));
     $$('#seg-bots button').forEach((b) => b.setAttribute('aria-pressed', String(!!+b.dataset.bots === room.settings.bots)));
+    const cq = room.settings.mode === 'conquest';
+    $$('#seg-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === (room.settings.mode || 'siege'))));
+    $('#room-mode').textContent = cq ? '· Conquest at Brackenford' : '· Siege of Pinehold';
+    $('.team[data-team="0"] .first').textContent = cq ? 'South bank camp' : 'Attacks first';
+    $('.team[data-team="1"] .first').textContent = cq ? 'North bank camp' : 'Defends first';
     $('#btn-start').disabled = room.state !== 'lobby';
     $('#btn-start').textContent = room.state === 'lobby' ? 'Start the battle' : 'Battle in progress…';
   }
@@ -155,7 +249,8 @@ export class UI {
     if (!over || over.winner === null) return;
     const w = over.winner;
     $('#res-title').textContent = w === -1 ? 'A draw!' : `${TEAM_NAME[w]} wins!`;
-    const parts = over.results.map((r, i) => {
+    const cq = over.mode === 'conquest';
+    const parts = cq ? [`${TEAM_NAME[0]} ended with ${Math.max(0, over.results[0])} tickets, ${TEAM_NAME[1]} with ${Math.max(0, over.results[1])}`, ...(over.held ? [`banners held: ${TEAM_NAME[0]} ${over.held.filter((h) => h === 0).length}, ${TEAM_NAME[1]} ${over.held.filter((h) => h === 1).length}`] : [])] : over.results.map((r, i) => {
       const atk = TEAM_NAME[i === 0 ? 0 : 1];
       return r >= 0 ? `${atk} took the banner in ${fmtTime(r)}` : `${atk} didn't take the banner${over.best ? ` (got ${over.best[i]}% of the way)` : ''}`;
     });
@@ -264,7 +359,7 @@ export class UI {
     const pic = (sp, team) => this.img(sp, team);
     el.innerHTML = killer && killer !== victim
       ? `${pic(ks, kt)}<span class="t${kt}">${esc(killer)}</span><span class="how">${how}</span>${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span>`
-      : `${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span><span class="how">${cause === 'finish' ? 'is out' : ['swap', 'change', 'bled', 'quit'].includes(cause) ? how : 'is down'}</span>`;
+      : `${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span><span class="how">${cause === 'finish' ? 'is out' : cause === 'river' ? 'fell in the river' : ['swap', 'change', 'bled', 'quit'].includes(cause) ? how : 'is down'}</span>`;
     const feed = $('#killfeed');
     feed.appendChild(el);
     while (feed.children.length > 5) feed.firstChild.remove();
@@ -274,7 +369,7 @@ export class UI {
   died(killer, cause, killerSp, killerTeam, attacking) {
     $('#dead-title').textContent = 'Knocked out';
     $('#dead-sub').innerHTML = (killer ? this.img(killerSp, killerTeam, 'by') : '') +
-      esc(cause === 'swap' ? `You're ${attacking ? 'attacking' : 'defending'} now.` : cause === 'change' ? 'Changing creature.' : cause === 'bled' ? 'Nobody reached you in time.' : cause === 'quit' ? 'You gave up.' : cause === 'finish' ? (killer ? `${killer} finished you off.` : 'Finished off.') : killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
+      esc(cause === 'river' ? (killer ? `${killer} knocked you into the river.` : 'The river swept you away.') : cause === 'swap' ? (this.cqMode ? 'You\'re on the other side now.' : `You're ${attacking ? 'attacking' : 'defending'} now.`) : cause === 'change' ? 'Changing creature.' : cause === 'bled' ? 'Nobody reached you in time.' : cause === 'quit' ? 'You gave up.' : cause === 'finish' ? (killer ? `${killer} finished you off.` : 'Finished off.') : killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
     $('#dead').hidden = false; $('#down').hidden = true;
     this.deadPick = null;
   }
@@ -314,6 +409,12 @@ export class UI {
     void mine;
   }
 
+  cqOver(w, game) {
+    const mine = game.myTeam();
+    if (w === -1) this.banner('A draw!', 'Neither side could break the other.', 7000);
+    else this.banner(`${TEAM_NAME[w]} wins Brackenford!`, w === mine ? 'The river is ours.' : 'The river is theirs, this time.', 7000);
+  }
+
   showBoard(on, game) {
     $('#board').hidden = !on;
     if (on && game) {
@@ -325,14 +426,19 @@ export class UI {
   update(s) {
     const L = this.lastHud;
     const set = (sel, key, val, fn) => { if (L[key] !== val) { L[key] = val; fn($(sel), val); } };
+    this.cqMode = !!s.cq;
+    set('#cq-top', 'cqOn', !!s.cq, (e, v) => { e.hidden = !v; document.body.classList.toggle('cq', v); if (!v) { $('#cq-zone').hidden = true; $('#cq-marks').innerHTML = ''; $('#dead-spawn').hidden = true; } });
+    if (s.cq) this.updateCq(s, set);
     const atk = s.myTeam === s.attackers;
-    set('#hud-round', 'round', s.round, (e, v) => { e.textContent = `Round ${v + 1} of 2`; });
-    set('#hud-role', 'role', atk, (e, v) => { e.textContent = v ? 'Attacking' : 'Defending'; e.className = v ? 'atk' : 'def'; });
-    const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(s.phaseT);
-    set('#hud-time', 'time', label, (e, v) => { e.textContent = v; });
-    set('#hud-cap', 'cap', Math.round(s.progress * 100), (e, v) => { e.style.width = v + '%'; e.style.background = TEAMS[s.attackers].main; });
-    const capText = s.contested ? 'Contested!' : s.progress > 0 ? `Banner ${Math.round(s.progress * 100)}%` : atk ? 'Take the banner' : 'Guard the banner';
-    set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
+    if (!s.cq) {
+      set('#hud-round', 'round', s.round, (e, v) => { e.textContent = `Round ${v + 1} of 2`; });
+      set('#hud-role', 'role', atk, (e, v) => { e.textContent = v ? 'Attacking' : 'Defending'; e.className = v ? 'atk' : 'def'; });
+      const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(s.phaseT);
+      set('#hud-time', 'time', label, (e, v) => { e.textContent = v; });
+      set('#hud-cap', 'cap', Math.round(s.progress * 100), (e, v) => { e.style.width = v + '%'; e.style.background = TEAMS[s.attackers].main; });
+      const capText = s.contested ? 'Contested!' : s.progress > 0 ? `Banner ${Math.round(s.progress * 100)}%` : atk ? 'Take the banner' : 'Guard the banner';
+      set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
+    }
     // A friend to help up, or something to mend, in front of you.
     const m = s.mend, h = s.help;
     set('#mend', 'mendOn', !!(m || h), (e, v) => { e.hidden = !v; document.body.classList.toggle('canmend', v); });
@@ -349,9 +455,11 @@ export class UI {
       set('#mend-bar', 'mendP', Math.round(m.pct * 100), (e, v) => { e.style.width = v + '%'; });
       set('#mend', 'mendB', m.busy, (e, v) => { e.classList.toggle('busy', v); });
     }
-    // How the gate's doing.
-    const gt = s.gateUp ? (s.gate > 0.995 ? 'Gate holds' : `Gate ${Math.max(1, Math.round(s.gate * 100))}%`) : s.gateWork > 0 ? `Gate rising ${Math.round(s.gateWork * 100)}%` : 'Gate down';
-    set('#hud-gate', 'gate', gt, (e, v) => { e.textContent = v; e.className = s.gateUp ? (s.gate < 0.4 ? 'hurt' : '') : 'down'; });
+    if (!s.cq) {
+      // How the gate's doing.
+      const gt = s.gateUp ? (s.gate > 0.995 ? 'Gate holds' : `Gate ${Math.max(1, Math.round(s.gate * 100))}%`) : s.gateWork > 0 ? `Gate rising ${Math.round(s.gateWork * 100)}%` : 'Gate down';
+      set('#hud-gate', 'gate', gt, (e, v) => { e.textContent = v; e.className = s.gateUp ? (s.gate < 0.4 ? 'hurt' : '') : 'down'; });
+    }
     const self = s.self, p = s.pred;
     // On the ground.
     const dn = s.down;
@@ -369,8 +477,9 @@ export class UI {
       set('#hud-hp', 'hp', hp, (e, v) => { e.style.width = (v / max) * 100 + '%'; e.classList.toggle('low', v / max < 0.35); });
       set('#hud-hp-text', 'hpt', hp, (e, v) => { e.textContent = v; });
       if (!self.alive) {
+        if (s.cq) this.spawnChoice(s);
         const t = Math.ceil(self.respawn / 10);
-        $('#dead-title').textContent = s.phase === 'end' ? 'Round over' : t > 0 ? `Back in ${t}` : 'Getting up…';
+        $('#dead-title').textContent = s.phase === 'end' ? (s.cq ? 'Battle over' : 'Round over') : t > 0 ? `Back in ${t}` : 'Getting up…';
         const want = self.want + s.myTeam;
         if (L.deadWant !== want || !$('#dead-species').children.length) {
           L.deadWant = want;

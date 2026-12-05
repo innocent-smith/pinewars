@@ -57,9 +57,10 @@ export class ClientGame {
   // now reaches the server about a round trip after the last news, so the line lifts that much early.
   cmd(c) {
     const g = this.g, cmd = cmdOf(c);
-    const atk = g && this.myTeam() === g[1];
-    cmd.pen = atk && g[2] === 'prep' && g[3] / 10 - (c[0] - (this.self ? this.self.ack : c[0])) * SIM_DT > 0 ? this.world.map.pen : null;
-    cmd.defend = !!g && !atk && g[2] !== 'end';
+    const cq = this.mode === 'conquest', atk = g && (cq || this.myTeam() === g[1]);
+    cmd.pen = atk && g[2] === 'prep' && g[3] / 10 - (c[0] - (this.self ? this.self.ack : c[0])) * SIM_DT > 0 ? (cq ? this.world.map.pens[this.myTeam()] : this.world.map.pen) : null;
+    // (In Conquest anyone may mend.)
+    cmd.defend = !!g && (cq || !atk) && g[2] !== 'end';
     cmd.help = (cmd.b & BTN.build) && this.pred && this.fallen.length ? helpTarget({ x: this.pred.x, y: this.pred.y, z: this.pred.z, yaw: cmd.yaw }, this.fallen, this.world) : 0;
     return cmd;
   }
@@ -78,8 +79,14 @@ export class ClientGame {
     this.roster = new Map(list.map((p) => [p.id, p]));
   }
 
+  // Another map: the collision world for it (the renderer is given the same one).
+  setWorld(world) { this.world = world; this.walls = null; this.doors = null; }
+
   // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
   init(msg) {
+    this.mode = msg.mode || 'siege';
+    this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0;
+    if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
     for (const id of msg.broken || []) { w.alive[id] = 0; w.hp[id] = 0; }
@@ -93,8 +100,10 @@ export class ClientGame {
     const code = this.roomCode || '';
     let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     this.r.setWeather(['fair', 'fair', 'mist', 'drizzle', 'fair'][h % 5]);
-    // Round one in the afternoon, round two at dusk (eased in during the swap).
-    this.r.setTimeOfDay(msg.round === 1 ? 0.9 : 0, msg.round === 0);
+    // Round one in the afternoon, round two at dusk (eased in during the swap). By the river it's late in the day:
+    // gold, then sunset, then dusk, as the room code falls.
+    if (this.mode === 'conquest') this.r.setTimeOfDay([0.36, 0.5, 0.64, 0.82][(h >> 3) % 4], true);
+    else this.r.setTimeOfDay(msg.round === 1 ? 0.9 : 0, msg.round === 0);
     this.r.setCapture(0);
     this.r.cheer = null;
     this.pred = null; this.pending = []; this.snaps = []; this.clock = newClock();
@@ -121,6 +130,7 @@ export class ClientGame {
     if (s.sb) for (const [id, k, d, w, c, m, u] of s.sb) this.sb.set(id, { k, d, w, c, m, u });
     const prevG = this.g;
     this.g = s.g; this.gAt = now;
+    if (s.cq) { this.cqv = s.cq; this.r.cq?.setFlags(s.cq); }
     if (prevG && prevG[0] !== s.g[0]) this.r.setDefenders(1 - s.g[1]);
     const mine = this.myTeam();
     this.fallen = s.p.filter((p) => (p[7] & 2049) === 2049 && p[11] === mine && p[0] !== this.me).map((p) => ({ id: p[0], x: p[1] / 100, y: p[2] / 100, z: p[3] / 100, left: p[15] / 100, help: p[16] / 100, by: p[17] }));
@@ -142,9 +152,9 @@ export class ClientGame {
       this.pred = newPlayerState(me.species, me.x, me.y, me.z, 0);
       for (const k of PREDICTED) this.pred[k] = me[k];
       this.pending = []; this.tp = 0; this.setDown(!!me.down);
-      // Face the fort (attackers) or the yard (defenders) on spawn.
+      // Face the fort (attackers) or the yard (defenders) on spawn; in Conquest, the middle of the field.
       const atk = this.g && this.myTeam() === this.g[1];
-      this.yaw = atk ? 0 : Math.PI; this.pitch = 0;
+      this.yaw = this.mode === 'conquest' ? Math.atan2(me.x, me.z) : atk ? 0 : Math.PI; this.pitch = 0;
       this.prev = { x: me.x, y: me.y, z: me.z };
       this.smooth = { x: 0, y: 0, z: 0 };
       this.deathAt = null; this.deathLook = null;
@@ -397,8 +407,8 @@ export class ClientGame {
           break;
         }
         this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
-        fx.puff(x, y + 0.6, z, { size: 0.9, grow: 2, life: 1 });
-        fx.word('oof', x, y + 1.6, z, 0.8);
+        if (cause === 'river') { this.splash(x, z, 1.4); fx.word('splosh', x, y + 1.8, z, 0.9); }
+        else { fx.puff(x, y + 0.6, z, { size: 0.9, grow: 2, life: 1 }); fx.word('oof', x, y + 1.6, z, 0.8); }
         play('knockout', [x, y, z], 0.8);
         voice(this.speciesOf(victim), 'die', victim === me ? null : [x, y, z], victim);
         this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
@@ -502,8 +512,20 @@ export class ClientGame {
       case 'stick': fx.stickArrow(e[1] / 100, e[2] / 100, e[3] / 100, e[4] / 1000, e[5] / 1000, e[6] ?? -1); play('thunk', [e[1] / 100, e[2] / 100, e[3] / 100], 0.7); break;
       case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
-      case 'phase': if (e[1] === 'live') { play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons(); const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`); } break;
+      case 'phase': if (e[1] === 'live') {
+        play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
+        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); break; }
+        const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
+      } break;
+      case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
       case 'round': {
+        if (this.mode === 'conquest') {
+          const w = e[2], mine = this.myTeam();
+          this.hud.cqOver(w, this);
+          play(w === -1 ? 'cheer' : w === mine ? 'cheer' : 'lose', null, 0.9);
+          if (w >= 0) { this.r.cheer = { team: w, at: this.r.t }; this.roar((a) => a.team === w, 0.15, 2.4); }
+          break;
+        }
         this.hud.roundOver(e[1], e[2], this);
         const atk = e[1] === 0 ? 0 : 1, atkWon = e[2] >= 0;
         const weWon = (this.myTeam() === atk) === atkWon;
@@ -515,6 +537,29 @@ export class ClientGame {
         break;
       }
     }
+  }
+
+  // A banner changing hands: taken by a side (own 0 or 1), or pulled back to nobody's (-1).
+  flagEvent(i, own, was) {
+    const m = this.world.map.flags && this.world.map.flags[i];
+    if (!m) return;
+    const mine = this.myTeam(), name = `${m.id}, ${m.name}`, fx = this.r.fx;
+    if (own === mine) { this.hud.toast(`We took ${name}`, 2600); play('ready', null, 0.9); play('capTick', null, 0.7, 1.6); }
+    else if (own >= 0) { this.hud.toast(`They took ${name}`, 2600); play('alarm', null, 0.4); }
+    else if (was === mine) { this.hud.toast(`We're losing ${name}!`, 2600); play('contested', null, 0.55); }
+    else if (was >= 0) { this.hud.toast(`${name} is nobody's now`, 2200); play('capTick', null, 0.6, 1.2); }
+    // A burst of leaves off the top of the pole when it's taken.
+    if (own >= 0) fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 40);
+  }
+
+  // Something big going into the river: a ring of spray and a splash.
+  splash(x, z, size = 1) {
+    const L = this.world.map.water ? this.world.map.water.level : groundHeight(x, z);
+    const fx = this.r.fx;
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * 6.283; fx.puff(x + Math.cos(a) * 0.5 * size, L + 0.15, z + Math.sin(a) * 0.5 * size, { vx: Math.cos(a) * 2.6 * size, vz: Math.sin(a) * 2.6 * size, vy: 2.2 + Math.random() * 1.5, size: 0.35 * size, grow: 1.5, life: 0.75, drag: 3 }); }
+    fx.puff(x, L + 0.3, z, { vy: 3.2, size: 0.6 * size, grow: 1.8, life: 0.9, drag: 2 });
+    play('boom', [x, L, z], 0.25 * size, 2.2);
+    play('rustleBreak', [x, L, z], 0.7, 0.6);
   }
 
   // Everyone (that `who` picks) calls out, one after another over a second or two.
@@ -546,7 +591,8 @@ export class ClientGame {
   snapRibbons() {
     const R = this.r.ribbons;
     if (!R.snap()) return;
-    const P = this.world.map.pen;
+    const P = this.world.map.pen || (this.world.map.pens && this.world.map.pens[this.myTeam()]);
+    if (!P) return;
     for (let i = 0; i < 5; i++) {
       const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.5, x = P.x + Math.sin(a) * P.r, z = P.z - Math.cos(a) * P.r;
       setTimeout(() => { if (this.active) play('ribbon', [x, groundHeight(x, z) + 1, z], 1); }, i * 45);
@@ -851,10 +897,12 @@ export class ClientGame {
     const step = Math.floor(prog);
     if (g[2] === 'live' && step > (this.lastCapStep ?? 0) && prog > 0.5) play('capTick', null, 0.6, 1 + prog / 20);
     this.lastCapStep = step;
-    if (g[2] === 'live' && phaseT > 0 && phaseT < 30) {
+    // War drums in the last half minute (in Conquest, also once either side is down to its last few tickets).
+    const cqLow = this.mode === 'conquest' && this.cqv && Math.min(this.cqv[0], this.cqv[1]) <= 20;
+    if (g[2] === 'live' && phaseT > 0 && (phaseT < 30 || cqLow)) {
       const now = performance.now() / 1000;
       if (now >= (this.drumAt ?? 0)) {
-        const fast = phaseT < 10;
+        const fast = phaseT < 10 || (cqLow && Math.min(this.cqv[0], this.cqv[1]) <= 8);
         this.drumN = (this.drumN ?? 0) + 1;
         play('drum', null, (this.drumN % (fast ? 2 : 4) === 1 ? 0.55 : 0.32) * (fast ? 1 : 0.8));
         this.drumAt = now + (fast ? 0.42 : 0.85);
@@ -871,15 +919,35 @@ export class ClientGame {
     // The breach nearest a defender (the gate counts as close).
     {
       let best = null, bd = 34;
-      if (this.pred && !this.pred.down && g[2] === 'live' && this.myTeam() !== g[1]) {
+      if (this.pred && !this.pred.down && g[2] === 'live' && this.myTeam() !== g[1] && this.mode !== 'conquest') {
         for (const p of this.walls || (this.walls = this.world.pieces.filter((q) => q.wall))) if (!this.world.alive[p.id]) { const d = Math.hypot(p.x - this.pred.x, p.z - this.pred.z) - (p.k === 'door' ? 10 : 0); if (d < bd) { bd = d; best = p; } }
       }
-      this.r.breachMark(best ? [best.x, this.world.map.fort.floor + (best.k === 'door' ? 3.0 : 3.4), best.z] : null);
+      this.r.breachMark(best && this.world.map.fort ? [best.x, this.world.map.fort.floor + (best.k === 'door' ? 3.0 : 3.4), best.z] : null);
     }
     const doors = this.doors || (this.doors = this.world.pieces.filter((p) => p.k === 'door'));
     let gate = 0; for (const p of doors) gate += (this.world.alive[p.id] ? this.world.hp[p.id] / p.hp : 0) / doors.length;
     const gateUp = doors.every((p) => this.world.alive[p.id]);
+    // Conquest: which banner I'm on, and where each one is on screen.
+    let cq = null, zone = null, marks = null;
+    if (this.mode === 'conquest' && this.cqv) {
+      cq = this.cqv;
+      const flags = this.world.map.flags, P = this.pred;
+      if (P && !P.down) flags.forEach((m, i) => { if (Math.hypot(P.x - m.x, P.z - m.z) <= m.r && Math.abs(P.y - m.y) <= (m.cave ? 2.2 : 2.8)) zone = i; });
+      // A dispute on the banner you're on sounds the alarm.
+      const cont = zone != null && !!cq[4 + zone * 4];
+      if (cont && !this.zoneCont) play('contested', null, 0.6);
+      this.zoneCont = cont;
+      const cam = this.r.camera, v = this._mv || (this._mv = cam.position.clone()), W = innerWidth, H = innerHeight;
+      marks = flags.map((m) => {
+        v.set(m.x, m.y + (m.cave ? 3.4 : 8.0), m.z);
+        const d = v.distanceTo(cam.position);
+        v.project(cam);
+        if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) return null;
+        return { x: (v.x * 0.5 + 0.5) * W, y: (-v.y * 0.5 + 0.5) * H, d };
+      });
+    }
     this.hud.update({
+      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,

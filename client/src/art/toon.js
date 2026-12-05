@@ -15,6 +15,12 @@ export const shared = {
   gust: { value: 0 },  // 0 calm .. 1 a strong gust
   cloud: { value: 0 }, // how strongly the clouds' shadows show as they cross
   wet: { value: 0 },   // 0 dry .. 1 soaked by drizzle
+  // Under rock: a map of where caves are roofed over (red = how deep in), the square of the world it covers
+  // (x0, z0, size, on), and the height of the roofs' undersides.
+  cave: { value: null },
+  caveBox: { value: new THREE.Vector4(0, 0, 1, 0) },
+  caveRoof: { value: 0 },
+  caveTint: { value: new THREE.Color(0.3, 0.29, 0.42) },
 };
 
 // Ink cracks for damaged pieces. Each line's grey level is the damage at which it shows (white never
@@ -66,6 +72,11 @@ export function initToon() {
     const t = new THREE.CanvasTexture(crackCanvas());
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace;
     shared.cracks.value = t;
+  }
+  if (!shared.cave.value) {
+    const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    t.needsUpdate = true;
+    shared.cave.value = t;
   }
   if (!shared.paper.value) {
     const t = new THREE.CanvasTexture(paperCanvas(256, 5));
@@ -130,6 +141,10 @@ const WORLD_VERT = `
 `;
 const WORLD_FRAG_PARS = `varying vec3 vWorldAt;
 uniform sampler2D uPaper;
+uniform sampler2D uCave;
+uniform vec4 uCaveBox;
+uniform float uCaveRoof;
+uniform vec3 uCaveTint;
 uniform float uCloud;
 uniform float uSky;
 float pwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -139,6 +154,14 @@ const WORLD_FRAG = `
   {
     float grain = texture2D(uPaper, gl_FragCoord.xy / 256.0).r;
     outgoingLight *= 0.86 + 0.2 * grain;
+    // In under the rock of a cave: dim and cool, deepest away from its mouths.
+    if (uCaveBox.w > 0.5) {
+      vec2 cuv = (vWorldAt.xz - uCaveBox.xy) / uCaveBox.z;
+      if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) {
+        float ck = texture2D(uCave, cuv).r * (1.0 - smoothstep(uCaveRoof + 0.15, uCaveRoof + 0.7, vWorldAt.y));
+        outgoingLight *= mix(vec3(1.0), uCaveTint, ck);
+      }
+    }
     // Clouds passing over: broad, soft-edged patches of cooler light, drifting on the wind.
     if (uCloud > 0.01) {
       vec2 cp = vWorldAt.xz + uSky * vec2(1.5, 0.9);
@@ -226,6 +249,7 @@ function addWorldLook(material) {
   const sway = !!material.userData.sway, cracks = !!material.userData.cracks, wet = !!material.userData.wet;
   material.onBeforeCompile = (sh) => {
     sh.uniforms.uPaper = shared.paper; sh.uniforms.uCloud = shared.cloud; sh.uniforms.uSky = shared.wind;
+    sh.uniforms.uCave = shared.cave; sh.uniforms.uCaveBox = shared.caveBox; sh.uniforms.uCaveRoof = shared.caveRoof; sh.uniforms.uCaveTint = shared.caveTint;
     if (sway) { sh.uniforms.uWind = shared.wind; sh.uniforms.uGust = shared.gust; }
     if (cracks) sh.uniforms.uCracks = shared.cracks;
     if (wet) sh.uniforms.uWet = shared.wet;
@@ -240,7 +264,7 @@ function addWorldLook(material) {
   };
   if (contours) material.defines = { ...(material.defines || {}), PW_CONTOURS: '' };
   if (wet) material.defines = { ...(material.defines || {}), PW_WET: '' };
-  material.customProgramCacheKey = () => 'pw-world3' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
+  material.customProgramCacheKey = () => 'pw-world4' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
   return material;
 }
 

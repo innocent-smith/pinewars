@@ -1,14 +1,15 @@
 // Walking grid for bots. Trees and rocks block for good; breakable pieces are passable at a cost,
 // so a bot whose best route runs through a wall walks up to it and smashes a way in.
-import { groundHeight } from '../shared/terrain.js';
 import { STEP } from '../shared/species.js';
 
 const CELL = 1, HALF = 72, N = HALF * 2 / CELL + 1;
 
-// Everything about the map that never changes is worked out once and shared by every match.
-let fixed = null;
+// Everything about a map that never changes is worked out once and shared by every match on it.
+const fixedByMap = new Map();
 function fixedFor(world) {
-  if (fixed) return fixed;
+  const key = world.map.id || 'pinehold';
+  if (fixedByMap.has(key)) return fixedByMap.get(key);
+  const groundHeight = world.ground;
   const cx = (i) => (i % N) * CELL - HALF + CELL / 2, cz = (i) => Math.floor(i / N) * CELL - HALF + CELL / 2;
   const solid = new Uint8Array(N * N), cellPieces = new Array(N * N);
   // Steepness of each cell: steep banks are slow to climb, so routes prefer the ramp.
@@ -17,15 +18,32 @@ function fixedFor(world) {
     const x = cx(i), z = cz(i);
     for (const c of world.circles) if (Math.hypot(c.x - x, c.z - z) < c.r + 0.45) { solid[i] = 1; break; }
     if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 1) solid[i] = 1;
+    // Deep water (bridges are opened up again below).
+    if (world.deep(x, z) || world.deep(x + 0.45, z) || world.deep(x - 0.45, z) || world.deep(x, z + 0.45) || world.deep(x, z - 0.45)) solid[i] = 1;
     const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
     steep[i] = Math.max(0, Math.hypot(gx, gz) - 0.18) * 4;
   }
+  // A bridge's deck is a way across the water: open down its middle (not right to its edges, where the rails are).
+  world.pieces.forEach((p) => {
+    if (!p.floor) return;
+    const ix0 = Math.ceil((p.x - p.sx / 2 + 0.55 + HALF) / CELL - 0.5), ix1 = Math.floor((p.x + p.sx / 2 - 0.55 + HALF) / CELL - 0.5);
+    const iz0 = Math.ceil((p.z - p.sz / 2 + 0.3 + HALF) / CELL - 0.5), iz1 = Math.floor((p.z + p.sz / 2 - 0.3 + HALF) / CELL - 0.5);
+    for (let x = ix0; x <= ix1; x++) for (let z = iz0; z <= iz1; z++) if (x >= 0 && z >= 0 && x < N && z < N) solid[z * N + x] = 0;
+  });
   world.pieces.forEach((p, id) => {
+    if (p.floor || p.under) return; // (a footing under a bridge's deck is walked over)
     const gy = groundHeight(p.x, p.z);
     // Only pieces you can neither walk over nor under get in the way.
     if (p.y + p.sy <= gy + STEP + 0.05) return;
     if (p.y >= gy + 1.6) return;
     const pad = 0.4;
+    // Rock and the like can't be broken: no way through at all.
+    if (p.fixed) {
+      for (let x = Math.floor((p.x - p.sx / 2 - pad + HALF) / CELL); x <= Math.floor((p.x + p.sx / 2 + pad + HALF) / CELL); x++)
+        for (let z = Math.floor((p.z - p.sz / 2 - pad + HALF) / CELL); z <= Math.floor((p.z + p.sz / 2 + pad + HALF) / CELL); z++)
+          if (x >= 0 && z >= 0 && x < N && z < N) solid[z * N + x] = 1;
+      return;
+    }
     for (let x = Math.floor((p.x - p.sx / 2 - pad + HALF) / CELL); x <= Math.floor((p.x + p.sx / 2 + pad + HALF) / CELL); x++)
       for (let z = Math.floor((p.z - p.sz / 2 - pad + HALF) / CELL); z <= Math.floor((p.z + p.sz / 2 + pad + HALF) / CELL); z++) {
         if (x < 0 || z < 0 || x >= N || z >= N) continue;
@@ -33,7 +51,9 @@ function fixedFor(world) {
         (cellPieces[i] || (cellPieces[i] = [])).push(id);
       }
   });
-  return (fixed = { solid, cellPieces, steep });
+  const out = { solid, cellPieces, steep };
+  fixedByMap.set(key, out);
+  return out;
 }
 
 // Working space for a search, shared by every match (searches run one at a time, start to finish).

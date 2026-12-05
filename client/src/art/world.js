@@ -163,6 +163,49 @@ function birchGeometry(seed, hues = ['#d99a3a', '#e8bd55', '#c9772f'], fine = tr
   return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
 }
 
+// A weeping willow: a stout, leaning trunk, a rounded crown, and long tresses hanging nearly to the ground.
+export function willowGeometry(seed, fine = true) {
+  const r = rng(seed);
+  const parts = [trunk(0.2, 0.38, 2.9, 9, '#6e5843', '#4b392a')];
+  for (let i = 0; i < 4; i++) { const a = i * 1.7 + r(); parts.push(painted(new THREE.CylinderGeometry(0.07, 0.15, 2.1, 6), '#5d4836', trs(Math.cos(a) * 0.45, 3.2, Math.sin(a) * 0.45, Math.sin(a) * 0.62, 0, -Math.cos(a) * 0.62))); }
+  const blobs = fine ? 7 : 4;
+  for (let i = 0; i < blobs; i++) {
+    const a = i * 2.3 + r(), rad = i === 0 ? 0 : 0.9 + r() * 0.6, y = 4.1 + r() * 0.7, sz = 1.15 + r() * 0.4;
+    const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
+    for (let k = 0; k < p.count; k++) { const q = 0.85 + N(p.getX(k) * 2.1 + i * 9 + seed, p.getZ(k) * 2.1 + p.getY(k) * 2) * 0.3; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.7, p.getZ(k) * q); }
+    m.computeVertexNormals();
+    parts.push(tint(m, (x, yy) => mixHex('#62803a', '#b4c46a', 0.45 + yy * 0.5), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
+  }
+  // Tresses: narrow, flattened cones hanging from the crown's rim, paler at their tips.
+  const n = fine ? 30 : 16;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 6.283 + r() * 0.25, R = 1.55 + r() * 0.75, top = 4.3 + r() * 0.5, len = 2.3 + r() * 1.5;
+    const g = new THREE.ConeGeometry(0.26 + r() * 0.12, len, 4, fine ? 2 : 1, true);
+    g.rotateX(Math.PI); g.scale(1, 1, 0.45);
+    parts.push(tint(g, (x, yy) => mixHex('#9fb65c', '#5f7d36', 0.5 + yy / len), trs(Math.cos(a) * R, top - len / 2, Math.sin(a) * R, Math.sin(a) * 0.1, -a + Math.PI / 2, -Math.cos(a) * 0.1)));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+}
+
+// A great old oak: a thick trunk forking into boughs, and a broad, lumpy crown.
+export function oakGeometry(seed, fine = true) {
+  const r = rng(seed);
+  const parts = [trunk(0.34, 0.62, 3.2, 10, '#6a5440', '#4a3828')];
+  for (let i = 0; i < 5; i++) { const a = i * 1.26 + r() * 0.4, l = 2.4 + r(); parts.push(painted(new THREE.CylinderGeometry(0.1, 0.24, l, 7), '#5b4634', trs(Math.cos(a) * 0.7, 3.4, Math.sin(a) * 0.7, Math.sin(a) * 0.85, 0, -Math.cos(a) * 0.85))); }
+  const blobs = fine ? 11 : 6;
+  for (let i = 0; i < blobs; i++) {
+    const a = i * 2.4 + r(), rad = i === 0 ? 0 : 1.4 + r() * 1.6, y = 5.2 + r() * 1.6 - rad * 0.25, sz = 1.4 + r() * 0.6;
+    const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
+    for (let k = 0; k < p.count; k++) { const q = 0.84 + N(p.getX(k) * 2.2 + i * 5 + seed, p.getZ(k) * 2.2 + p.getY(k) * 2) * 0.34; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.8, p.getZ(k) * q); }
+    m.computeVertexNormals();
+    const hue = mixHex('#4c6a33', '#7e9b48', r());
+    parts.push(tint(m, (x, yy) => mixHex(mixHex(hue, '#24391f', 0.4), mixHex(hue, '#d4dc8a', 0.25), 0.5 + yy * 0.5), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+}
+
 function bushGeometry(seed, detail = 1) {
   const r = rng(seed);
   const parts = [];
@@ -292,7 +335,7 @@ function tuftTexture() {
 
 // Plants in painted clumps: crossed cards lit as the ground under them is (so they darken in shade and at dusk),
 // swaying, and pushed aside by whoever walks through. spots: [x, z, size].
-function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#fffdf2', cards = 2, lit = true } = {}) {
+export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#fffdf2', cards = 2, lit = true, yOf = null } = {}) {
   const list = [];
   for (let i = 0; i < cards; i++) { const p = new THREE.PlaneGeometry(w, h); p.translate(0, h / 2, 0); p.rotateY((i / cards) * Math.PI); list.push(p); }
   const geo = mergeGeometries(list, false);
@@ -328,7 +371,7 @@ function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
   const m = new THREE.Matrix4(), c = new THREE.Color();
   spots.forEach(([x, z, s], i) => {
-    m.copy(trs(x, groundHeight(x, z) - 0.04, z, 0, (i * 2.399) % 6.283, 0, s));
+    m.copy(trs(x, (yOf ? yOf(x, z) : groundHeight(x, z)) - 0.04, z, 0, (i * 2.399) % 6.283, 0, s));
     mesh.setMatrixAt(i, m);
     const v = 0.9 + ((i * 37) % 23) / 110; mesh.setColorAt(i, c.setRGB(v, v, v * 0.97));
   });
@@ -338,15 +381,15 @@ function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#
   return mesh;
 }
 
-function plantTexture(w, h, draw) {
+export function plantTexture(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d');
   draw(x, new Pen(x, 77));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
-const stemLine = (x, x0, y0, x1, y1, w, col) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, y0); x.quadraticCurveTo((x0 + x1) / 2 + (x1 - x0) * 0.1, (y0 + y1) / 2, x1, y1); x.stroke(); };
-const blade = (x, bx, by, tx, ty, w, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(bx - w, by); x.quadraticCurveTo(bx - w * 0.6 + (tx - bx) * 0.35, (by + ty) / 2, tx, ty); x.quadraticCurveTo(bx + w + (tx - bx) * 0.45, (by + ty) / 2 + 4, bx + w, by); x.fill(); };
+export const stemLine = (x, x0, y0, x1, y1, w, col) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, y0); x.quadraticCurveTo((x0 + x1) / 2 + (x1 - x0) * 0.1, (y0 + y1) / 2, x1, y1); x.stroke(); };
+export const blade = (x, bx, by, tx, ty, w, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(bx - w, by); x.quadraticCurveTo(bx - w * 0.6 + (tx - bx) * 0.35, (by + ty) / 2, tx, ty); x.quadraticCurveTo(bx + w + (tx - bx) * 0.45, (by + ty) / 2 + 4, bx + w, by); x.fill(); };
 
 export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [] } = {}) {
   const r = rng(seed);

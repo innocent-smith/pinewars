@@ -118,7 +118,7 @@ function onText(ws, data) {
           if (rooms.size >= MAX_ROOMS) { tell({ t: 'err', code: 'busy', msg: 'The server is full right now. Try again in a few minutes.' }); return; }
           const room = new Room(makeCode(), (rm) => rooms.delete(rm.code));
           rooms.set(room.code, room);
-          if (m.mode === 'quick') { room.settings.size = 6; room.settings.bots = true; }
+          if (m.mode === 'quick') { room.settings.size = 6; room.settings.bots = true; room.settings.mode = m.battle === 'conquest' ? 'conquest' : 'siege'; }
           room.join(c, m.mode === 'quick' ? m.team : undefined);
           if (m.mode === 'quick') room.start(c);
         }
@@ -158,6 +158,7 @@ function onText(ws, data) {
       case 'team': if (r) r.setTeam(c, m.team); break;
       case 'species': if (r) r.setSpecies(c, m.sp); break;
       case 'switch': if (r) r.change(c, m.team, m.sp); break;
+      case 'spawnat': if (r) r.setSpawn(c, m.f); break;
       case 'settings': if (r) r.setSettings(c, m); break;
       case 'start': if (r) r.start(c); break;
       case 'lobby': if (r) r.backToLobby(c); break;

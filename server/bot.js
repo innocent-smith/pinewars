@@ -35,6 +35,7 @@ export class Bot {
 
   onSpawn() {
     const P = this.P;
+    this.hop = null;
     this.yaw = P.st.yaw; this.pitch = 0; this.path = null; this.goal = null; this.target = null; this.post = null;
     this.lastX = P.st.x; this.lastZ = P.st.z; this.stuckT = 0; this.job = null;
     this.wall = null; this.wallT = 0; this.climbT = 0;
@@ -47,7 +48,8 @@ export class Bot {
     const g = this.game, P = this.P, st = P.st, sp = SPECIES[st.species];
     this.t += dt;
     const cmd = { mx: 0, mz: 0, yaw: this.yaw, pitch: this.pitch, b: 0 };
-    const atk = g.isAttacker(P);
+    // (In Conquest everyone is out to take banners.)
+    const atk = g.cq ? true : g.isAttacker(P);
 
     if ((this.errT -= dt) <= 0) {
       this.errT = rnd(0.4, 0.8);
@@ -59,14 +61,15 @@ export class Bot {
     if (st.down) return this.crawl(cmd, dt);
 
     if (g.phase === 'prep' && atk) {
-      // Wait at camp, looking toward the fort: stretch the legs a little, then crowd up to the ribbons.
-      const pen = g.map.pen;
+      // Wait at camp, looking toward the fort (or the river): stretch the legs a little, then crowd up to the ribbons.
+      const pen = g.cq ? g.map.pens[P.team] : g.map.pen, toward = g.cq ? -Math.sign(pen.z) : -1;
       if ((this.millT = (this.millT ?? rnd(0.3, 2)) - dt) <= 0) {
         const go = g.phaseT < 3.2;
         this.millT = go ? 9 : rnd(1.6, 3.6);
-        this.mill = go ? { x: pen.x + rnd(-7.5, 7.5), z: pen.z - pen.r + rnd(2.2, 4.2) } : { x: pen.x + rnd(-9, 9), z: pen.z + rnd(-10, 1) };
+        this.mill = go ? { x: pen.x + rnd(-7.5, 7.5), z: pen.z + toward * (pen.r - rnd(2.2, 4.2)) } : { x: pen.x + rnd(-9, 9), z: pen.z + toward * rnd(-1, 10) };
       }
       if (this.mill && Math.hypot(this.mill.x - st.x, this.mill.z - st.z) > 0.7) { this.face(this.mill.x, this.mill.z, st.y + EYE_H, dt, cmd, 5); this.steer(this.mill.x, this.mill.z, cmd, 0.6); }
+      else if (g.cq) this.face(0, 0, st.y + 2, dt, cmd, 5);
       else this.face(0, -20, st.y + 2, dt, cmd, 5);
       return cmd;
     }
@@ -82,7 +85,7 @@ export class Bot {
     if (T && !K) T = null;
     // Once inside the walls, attackers go for the banner and only fight what's right on them.
     const o = g.map.objective;
-    if (T && atk && st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16 && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
+    if (T && atk && !g.cq && st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16 && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
     // A foe it can't see right now is only where it was last seen.
     const V = T && this.seeing ? T : null;
     if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
@@ -245,12 +248,12 @@ export class Bot {
 
   // A friend on the ground near by, and no foe on top of us: go and get them up (players first; one bot to a friend).
   helpUp(V, cmd, dt, atk) {
-    const g = this.game, P = this.P, st = P.st, o = g.map.objective;
+    const g = this.game, P = this.P, st = P.st, o = g.cq ? (this.cqFlag != null ? g.map.flags[this.cqFlag] : { x: 1e6, z: 1e6, r: 0 }) : g.map.objective;
     if (g.phase !== 'live' || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 5.5)) { this.tend = 0; return false; }
     if ((this.tendT -= dt) <= 0) {
       this.tendT = rnd(0.3, 0.6);
       let best = 0, bs = 1e9;
-      const F = g.map.fort, danger = g.contested || g.progress > 1, onBanner = atk && Math.hypot(st.x - o.x, st.z - o.z) < o.r;
+      const F = g.map.fort, danger = !g.cq && (g.contested || g.progress > 1), onBanner = atk && Math.hypot(st.x - o.x, st.z - o.z) < o.r;
       for (const f of g.fallen[P.team]) {
         const Q = g.players.get(f.id);
         if (!Q || !Q.alive || !Q.st.down) continue;
@@ -423,6 +426,7 @@ export class Bot {
 
   goalFor(atk) {
     const g = this.game, o = g.map.objective;
+    if (g.cq) return this.cqGoal();
     if (atk) return { x: o.x + Math.sin(this.id * 1.7) * 2, z: o.z + Math.cos(this.id * 1.3) * 2 };
     if (!this.post) {
       const k = this.id % 7;
@@ -596,7 +600,7 @@ export class Bot {
     const off = this.face(lx, lz, q.y + 1.0, dt, cmd, 5);
     cmd.pitch = this.pitch + lift;
     if (d < 7) { cmd.mz = -1; cmd.mx = this.strafe * 0.5; this.foxDraw = 0.3; }
-    else if (d > 30) this.travel({ x: q.x, z: q.z }, cmd, dt, this.game.isAttacker(P));
+    else if (d > 30 && !(this.game.cq && this.side(st.x, st.z) !== this.side(q.x, q.z))) this.travel({ x: q.x, z: q.z }, cmd, dt, this.game.isAttacker(P));
     else { cmd.mx = this.strafe * 0.45; this.foxDraw = 0.85; }
     // Draw, then loose when steady.
     // Getting the next arrow onto the string: back off from anyone near while it does.
@@ -605,6 +609,119 @@ export class Bot {
     if (st.uses > 0 && P.hp < sp.hp * 0.4 && d < 9) cmd.b |= BTN.ability;
     // Someone in its face: kick them off (a bot reacts, so not the instant they arrive).
     if (sp.kick && st.kickCd <= 0 && d < KICK.reach + q.r - 0.1 && this.angleTo(q.x, q.z) < 0.6 && Math.random() < dt * 2.2) cmd.b |= BTN.block;
+  }
+
+  // ---- conquest ----
+  // Which bank (or the isle) a spot is on: 1 south, -1 north, 0 the isle.
+  side(x, z) {
+    const R = this.game.map.river;
+    if (!R) return 1;
+    const v = R.riverV(x, z);
+    if (Math.hypot(x / R.isle.rx, v / R.isle.rv) < 1.05) return 0;
+    return v > 0 ? 1 : -1;
+  }
+  // The ways over: each bridge end to end, and which side each end is on.
+  hops() {
+    if (this._hops) return this._hops;
+    const out = [];
+    for (const b of this.game.map.bridges) {
+      const a = { x: b.x, z: b.z0 - 1.6 }, c = { x: b.x, z: b.z1 + 1.6 };
+      // (A span that ends on the isle ends a little way onto it.)
+      const sa = this.side(a.x, a.z), sc = this.side(c.x, c.z);
+      if (sa === 0) a.z = b.z0 - 0.4; if (sc === 0) c.z = b.z1 + 0.4;
+      out.push({ from: a, to: c, fs: sa, ts: sc, b }, { from: c, to: a, fs: sc, ts: sa, b });
+    }
+    return (this._hops = out);
+  }
+  // How far to walk from one spot to another, going round by a bridge if the river's between.
+  cqDist(x, z, tx, tz) {
+    const a = this.side(x, z), b = this.side(tx, tz);
+    if (a === b) return Math.hypot(tx - x, tz - z);
+    let best = Infinity;
+    for (const h of this.hops()) {
+      if (h.fs !== a) continue;
+      let d = Math.hypot(h.from.x - x, h.from.z - z) + Math.abs(h.to.z - h.from.z) + Math.hypot(tx - h.to.x, tz - h.to.z);
+      if (h.ts !== b) d += 12; // a second crossing (by the isle)
+      best = Math.min(best, d);
+    }
+    return best;
+  }
+  // The banner to make for: one that isn't ours first, then one of ours under threat; nearer is better, and the side
+  // spreads out rather than all going for the same one. Looked at again every few seconds.
+  planFlag(x, z) {
+    const g = this.game, P = this.P, team = P.team, n = g.map.flags.length;
+    if (!this.bias || this.bias.length !== n) this.bias = g.map.flags.map(() => rnd(0, 22));
+    const crowd = new Array(n).fill(0);
+    for (const Q of g.players.values()) if (Q !== P && Q.bot && Q.team === team && Q.alive && Q.bot.cqFlag != null) crowd[Q.bot.cqFlag]++;
+    const score = (i) => {
+      const f = g.flags[i], m = g.map.flags[i];
+      let sc = this.cqDist(x, z, m.x, m.z) + this.bias[i] + crowd[i] * 13;
+      if (f.own === team) sc += this.threat(i) ? -18 : 75;
+      else if (f.own === -1) sc -= 6;
+      return sc;
+    };
+    let best = 0, bs = Infinity;
+    for (let i = 0; i < n; i++) { const sc = score(i); if (sc < bs) { bs = sc; best = i; } }
+    // Once set on a banner, stick with it unless it's been made safe for us or something much better has come up:
+    // changing its mind every few seconds would have it pacing back and forth.
+    const cur = this.cqFlag;
+    if (cur != null && cur !== best && !(g.flags[cur].own === team && !this.threat(cur)) && score(cur) < bs + 30 && this.t - (this.cqSince || 0) < 35) return cur;
+    if (best !== cur) this.cqSince = this.t;
+    return best;
+  }
+  // One of ours with a foe on it or being pulled away.
+  threat(i) {
+    const f = this.game.flags[i], team = this.P.team;
+    return f.n[1 - team] > 0 || f.by === 1 - team || Math.abs(f.c) < 0.97;
+  }
+  cqGoal() {
+    const g = this.game, st = this.P.st;
+    if (this.cqFlag == null || this.t >= (this.cqAt || 0)) { this.cqFlag = this.planFlag(st.x, st.z); this.cqAt = this.t + rnd(3, 6); }
+    const m = g.map.flags[this.cqFlag];
+    // A spot of its own on the banner, so they don't all stand on the pole.
+    const a = this.id * 2.4, r = m.r * (m.cave ? 0.35 : 0.5);
+    const goal = { x: m.x + Math.cos(a) * r, z: m.z + Math.sin(a) * r };
+    return this.overRiver(goal);
+  }
+  // The next stop on the way to a goal across the river: the near end of the best bridge, then its far end.
+  overRiver(goal) {
+    const st = this.P.st, here = this.side(st.x, st.z), there = this.side(goal.x, goal.z);
+    if (this.hop) {
+      const h = this.hop, onDeck = Math.abs(st.x - h.b.x) < h.b.w / 2 + 0.3 && st.z > h.b.z0 - 0.5 && st.z < h.b.z1 + 0.5;
+      // Done with it once over; given up if the goal is now on this side after all (and it isn't out on the bridge).
+      if (Math.hypot(h.to.x - st.x, h.to.z - st.z) < 2.2 || this.t > h.until || (here === there && !onDeck)) this.hop = null;
+      else if (onDeck || Math.hypot(h.from.x - st.x, h.from.z - st.z) < 2.2) { h.on = true; return h.to; }
+      else if (h.on) return h.to;
+      else return h.from;
+    }
+    if (here === there) return goal;
+    let best = null, bd = Infinity;
+    for (const h of this.hops()) {
+      if (h.fs !== here) continue;
+      let d = Math.hypot(h.from.x - st.x, h.from.z - st.z) + Math.hypot(goal.x - h.to.x, goal.z - h.to.z);
+      if (h.ts !== there) d += 12;
+      if (d < bd) { bd = d; best = h; }
+    }
+    if (!best) return goal;
+    this.hop = { ...best, on: false, until: this.t + 40 };
+    return best.from;
+  }
+  // Coming back: at the camp, or at whichever banner of ours is nearest the one it means to go for.
+  spawnChoice() {
+    const g = this.game, P = this.P;
+    if (!g.cq) return -1;
+    this.bias = g.map.flags.map(() => rnd(0, 22));
+    this.hop = null;
+    const camp = g.map.pens[P.team];
+    const target = this.planFlag(camp.x, camp.z), m = g.map.flags[target];
+    this.cqFlag = target; this.cqAt = this.t + rnd(4, 7);
+    let best = -1, bd = this.cqDist(camp.x, camp.z, m.x, m.z);
+    g.map.flags.forEach((f, i) => {
+      if (!g.canSpawnAt(P.team, i)) return;
+      const d = i === target ? 0 : this.cqDist(f.x, f.z, m.x, m.z) + 6;
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
   }
 
   alliesNear(r) {

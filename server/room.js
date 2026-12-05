@@ -3,6 +3,7 @@ import { Game } from './game.js';
 import { pickSpecies } from './bot.js';
 import { SPECIES_IDS } from '../shared/species.js';
 import { SIM_DT } from '../shared/sim.js';
+import { MODES } from '../shared/maps.js';
 
 const BOT_NAMES = ['Bramble', 'Thistle', 'Moss', 'Rowan', 'Hazel', 'Burdock', 'Sorrel', 'Juniper', 'Fern', 'Alder', 'Clover', 'Nettle',
   'Briar', 'Teasel', 'Pip', 'Wren', 'Acorn', 'Tansy', 'Yarrow', 'Bracken', 'Hawthorn', 'Sloe', 'Pebble', 'Larch'];
@@ -23,7 +24,7 @@ export class Room {
     this.clients = new Map();
     this.bots = new Map(); // id -> { id, name, team, species }
     this.host = null;
-    this.settings = { size: 6, bots: true };
+    this.settings = { size: 6, bots: true, mode: 'siege' };
     this.state = 'lobby';
     this.game = null;
     this.timer = null;
@@ -109,6 +110,12 @@ export class Room {
     this.broadcastRoom();
   }
 
+  // Conquest: where to come back after being knocked out.
+  setSpawn(c, i) {
+    const P = this.game && this.game.players.get(c.id);
+    if (P && this.game.cq) this.game.setSpawn(P, i);
+  }
+
   setSpecies(c, sp) {
     if (!SPECIES_IDS.includes(sp)) return;
     c.species = sp;
@@ -120,6 +127,8 @@ export class Room {
     if (c.id !== this.host) return;
     if ([2, 4, 6, 8].includes(s.size)) this.settings.size = s.size;
     if (typeof s.bots === 'boolean') this.settings.bots = s.bots;
+    // (The kind of battle can only change between battles.)
+    if (MODES.includes(s.mode) && !this.game) this.settings.mode = s.mode;
     if (this.game) this.fillBots();
     this.broadcastRoom();
   }
@@ -137,7 +146,7 @@ export class Room {
       while (need > 0) {
         const used = new Set([...this.bots.values()].map((b) => b.name));
         const name = BOT_NAMES.find((n) => !used.has(n)) || 'Twig';
-        const atk = this.game ? this.game.attackers() === team : team === 0;
+        const atk = this.game ? (this.game.cq ? Math.random() < 0.5 : this.game.attackers() === team) : team === 0;
         const b = { id: this.nextBot++, name, team, species: pickSpecies(atk) };
         this.bots.set(b.id, b);
         if (this.game) this.game.addPlayer({ ...b, bot: true });
@@ -183,7 +192,8 @@ export class Room {
 
   onMatchOver(winner) {
     const g = this.game;
-    this.lastResult = { winner, results: g.results.map((r) => (r === false ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(Math.min(100, (b / 20) * 100))), board: g.scoreboard(), roster: this.roster() };
+    this.lastResult = { winner, mode: g.mode, results: g.results.map((r) => (r === false || r == null ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(Math.min(100, (b / 20) * 100))), board: g.scoreboard(), roster: this.roster(),
+      held: g.cq ? g.flags.map((f) => f.own) : undefined, tickets0: g.cq ? g.ticketsStart : undefined };
     this.broadcast({ t: 'over', ...this.lastResult });
     this.stop();
     this.game = null;
