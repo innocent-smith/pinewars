@@ -179,9 +179,15 @@ export class UI {
     if (box.hidden) box.hidden = false;
     if (box.dataset.k === key) return;
     box.dataset.k = key;
-    const btn = (i, label, name, okay) => `<button data-i="${i}" data-team="${me}" class="${i < 0 ? 'camp' : ''}" aria-pressed="${want === i}"${okay ? '' : ' disabled'}><b>${label}</b>${esc(name)}</button>`;
-    $('#spawn-row').innerHTML = btn(-1, '⌂', 'Camp', true) + flags.map((f, i) => btn(i, f.id, f.name, ok[i])).join('');
-    for (const b of $$('#spawn-row button')) b.onclick = () => { if (!b.disabled && this.onSpawnAt) this.onSpawnAt(+b.dataset.i); };
+    // Built once, then updated in place, so a controller doesn't lose its place on them.
+    const row = $('#spawn-row');
+    if (row.children.length !== flags.length + 1 || row.dataset.team !== String(me)) {
+      row.dataset.team = me;
+      const btn = (i, label, name) => `<button data-i="${i}" data-team="${me}" class="${i < 0 ? 'camp' : ''}"><b>${label}</b>${esc(name)}</button>`;
+      row.innerHTML = btn(-1, '⌂', 'Camp') + flags.map((f, i) => btn(i, f.id, f.name)).join('');
+      for (const b of row.children) b.onclick = () => { if (!b.disabled && this.onSpawnAt) this.onSpawnAt(+b.dataset.i); };
+    }
+    for (const b of row.children) { const i = +b.dataset.i; b.setAttribute('aria-pressed', String(want === i)); b.disabled = i >= 0 && !ok[i]; }
     this.spawnOk = ok;
   }
   // Q and E step through where to come back.
