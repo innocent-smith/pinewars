@@ -3,6 +3,7 @@ import { SPECIES, SPECIES_IDS, RESPAWN, KICK } from '../../shared/species.js';
 import { TEAMS } from './art/palette.js';
 import { Picker, TEAM_NAME } from './picker.js';
 import { Minimap } from './minimap.js';
+import { mapFor, MODE_MAP } from '../../shared/maps.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -244,6 +245,13 @@ export class UI {
     $$('#seg-size button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === room.settings.size)));
     $$('#seg-bots button').forEach((b) => b.setAttribute('aria-pressed', String(!!+b.dataset.bots === room.settings.bots)));
     const cq = room.settings.mode === 'conquest';
+    // A picture of the battlefield.
+    if (this.previewed !== (room.settings.mode || 'siege')) {
+      this.previewed = room.settings.mode || 'siege';
+      try { Minimap.preview($('#map-preview'), mapFor(MODE_MAP[this.previewed])); } catch {}
+      $('#map-name').textContent = cq ? 'Brackenford' : 'Pinehold';
+      $('#map-blurb').textContent = cq ? 'Five banners along a river: two mills, two caves, and a shrine on an isle. Three bridges cross the water.' : 'A log fort on a hill. One side storms it while the other holds it, then they swap.';
+    }
     $$('#seg-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === (room.settings.mode || 'siege'))));
     $('#room-mode').textContent = cq ? '· Conquest at Brackenford' : '· Siege of Pinehold';
     $('.team[data-team="0"] .first').textContent = cq ? 'South bank camp' : 'Attacks first';

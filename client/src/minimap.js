@@ -67,6 +67,19 @@ export class Minimap {
     return c;
   }
 
+  // A still picture of a map for the lobby: the ground, and its banners (or Pinehold's banner in the yard).
+  static preview(cv, map) {
+    const m = new Minimap(document.createElement('div'));
+    const bg = m.paintBackground(map), x = cv.getContext('2d'), W = m.span(map), S2 = cv.width;
+    x.clearRect(0, 0, S2, S2); x.drawImage(bg, 0, 0, S2, S2);
+    const px = (v) => ((v + W) / (2 * W)) * S2;
+    const marks = map.flags ? map.flags.map((f) => [f.x, f.z, f.id]) : map.objective ? [[map.objective.x, map.objective.z, '⚑']] : [];
+    for (const [fx, fz, id] of marks) {
+      x.beginPath(); x.arc(px(fx), px(fz), 17, 0, 7); x.fillStyle = '#efe3c3'; x.fill(); x.strokeStyle = INK; x.lineWidth = 3; x.stroke();
+      x.fillStyle = INK; x.font = '900 23px "Alegreya Sans", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(id, px(fx), px(fz) + 0.5);
+    }
+  }
+
   // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]] }. Redrawn a few times a second.
   draw(s, now) {
     if (now - this.at < 110 && this.map === s.map) return;

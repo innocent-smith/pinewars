@@ -17,7 +17,7 @@ await p.waitForFunction(() => document.body.dataset.screen === 'lobby', null, { 
 await p.click('#seg-mode button[data-mode="conquest"]');
 await p.waitForTimeout(800);
 console.log('lobby says', await p.evaluate(() => [document.querySelector('#room-mode').textContent, document.querySelector('.team[data-team="0"] .first').textContent, document.querySelector('#seg-mode button[aria-pressed="true"]')?.dataset.mode]));
-await p.screenshot({ path: 'tools/scratch/out/cq-lobby.png' });
+await p.evaluate(() => document.querySelector('.start-card').scrollIntoView()); await p.screenshot({ path: 'tools/scratch/out/cq-lobby.png' });
 await p.click('#btn-start');
 await p.waitForFunction(() => window.__pw.game.active, null, { timeout: 120000 });
 console.log('battle on', await p.evaluate(() => window.__pw.world.map.id), 'mode', await p.evaluate(() => window.__pw.game.mode));
