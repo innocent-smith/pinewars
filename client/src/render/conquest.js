@@ -306,6 +306,23 @@ export function buildConquest(r, scene, map, worldMat) {
     const g = mergeGeometries(parts, false);
     const m = outlined(g, rockMat, 0.0024);
     scene.add(m);
+    // Stalactites: drips of stone hanging from the cave roofs, well above anyone's head.
+    {
+      const drops = [], RS = rng(53);
+      for (const cave of map.caves) {
+        const roofY = cave.floor + 3.35;
+        for (const id of cave.roofs) {
+          const p = map.pieces[id], n = 1 + Math.floor(RS() * 3);
+          for (let k = 0; k < n; k++) {
+            const len = 0.25 + RS() * 0.65, rad = 0.07 + RS() * 0.1, x = p.x + (RS() - 0.5) * 1.6, z = p.z + (RS() - 0.5) * 1.6;
+            const g = new THREE.ConeGeometry(rad, len, 5, 1);
+            g.rotateX(Math.PI);
+            drops.push(faceTint(g.applyMatrix4(trs(x, roofY + 0.05 - len / 2, z, (RS() - 0.5) * 0.15, RS() * 6, 0)), (xx, yy) => mixHex('#4a433c', '#8c8476', Math.max(0, Math.min(1, (roofY - yy) / len)))));
+          }
+        }
+      }
+      if (drops.length) scene.add(outlined(mergeGeometries(drops, false), toonMaterial({ vertexColors: true, wet: true }), 0.0018));
+    }
     // Roots and ivy hanging from the rock over each cave mouth (no ink: a line round a thin strand is a black stick).
     {
       const strands = [], RR = rng(41);
