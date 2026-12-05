@@ -434,6 +434,13 @@ export function buildConquest(r, scene, map, worldMat) {
         const h = 5.6, shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, h, 14, 1, true), new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.42, fog: false, color: '#fff2c8' }));
         shaft.position.set(sx, cave.floor + h / 2, sz); shaft.rotation.z = 0.08;
         scene.add(shaft); out.shafts.push(shaft);
+        // Dust turning slowly in the beam.
+        const n = 40, pos = new Float32Array(n * 3), seed = [];
+        for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, rr = Math.random() * 1.1; pos.set([sx + Math.cos(a) * rr, cave.floor + Math.random() * h, sz + Math.sin(a) * rr], i * 3); seed.push([a, rr, Math.random() * 6.28]); }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const dust = new THREE.Points(g, new THREE.PointsMaterial({ map: r.glowTex, color: '#fff3cf', size: 0.07, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8, fog: false }));
+        dust.userData = { sx, sz, floor: cave.floor, h, seed };
+        scene.add(dust); out.dust = (out.dust || []).concat(dust);
       }
     }
     if (caps.length) {
@@ -857,6 +864,19 @@ export function buildConquest(r, scene, map, worldMat) {
     for (const F of out.flags) for (const b of F.banners) if (b.visible) b.userData.wave(t * (1 + 0.7 * gust), 1 + gust * 1.2);
     for (const b of out.homeBanners || []) b.userData.wave(t * 0.8 * (1 + 0.7 * gust), 1 + gust * 1.4);
     for (const s of out.shafts) s.material.opacity = 0.3 + Math.sin(t * 0.4) * 0.05;
+    // The dust in the beams drifts down and round, and starts again at the top (only near you).
+    for (const d of out.dust || []) {
+      const u = d.userData, c = r.camera.position;
+      if (Math.hypot(c.x - u.sx, c.z - u.sz) > 30) continue;
+      const p = d.geometry.getAttribute('position');
+      u.seed.forEach(([a0, rr, ph], i) => {
+        let y = p.getY(i) - dt * 0.12;
+        if (y < u.floor + 0.1) y = u.floor + u.h - 0.2;
+        const a = a0 + t * 0.15 + ph;
+        p.setXYZ(i, u.sx + Math.cos(a) * rr * (0.85 + 0.15 * Math.sin(t + ph)), y, u.sz + Math.sin(a) * rr);
+      });
+      p.needsUpdate = true;
+    }
     if (out.glowMat) out.glowMat.opacity = 0.42 + Math.sin(t * 1.3) * 0.1;
     for (const F of out.flags) {
       if (F.k > 0 && !F.cont) F.ring.rotation.z += dt * 0.25;
@@ -927,7 +947,10 @@ function flagBanner(team, letter, w, h) {
   x.fillStyle = team >= 0 ? T.trim : '#f6ecd4'; x.fillText(letter, 64, team >= 0 ? 72 : 88);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const geo = new THREE.PlaneGeometry(w, h, 6, 4); geo.translate(w / 2, -h / 2, 0);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, alphaTest: 0.5, fog: true }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, alphaTest: 0.5, fog: true }));
+  // The back, with the picture turned round so the letter reads the right way from behind too.
+  const back = tex.clone(); back.wrapS = THREE.RepeatWrapping; back.repeat.x = -1; back.offset.x = 1; back.needsUpdate = true;
+  mesh.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: back, side: THREE.BackSide, alphaTest: 0.5, fog: true })));
   const base = geo.getAttribute('position').array.slice();
   mesh.userData.wave = (t, amp = 1) => {
     const p = geo.getAttribute('position');
