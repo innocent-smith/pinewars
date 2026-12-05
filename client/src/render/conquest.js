@@ -75,7 +75,7 @@ export function buildConquest(r, scene, map, worldMat) {
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
         uTime: { value: 0 }, uDeep: { value: new THREE.Color('#2f6670') }, uMid: { value: new THREE.Color('#4f8a86') }, uShallow: { value: new THREE.Color('#8fb59a') },
         uFoam: { value: new THREE.Color('#f4efdc') }, uInk: { value: new THREE.Color(INK) }, uSky: { value: new THREE.Color('#cfe0e0') }, uLight: { value: new THREE.Color('#ffffff') },
-        uFlow: { value: map.water.flow || -1 }, uPiles: { value: pileU },
+        uFlow: { value: map.water.flow || -1 }, uPiles: { value: pileU }, uSun: { value: new THREE.Vector3(-0.6, 0.6, 0.2) }, uGlint: { value: new THREE.Color('#fff4d6') },
       }]),
       vertexShader: `
         attribute float aDepth;
@@ -94,6 +94,7 @@ export function buildConquest(r, scene, map, worldMat) {
         uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uInk; uniform vec3 uSky; uniform vec3 uLight;
         uniform sampler2D uPaper;
         uniform vec3 uPiles[${PILES}];
+        uniform vec3 uSun; uniform vec3 uGlint; uniform float uCloud; uniform float uWindT;
         varying float vDepth; varying vec3 vW;
         #include <fog_pars_fragment>
         float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -143,7 +144,18 @@ export function buildConquest(r, scene, map, worldMat) {
           vec3 V = normalize(cameraPosition - vW);
           float fres = pow(1.0 - max(V.y, 0.0), 4.0);
           col = mix(col, uSky, fres * 0.5);
+          // Sunlight glittering on the ripples, toward the sun.
+          vec3 Rf = reflect(-V, vec3(0.0, 1.0, 0.0));
+          float toSun = max(dot(Rf, normalize(uSun)), 0.0);
+          float sparkle = smoothstep(0.8, 0.86, vn(q * 2.2 + vec2(-uFlow * uTime * 1.1, uTime * 0.35))) * smoothstep(0.9, 0.995, toSun);
+          col += uGlint * sparkle * 0.9 * smoothstep(0.1, 0.4, d);
           col *= uLight;
+          // The clouds' shadows crossing (as on the ground).
+          if (uCloud > 0.01) {
+            vec2 cp = q + uWindT * vec2(1.5, 0.9);
+            float cs = smoothstep(0.52, 0.6, vn(cp * 0.03) * 0.72 + vn(cp * 0.075 + 7.0) * 0.28);
+            col *= mix(vec3(1.0), vec3(0.66, 0.7, 0.8), cs * uCloud);
+          }
           float grain = texture2D(uPaper, gl_FragCoord.xy / 256.0).r;
           col *= 0.88 + 0.18 * grain;
           gl_FragColor = vec4(col, smoothstep(-0.05, 0.05, d));
@@ -153,7 +165,7 @@ export function buildConquest(r, scene, map, worldMat) {
         }`,
       fog: true, transparent: true,
     });
-    mat.uniforms.uPaper = shared.paper;
+    mat.uniforms.uPaper = shared.paper; mat.uniforms.uCloud = shared.cloud; mat.uniforms.uWindT = shared.wind;
     const water = new THREE.Mesh(g, mat);
     water.name = 'water'; water.renderOrder = 2; water.frustumCulled = false;
     scene.add(water);
@@ -819,6 +831,8 @@ export function buildConquest(r, scene, map, worldMat) {
   // Dusk dims the water and brings the sky's colour into it.
   out.timeOfDay = (k, wx) => {
     const u = out.water.material.uniforms;
+    u.uSun.value.copy(r.sunDir).normalize();
+    u.uGlint.value.set('#fff4d6').lerp(new THREE.Color('#ffc07a'), k).multiplyScalar(wx === 'fair' ? 1 : wx === 'mist' ? 0.35 : 0.1);
     u.uLight.value.set('#ffffff').lerp(new THREE.Color('#c9a39a'), k);
     u.uSky.value.set('#cfe0e0').lerp(new THREE.Color('#f0b48a'), k);
     if (wx === 'drizzle') { u.uLight.value.multiplyScalar(0.86); u.uSky.value.lerp(new THREE.Color('#a9b1b5'), 0.6); }
