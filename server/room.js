@@ -97,7 +97,7 @@ export class Room {
     if (team !== 0 && team !== 1) team = c.team;
     const side = team !== c.team, now = Date.now();
     if (side) {
-      const no = g.round === 1 && g.phase === 'end' ? 'The battle is over.'
+      const no = (g.round === 1 || g.cq) && g.phase === 'end' ? 'The battle is over.'
         : !this.roomOn(team) ? 'That side is full of players.'
         : now - (c.movedAt || 0) < 2000 ? 'Give it a moment before switching sides again.' : '';
       if (no) { c.send({ t: 'note', msg: no }); return; }

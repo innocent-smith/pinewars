@@ -87,17 +87,19 @@ export class UI {
     if (!me || !g || !self) return;
     const [round, atk, phase] = g, k = this.swap;
     const players = [0, 1].map((t) => room.roster.filter((p) => !p.bot && p.team === t).length);
-    const over = round === 1 && phase === 'end';
+    const over = (round === 1 || game.mode === 'conquest') && phase === 'end';
     const shut = [0, 1].map((t) => t !== me.team && (over || players[t] >= size));
     if (shut[k.team]) k.team = me.team;
+    const cq = game.mode === 'conquest';
     const words = (role, t) => {
-      const n = players[t], title = role === 'attack' ? 'Attack' : 'Defend';
+      const n = players[t], title = cq ? TEAM_NAME[t] : role === 'attack' ? 'Attack' : 'Defend';
+      if (cq) return { title, text: t === me.team ? `${t === 0 ? 'South' : 'North'} bank. You're here` : n >= size ? `Full: ${n} of ${size} are players` : `${t === 0 ? 'South' : 'North'} bank. ${n === 0 ? 'No players yet' : n === 1 ? '1 player' : n + ' players'}, room for ${size - n}` };
       if (t === me.team) return { title, text: `${TEAM_NAME[t]}. You're here` };
       return { title, text: over ? TEAM_NAME[t] : n >= size ? `${TEAM_NAME[t]}. Full: ${n} of ${size} are players` : `${TEAM_NAME[t]}. ${n === 0 ? 'No players yet' : n === 1 ? '1 player' : n + ' players'}, room for ${size - n}` };
     };
     k.show({ attackers: atk, shut, words });
     const side = k.team !== me.team, now = self.alive ? self.species : self.want, other = k.sp !== now;
-    const as = `a ${SPECIES[k.sp].name}`, where = k.team === atk ? 'attacking' : 'defending', secs = k.team === atk ? RESPAWN.attack : RESPAWN.defend;
+    const as = `a ${SPECIES[k.sp].name}`, where = cq ? `with ${TEAM_NAME[k.team]}` : k.team === atk ? 'attacking' : 'defending', secs = cq ? 6 : k.team === atk ? RESPAWN.attack : RESPAWN.defend;
     $('#btn-sw-go').disabled = !side && !other;
     $('#btn-sw-go').textContent = side && other ? 'Switch both' : side ? 'Switch sides' : 'Switch creature';
     $('#sw-note').textContent = !side && !other ? "Pick a different creature or side."

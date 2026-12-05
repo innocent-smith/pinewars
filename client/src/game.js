@@ -85,7 +85,7 @@ export class ClientGame {
   // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
   init(msg) {
     this.mode = msg.mode || 'siege';
-    this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0;
+    this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {};
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
@@ -939,6 +939,18 @@ export class ClientGame {
         if (this.zoneLast === zone && step !== this.zoneStep && by >= 0) play('capTick', null, 0.55, by === mine ? 0.9 + (k + 1) * 0.35 : 0.75 + (k + 1) * 0.12);
         this.zoneStep = step; this.zoneLast = zone;
       } else this.zoneLast = null;
+      // A side nearly out of tickets: say so, once at a quarter of what they started with and again near the end.
+      const mine = this.myTeam(), start = this.tickets0 || 100;
+      this.cqWarned = this.cqWarned || {};
+      for (const t of [0, 1]) for (const [mark, at] of [['low', Math.max(10, Math.round(start * 0.25))], ['last', 8]]) {
+        const key = t + mark;
+        if (cq[t] <= at && cq[t] > 0 && !this.cqWarned[key] && g[2] === 'live') {
+          this.cqWarned[key] = true;
+          if (mark === 'low') this.hud.toast(t === mine ? 'Our tickets are running low! Take back the banners!' : 'Their tickets are running low. Keep the pressure on!', 3200);
+          else this.hud.toast(t === mine ? 'Our last few tickets!' : 'They\'re down to their last few!', 3000);
+          play(t === mine ? 'alarm' : 'ready', null, 0.5);
+        }
+      }
       // A dispute on the banner you're on sounds the alarm.
       const cont = zone != null && !!cq[4 + zone * 4];
       if (cont && !this.zoneCont) play('contested', null, 0.6);
