@@ -860,6 +860,8 @@ export function buildConquest(r, scene, map, worldMat) {
         const a = -Math.PI / 2 + (Math.random() - 0.3) * 0.9;
         r.fx.puff(w.m.x + Math.cos(a) * w.m.r, L + 0.15, w.m.z + (Math.random() - 0.5) * 0.6, { vy: 0.8 + Math.random(), vx: -0.6, vz: 0, size: 0.22, grow: 1.3, life: 0.7, drag: 2 });
       }
+      // Each paddle slapping into the water, heard close by.
+      if (d < 22 && (w.slapT = (w.slapT ?? 0) - dt) <= 0) { w.slapT = 0.45 + Math.random() * 0.25; play('plop', [w.m.x, L, w.m.z], 0.32, 0.7 + Math.random() * 0.25); if (Math.random() < 0.3) play('creak', [w.m.x, w.m.y, w.m.z], 0.2, 0.7 + Math.random() * 0.2); }
     }
     for (const F of out.flags) for (const b of F.banners) if (b.visible) b.userData.wave(t * (1 + 0.7 * gust), 1 + gust * 1.2);
     for (const b of out.homeBanners || []) b.userData.wave(t * 0.8 * (1 + 0.7 * gust), 1 + gust * 1.4);
