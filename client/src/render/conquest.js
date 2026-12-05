@@ -52,7 +52,8 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
   for (const m of map.mills) piles.push([m.x, m.z, 1.2]);
-  const PILES = 24;
+  if (!fine) piles.length = 0;
+  const PILES = fine ? 24 : 1; // (no wakes on Fast: it's a loop for every pixel of water)
   const pileU = Array.from({ length: PILES }, (_, i) => new THREE.Vector3(...(piles[i] || [0, 0, 0])));
   {
     const cols = fine ? 200 : 120, rows = fine ? 30 : 20, pos = [], dep = [], idx = [];

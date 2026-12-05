@@ -24,7 +24,7 @@ for (let i = 0; i < +N; i++) {
   await p.waitForTimeout(9000);
   const who = await p.evaluate((i) => {
     const r = window.__pw.renderer, avs = [...r.avatars.entries()].filter(([, a]) => a.group.visible && a.deadAt < 0);
-    if (!avs.length) return null;
+    if (!avs.length) return `none: avatars ${r.avatars.size}, active ${window.__pw.game.active}, snaps ${window.__pw.game.snaps.length}, alive ${window.__pw.game.self && window.__pw.game.self.alive}, phase ${window.__pw.game.g && window.__pw.game.g[2]}`;
     const [id, a] = avs[(i * 5) % avs.length];
     window.__pw.view = () => {
       const g = a.group.position, yaw = a.group.rotation.y;
