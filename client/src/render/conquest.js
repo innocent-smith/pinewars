@@ -441,8 +441,11 @@ export function buildConquest(r, scene, map, worldMat) {
       rm.rotation.x = -Math.PI / 2; rm.position.set(f.x, f.y + 0.06, f.z);
       const arc = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, fog: true }));
       arc.rotation.x = -Math.PI / 2; arc.position.set(f.x, f.y + 0.07, f.z);
-      scene.add(rm, arc);
-      out.flags.push({ f, group: g, banners, tall, ring: rm, arc, k: -2, c: 0, own: -1, cont: false, y: tall - 0.1, shown: -1 });
+      // A faint wash of the holder's colour inside the ring.
+      const wash = new THREE.Mesh(new THREE.CircleGeometry(f.r * 0.78, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, fog: true }));
+      wash.rotation.x = -Math.PI / 2; wash.position.set(f.x, f.y + 0.05, f.z); wash.visible = false;
+      scene.add(rm, arc, wash);
+      out.flags.push({ f, group: g, banners, tall, ring: rm, arc, wash, washK: 0, k: -2, c: 0, own: -1, cont: false, y: tall - 0.1, shown: -1 });
     }
   }
 
@@ -762,6 +765,11 @@ export function buildConquest(r, scene, map, worldMat) {
     for (const F of out.flags) {
       if (F.k > 0 && !F.cont) F.ring.rotation.z += dt * 0.25;
       F.arc.material.opacity = F.cont ? 0.4 + 0.35 * Math.abs(Math.sin(t * 7)) : 0.7;
+      // The wash fades in (or out) as a side takes (or loses) it.
+      const wk = F.own >= 0 ? 1 : 0;
+      F.washK += (wk - F.washK) * Math.min(1, dt * 2);
+      F.wash.visible = F.washK > 0.01;
+      if (F.wash.visible) { if (F.own >= 0) F.wash.material.color.set(TEAMS[F.own].main); F.wash.material.opacity = 0.16 * F.washK * (F.cont ? 0.6 + 0.4 * Math.abs(Math.sin(t * 5)) : 1); }
       // The banner glides to where it's meant to be on the pole.
       const want = F.wantY ?? F.y;
       F.y += (want - F.y) * Math.min(1, dt * 4);
