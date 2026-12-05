@@ -394,7 +394,7 @@ export function startAmbience() {
   ambTimer = setTimeout(chirp, 1200);
 }
 // The river: running water whose loudness follows how near it you are (0 far off .. 1 on the bank), babbling as it goes.
-let riverNodes = null, riverK = 0, plopAt = 0;
+let riverNodes = null, riverK = 0;
 export function setRiver(k) {
   if (!ctx) return;
   riverK = k;
@@ -414,8 +414,7 @@ export function setRiver(k) {
   }
   const t = ctx.currentTime;
   riverNodes.g.gain.setTargetAtTime(ambOn ? 0.16 * k * k : 0, t, 0.4);
-  // Now and then something plops in.
-  if (ambOn && k > 0.35 && t > plopAt) { plopAt = t + 2 + Math.random() * 6; const g2 = ctx.createGain(); g2.gain.value = 0.25 * k; g2.connect(amb); SOUNDS.plop(g2, t + 0.05, 0.85 + Math.random() * 0.4); }
+  // (Plops now come with a fish you can see: conquest.js.)
   if (k <= 0.001 && riverNodes) {
     const n = riverNodes; riverNodes = null;
     n.g.gain.setTargetAtTime(0, t, 0.3);

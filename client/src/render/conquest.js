@@ -632,6 +632,13 @@ export function buildConquest(r, scene, map, worldMat) {
     out.mistMat = new THREE.SpriteMaterial({ map: mTex, transparent: true, depthWrite: false, opacity: 0, fog: true, color: '#f4f1ea' });
     out.mist = Array.from({ length: fine ? 9 : 5 }, () => { const sp = new THREE.Sprite(out.mistMat); sp.scale.set(13, 2.6, 1); sp.visible = false; scene.add(sp); return { sp, x: 0, v: 0, live: false }; });
     out.mistK = 0;
+    // A fish now and then, leaping clear of the water near you.
+    const fishGeo = mergeGeometries([
+      painted(new THREE.SphereGeometry(0.1, 8, 6), '#9fb0b2', trs(0, 0, 0, 0, 0, 0, 0.7, 0.8, 2.2)),
+      painted(new THREE.ConeGeometry(0.09, 0.14, 4), '#7f9294', trs(0, 0, -0.28, -Math.PI / 2, 0, 0, 1, 1, 0.35)),
+    ].map((q) => (q.index ? q.toNonIndexed() : q)));
+    out.fish = { mesh: outlined(fishGeo, worldMat, 0.002), t: -1, next: 3 };
+    out.fish.mesh.visible = false; scene.add(out.fish.mesh);
     // A ring of colour bursting out from a banner when it changes hands.
     out.pulses = [];
     out.pulse = (i, team) => {
@@ -674,6 +681,35 @@ export function buildConquest(r, scene, map, worldMat) {
       out.flyMesh.setMatrixAt(i, LM);
     });
     out.flyMesh.instanceMatrix.needsUpdate = true;
+    // A fish leaps: up out of the current in an arc, a plop and a ring where it went back in.
+    {
+      const F = out.fish;
+      if (F.t < 0) {
+        if ((F.next -= dt) <= 0) {
+          F.next = 4 + Math.random() * 7;
+          const edge = Math.abs(R.riverV(c.x, c.z)) - R.halfW(c.x);
+          if (edge < 25) {
+            const fw = r.camera.getWorldDirection(LV), x = c.x + fw.x * (8 + Math.random() * 14) + (Math.random() - 0.5) * 8;
+            const v = (Math.random() - 0.5) * 1.6 * R.halfW(x), z = R.zAt(x, v);
+            if (groundHeight(x, z) < L - 0.6) { F.t = 0; F.x = x; F.z = z; F.dir = flow * (0.8 + Math.random() * 0.5); play('plop', [x, L, z], 0.5, 1.25); }
+          }
+        }
+      } else {
+        F.t += dt;
+        const u = F.t / 0.62;
+        if (u >= 1) { F.t = -1; F.mesh.visible = false; play('plop', [F.x + F.dir * 1.1, L, F.z], 0.6, 0.9); r.fx.puff(F.x + F.dir * 1.1, L + 0.05, F.z, { size: 0.2, grow: 2.2, life: 0.5, vy: 0.2, drag: 3 }); }
+        else {
+          F.mesh.visible = true;
+          F.mesh.position.set(F.x + F.dir * 1.1 * u, L - 0.1 + Math.sin(u * Math.PI) * 0.75, F.z);
+          F.mesh.rotation.set(-Math.cos(u * Math.PI) * 1.1, F.dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0, 'YXZ');
+        }
+      }
+    }
+    // A wooden bridge creaks underfoot now and then.
+    if ((out.creakT = (out.creakT || 2) - dt) <= 0) {
+      out.creakT = 2.5 + Math.random() * 4;
+      for (const b of map.bridges) if (b.kind === 'wood' && Math.abs(c.x - b.x) < b.w / 2 && c.z > b.z0 && c.z < b.z1 && c.y < b.top + 2.2) play('creak', [c.x, b.top, c.z], 0.35, 0.8 + Math.random() * 0.3);
+    }
     // Mist: thicker toward evening and in the mist.
     const want = Math.max(0, (r.tod - 0.45) * 0.9) + (r.weather === 'mist' ? 0.35 : 0);
     out.mistK += (want - out.mistK) * Math.min(1, dt);
