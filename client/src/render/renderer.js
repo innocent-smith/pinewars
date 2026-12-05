@@ -631,6 +631,15 @@ export class Renderer {
     const fl = !s.alive ? 0 : ht < 0.07 ? 2 : ht < 0.18 ? 1 : 0;
     if (fl !== (a.flash || 0)) { this.setFlash(a, fl); a.flash = fl; }
     a.group.position.set(s.x, s.y, s.z);
+    // Knocked into the river: carried off downstream on your back, bobbing, before you're gone.
+    if (a.drift && !s.alive) {
+      const W = this.world.map.water, R = this.world.map.river, u = this.t - a.drift.at;
+      if (W && R) {
+        const x = a.drift.x + (W.flow || -1) * (1.5 * u - 0.5 * Math.min(u, 1));
+        a.group.position.set(x, W.level - 0.42 + Math.sin(u * 2.6) * 0.06 - Math.max(0, u - 3.2) * 0.25, R.zAt(x, a.drift.v));
+        a.group.rotation.y = a.drift.yaw + Math.sin(u * 0.9) * 0.6;
+      }
+    } else if (s.alive && a.drift && this.t - a.drift.at > 1.5) a.drift = null; // (back in the field; just after, it's only the drawing catching up)
     // How it's really moving, in its own frame: worked out from where it's drawn, smoothed over the steps between messages.
     if (a.px == null || dt <= 0 || Math.hypot(s.x - a.px, s.z - a.pz) > 2.5) { if (dt > 0 || a.px == null) { a.vx = a.vz = a.vy = 0; } }
     else { const k = 1 - Math.exp(-dt * 16); a.vx += ((s.x - a.px) / dt - a.vx) * k; a.vz += ((s.z - a.pz) / dt - a.vz) * k; a.vy += ((s.y - a.py) / dt - a.vy) * (1 - Math.exp(-dt * 22)); }
@@ -806,8 +815,8 @@ export class Renderer {
       a.hpBar.sp.position.y = down ? 1.0 : a.c.height + 0.25;
     }
     // Knocked out: topple, then vanish in a puff of stars.
-    const gone = !s.alive && this.t - a.deadAt > (lying ? 1.4 : 2.2);
-    if (gone && !a.poofed) { a.poofed = true; this.fx.poof(s.x, s.y, s.z); }
+    const gone = !s.alive && this.t - a.deadAt > (a.drift ? 4.6 : lying ? 1.4 : 2.2);
+    if (gone && !a.poofed) { a.poofed = true; if (a.drift) { const p = a.group.position; this.fx.puff(p.x, this.world.map.water.level + 0.1, p.z, { size: 0.4, grow: 1.6, life: 0.6, vy: 0.4 }); } else this.fx.poof(s.x, s.y, s.z); }
     if (s.alive) a.poofed = false;
     if (gone) a.downAt = -1;
     a.group.visible = !gone;
@@ -945,6 +954,14 @@ export class Renderer {
   }
 
   // Which way a knocked-out creature falls, from where the blow came.
+  // Swept away by the river (see poseAvatar).
+  setDrift(id, x, z) {
+    const a = this.avatars.get(id), R = this.world.map.river;
+    if (!a || !R) return;
+    a.drift = { at: this.t, x, v: R.riverV(x, z), yaw: a.group.rotation.y };
+    a.fall = 'back';
+  }
+
   setFall(id, from) {
     const a = this.avatars.get(id);
     if (!a) return;

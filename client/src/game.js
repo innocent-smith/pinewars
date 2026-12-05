@@ -407,7 +407,7 @@ export class ClientGame {
           break;
         }
         this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
-        if (cause === 'river') { this.splash(x, z, 1.4); fx.word('splosh', x, y + 1.8, z, 0.9); }
+        if (cause === 'river') { this.splash(x, z, 1.4); fx.word('splosh', x, y + 1.8, z, 0.9); this.r.setDrift(victim, x, z); }
         else { fx.puff(x, y + 0.6, z, { size: 0.9, grow: 2, life: 1 }); fx.word('oof', x, y + 1.6, z, 0.8); }
         play('knockout', [x, y, z], 0.8);
         voice(this.speciesOf(victim), 'die', victim === me ? null : [x, y, z], victim);
