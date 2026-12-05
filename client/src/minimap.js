@@ -91,7 +91,7 @@ export class Minimap {
       // How far it's been pulled, round the rim.
       if (Math.abs(c) > 0.02 && (own < 0 || Math.abs(c) < 0.999)) { x.beginPath(); x.arc(u, w, r + 2.2, -Math.PI / 2, -Math.PI / 2 + Math.abs(c) * Math.PI * 2); x.strokeStyle = TEAMS[c > 0 ? 1 : 0].main; x.lineWidth = 3; x.stroke(); }
       x.beginPath(); x.arc(u, w, r, 0, 7); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
-      x.fillStyle = own >= 0 ? '#fbf1d8' : INK; x.font = '800 12px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = own >= 0 ? '#fbf1d8' : INK; x.font = '900 14px "Alegreya Sans", "Trebuchet MS", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillText(f.id, u, w + 0.5);
     });
     // Friends.
