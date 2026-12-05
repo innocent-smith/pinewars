@@ -321,8 +321,11 @@ export function makeBanner(teamId, w = 1.0, h = 1.5) {
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const geo = new THREE.PlaneGeometry(w, h, 6, 4);
   geo.translate(w / 2, -h / 2, 0);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, alphaTest: 0.5, fog: true });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, alphaTest: 0.5, fog: true });
   const mesh = new THREE.Mesh(geo, mat);
+  // The back shows the picture turned round, so the emblem isn't mirrored from behind.
+  const back = tex.clone(); back.wrapS = THREE.RepeatWrapping; back.repeat.x = -1; back.offset.x = 1; back.needsUpdate = true;
+  mesh.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: back, side: THREE.BackSide, alphaTest: 0.5, fog: true })));
   const base = geo.getAttribute('position').array.slice();
   mesh.userData.wave = (t, amp = 1) => {
     const p = geo.getAttribute('position');
