@@ -39,6 +39,21 @@ export function buildConquest(r, scene, map, worldMat) {
   r.torches = [];
 
   // ---------------- the river ----------------
+  // What stands in the current: each bridge's piles, the stone bridge's piers, the mill wheels. (x, z, radius)
+  const piles = [];
+  for (const b of map.bridges) {
+    const len = b.z1 - b.z0;
+    if (b.kind === 'wood') {
+      const nb = Math.max(2, Math.round(len / 2.3));
+      for (let i = 0; i <= nb; i++) { const z = b.z0 + (i / nb) * len; if (groundHeight(b.x, z) < L - 0.3) piles.push([b.x, z, b.w / 2 + 0.1]); }
+    } else {
+      const arches = Math.max(2, Math.round(len / 3.6));
+      for (let a = 1; a < arches; a++) { const z = b.z0 + (a / arches) * len; if (groundHeight(b.x, z) < L - 0.3) piles.push([b.x, z, b.w / 2 + 0.25]); }
+    }
+  }
+  for (const m of map.mills) piles.push([m.x, m.z, 1.2]);
+  const PILES = 24;
+  const pileU = Array.from({ length: PILES }, (_, i) => new THREE.Vector3(...(piles[i] || [0, 0, 0])));
   {
     const cols = fine ? 200 : 120, rows = fine ? 30 : 20, pos = [], dep = [], idx = [];
     for (let i = 0; i <= cols; i++) {
@@ -59,7 +74,7 @@ export function buildConquest(r, scene, map, worldMat) {
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
         uTime: { value: 0 }, uDeep: { value: new THREE.Color('#2f6670') }, uMid: { value: new THREE.Color('#4f8a86') }, uShallow: { value: new THREE.Color('#8fb59a') },
         uFoam: { value: new THREE.Color('#f4efdc') }, uInk: { value: new THREE.Color(INK) }, uSky: { value: new THREE.Color('#cfe0e0') }, uLight: { value: new THREE.Color('#ffffff') },
-        uFlow: { value: map.water.flow || -1 },
+        uFlow: { value: map.water.flow || -1 }, uPiles: { value: pileU },
       }]),
       vertexShader: `
         attribute float aDepth;
@@ -77,6 +92,7 @@ export function buildConquest(r, scene, map, worldMat) {
         uniform float uTime; uniform float uFlow;
         uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uInk; uniform vec3 uSky; uniform vec3 uLight;
         uniform sampler2D uPaper;
+        uniform vec3 uPiles[${PILES}];
         varying float vDepth; varying vec3 vW;
         #include <fog_pars_fragment>
         float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -102,6 +118,20 @@ export function buildConquest(r, scene, map, worldMat) {
           // Small ripples catching the light.
           float rp = vn(vec2(q.x * 1.3 - uFlow * uTime * 0.9, q.y * 1.3 + uTime * 0.2));
           col = mix(col, mix(uFoam, uSky, 0.4), smoothstep(0.86, 0.9, rp) * 0.35 * smoothstep(0.1, 0.4, d));
+          // White water round whatever stands in the current, and a wake trailing off downstream.
+          float wk = 0.0;
+          for (int i = 0; i < ${PILES}; i++) {
+            vec3 pl = uPiles[i];
+            if (pl.z <= 0.0) continue;
+            vec2 dd = q - pl.xy;
+            float along = dd.x * uFlow, across = abs(dd.y);
+            if (along < -pl.z - 2.0 || along > 14.0 || across > pl.z + 3.0) continue;
+            float ring = 1.0 - smoothstep(pl.z * 0.55, pl.z * 0.55 + 0.35, length(dd * vec2(1.0, 1.6)));
+            float trail = along > 0.0 ? exp(-along * 0.28) * (1.0 - smoothstep(0.25 + along * 0.06, 0.6 + along * 0.1, abs(across - pl.z * 0.35))) : 0.0;
+            float chop = 0.55 + 0.45 * sin(along * 2.6 - uTime * 5.0 + across * 3.0);
+            wk = max(wk, max(ring * (0.8 + 0.2 * chop), trail * chop));
+          }
+          col = mix(col, uFoam, wk * 0.75 * smoothstep(0.05, 0.3, d));
           // Lacy foam where it laps the bank, and an ink line at the very edge.
           float lap = 0.1 + 0.05 * sin(q.x * 1.9 + uTime * 1.6) + 0.04 * sin(q.y * 2.7 - uTime * 1.1);
           float foam = 1.0 - smoothstep(lap * 0.6, lap, d);
