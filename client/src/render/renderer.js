@@ -291,9 +291,11 @@ export class Renderer {
       if (this.t - (this._thumpT ?? -1) > 0.08) { this._thumpT = this.t; play('thump', [x, y, z], 0.35 + size * 0.3); }
     };
 
+    this.fx.darkAt = null;
     if (map.mode === 'conquest') {
       this.flags = []; this.pennants = []; this.ring = null; this.capArc = null;
       this.cq = buildConquest(this, scene, map, worldMat);
+      this.fx.darkAt = (x, z, y) => this.cq.caveAt(x, z, y);
     } else {
       // The banner on its pole in the middle of the yard, and pennants on the gate towers.
       const o = map.objective;

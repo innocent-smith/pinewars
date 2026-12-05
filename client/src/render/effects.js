@@ -323,6 +323,9 @@ export class Effects {
     p.s0 = o.size ?? 0.5; p.s1 = o.grow ?? p.s0 * 2.4;
     p.tex = o.tex || this.puffTex[Math.floor(Math.random() * this.puffTex.length)];
     p.s.material.map = p.tex[0]; p.stage = 0; p.s.material.color.copy(p.tex === this.blastTex ? WHITE : this.tint);
+    // In under a cave's roof, dust and smoke are in the dark too.
+    const dark = this.darkAt ? this.darkAt(x, z, y) : 0;
+    if (dark > 0.02) p.s.material.color.multiplyScalar(1 - 0.62 * dark);
     p.rot = Math.random() * 6; p.turn = (Math.random() - 0.5) * 1.6; p.s.material.rotation = p.rot;
     p.s.visible = true;
     p.drag = o.drag ?? 1.5;
