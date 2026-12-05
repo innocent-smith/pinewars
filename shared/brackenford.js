@@ -151,6 +151,7 @@ export const KINDS_EXTRA = {
   cavetop: { hp: 1e9, mat: 'stone' }, // a cave's roof
   pillar: { hp: 420, mat: 'stone' },  // the isle shrine's columns
   ruin: { hp: 380, mat: 'stone' },    // its fallen walls
+  statue: { hp: 1e9, mat: 'stone' },  // a stone heron on the isle
 };
 
 export function buildBrackenford(KINDS) {
@@ -301,6 +302,12 @@ export function buildBrackenford(KINDS) {
   for (const [u, v, sx, sz, h] of [[-9, 0, 0.7, 3.2, 1.25], [9, 0, 0.7, 3.2, 1.25], [-4.6, -3.4, 1.8, 0.6, 0.85], [4.6, 3.4, 1.8, 0.6, 0.85]]) {
     const z = zAt(u, v);
     add('ruin', u, gy(u, z) - 0.2, z, sx, h + 0.2, sz);
+  }
+  // Two stone herons keep watch, one at each end of the isle.
+  const herons = [];
+  for (const sg of [1, -1]) {
+    const u = 6.4 * sg, z = zAt(u, -0.9 * sg);
+    herons.push({ x: u, z, y: gy(u, z), face: sg > 0 ? -Math.PI / 2 : Math.PI / 2, id: add('statue', u, gy(u, z) - 0.1, z, 1.05, 2.9, 1.05, fixed).id });
   }
 
   // ---- cover by the bridge ends: barricades of stakes and log piles ----
@@ -462,7 +469,7 @@ export function buildBrackenford(KINDS) {
     id: 'brackenford', mode: 'conquest', name: 'Brackenford',
     ground: brackenGround, grade: brackenGrade, road, water: { level: WATER, flow: FLOW },
     pieces, trees, rocks, decor, bounds: BOUNDS,
-    flags, pens, spawns: { base, flags: flagSpawns }, bridges, caves, caveCells, mills, sky: caves.flatMap((c) => c.sky),
+    flags, pens, spawns: { base, flags: flagSpawns }, bridges, caves, caveCells, mills, herons, sky: caves.flatMap((c) => c.sky),
     objective: null, fort: null, pen: null,
     river: { rz, riverV, zAt, halfW, isle: ISLE, bankTop: BANK_TOP },
   };

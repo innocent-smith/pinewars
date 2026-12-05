@@ -275,6 +275,30 @@ export function buildConquest(r, scene, map, worldMat) {
     const g = mergeGeometries(parts, false);
     const m = outlined(g, rockMat, 0.0024);
     scene.add(m);
+    // Roots and ivy hanging from the rock over each cave mouth (no ink: a line round a thin strand is a black stick).
+    {
+      const strands = [], RR = rng(41);
+      for (const cave of map.caves) {
+        const C = map.pieces[cave.cells[0]].sx, roofY = cave.floor + 3.35;
+        const solid = new Set([...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }));
+        for (const id of cave.roofs) {
+          const p = map.pieces[id];
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (solid.has(`${Math.round(p.x + dx * C)},${Math.round(p.z + dz * C)}`)) continue;
+            // An edge of the roof that looks out: a fringe along it.
+            for (let k = 0; k < 9; k++) {
+              const along = (RR() - 0.5) * C * 1.05, len = 0.4 + RR() * 0.9, ivy = RR() < 0.45;
+              const x = p.x + dx * (C / 2 + 0.02) + (dz ? along : 0), z = p.z + dz * (C / 2 + 0.02) + (dx ? along : 0);
+              const g = new THREE.PlaneGeometry(ivy ? 0.22 : 0.06, len, 1, 3), pos = g.getAttribute('position');
+              for (let i = 0; i < pos.count; i++) { const u = 0.5 - pos.getY(i) / len; pos.setX(i, pos.getX(i) * (1 - u * 0.6) + Math.sin(u * 5 + k) * 0.03); pos.setZ(i, u * u * 0.12); }
+              g.translate(0, -len / 2, 0);
+              strands.push(faceTint(g.applyMatrix4(trs(x, roofY + 0.05, z, 0, Math.atan2(dx, dz), 0)), (xx, yy) => (ivy ? mixHex('#4f6f33', '#7e9a48', Math.max(0, Math.min(1, roofY - yy))) : mixHex('#4a3a2c', '#6e5640', RR()))));
+            }
+          }
+        }
+      }
+      if (strands.length) { const m = new THREE.Mesh(mergeGeometries(strands, false), toonMaterial({ vertexColors: true, side: THREE.DoubleSide, wet: true })); m.name = 'plants'; scene.add(m); }
+    }
     {
       const tops = map.caves.flatMap((c) => c.tops || []);
       for (const [k, geo] of [['bush', bushGeometry(7, fine ? 1 : 0)], ['pine', pineGeometry(31, { fine, tiers: 4, wide: 1.4 })]]) {
@@ -389,6 +413,32 @@ export function buildConquest(r, scene, map, worldMat) {
       scene.add(rm, arc);
       out.flags.push({ f, group: g, banners, tall, ring: rm, arc, k: -2, c: 0, own: -1, cont: false, y: tall - 0.1, shown: -1 });
     }
+  }
+
+  // ---------------- the herons on the isle ----------------
+  // Weathered stone birds on plinths: long legs, a body with folded wings, an S of a neck and a dagger of a beak,
+  // greened with moss on everything that faces the sky.
+  if (map.herons) {
+    const stone = (g, m) => faceTint((g.index ? g.toNonIndexed() : g).applyMatrix4(m), (x, y, z, nx, ny) => (ny > 0.45 && N(x * 3 + 5, z * 3 + y) > 0.35 ? mixHex('#7d9148', '#93a65a', N(x * 6, z * 6)) : mixHex('#a39b88', '#beb6a1', N(x * 4 + y * 3, z * 4))));
+    const parts = [];
+    const neck = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 1.72, 0.1), new THREE.Vector3(0, 2.0, 0.28), new THREE.Vector3(0, 2.25, 0.08), new THREE.Vector3(0, 2.5, 0.2)]);
+    const local = [
+      [new THREE.BoxGeometry(1.0, 0.55, 1.0), trs(0, 0.275, 0)],
+      [new THREE.BoxGeometry(0.86, 0.1, 0.86), trs(0, 0.6, 0)],
+      [new THREE.CylinderGeometry(0.035, 0.045, 0.75, 5), trs(-0.12, 0.98, 0)],
+      [new THREE.CylinderGeometry(0.035, 0.045, 0.75, 5), trs(0.12, 0.98, -0.05)],
+      [new THREE.SphereGeometry(0.32, 9, 7), trs(0, 1.5, 0, -0.35, 0, 0, 0.85, 0.7, 1.35)],
+      [new THREE.ConeGeometry(0.2, 0.55, 6), trs(0, 1.42, -0.48, -1.9, 0, 0, 1.2, 1, 0.5)],
+      [new THREE.TubeGeometry(neck, 10, 0.075, 6, false), trs(0, 0, 0)],
+      [new THREE.SphereGeometry(0.12, 8, 6), trs(0, 2.54, 0.24, 0, 0, 0, 0.9, 0.85, 1.25)],
+      [new THREE.ConeGeometry(0.045, 0.42, 6), trs(0, 2.52, 0.55, Math.PI / 2, 0, 0)],
+      [new THREE.ConeGeometry(0.03, 0.3, 4), trs(0, 2.66, 0.05, -0.9, 0, 0)],
+    ];
+    for (const h of map.herons) {
+      const place = new THREE.Matrix4().makeRotationY(h.face).setPosition(h.x, h.y - 0.08, h.z);
+      for (const [g, m] of local) parts.push(stone(g, place.clone().multiply(m)));
+    }
+    scene.add(outlined(mergeGeometries(parts, false), worldMat, 0.0022));
   }
 
   // ---------------- the mill wheels ----------------

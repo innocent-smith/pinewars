@@ -38,6 +38,19 @@ export function initAudio() {
   verb.buffer = ir;
   const wet = ctx.createGain(); wet.gain.value = 0.22;
   verb.connect(wet); wet.connect(master);
+  // Under rock: a stone echo, close and hard at first, then a long hollow ring. Fed from every sound, but only as
+  // loud as you are deep in a cave.
+  {
+    const cl = Math.round(rate * 2.4), cir = ctx.createBuffer(2, cl, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = cir.getChannelData(ch); let y = 0;
+      for (let i = Math.round(rate * 0.008); i < cl; i++) { const u = i / cl; y += ((Math.random() * 2 - 1) - y) * (0.35 - 0.25 * u); d[i] = y * Math.pow(1 - u, 2.2) * 1.4; }
+      for (let i = 0; i < 22; i++) { const t = 0.012 + 0.09 * Math.random(), at = Math.round(t * rate), g = (0.9 - t * 5) * (Math.random() < 0.5 ? -1 : 1); for (let j = 0; j < 30; j++) d[at + j] += g * (1 - j / 30) * 0.6; }
+    }
+    caveVerb = ctx.createConvolver(); caveVerb.buffer = cir;
+    caveSend = ctx.createGain(); caveSend.gain.value = 0;
+    sfx.connect(caveSend); caveSend.connect(caveVerb); caveVerb.connect(master);
+  }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -544,6 +557,14 @@ export function voice(species, kind, pos, who = 0, gain = 1) {
   env.connect(d);
   if (V.breath) noise(d, t, dur, V.f2 * r, V.f1 * r, 1.5, 'bandpass', V.breath * 0.6, 0.02);
   o.start(t); o.stop(t + dur + 0.05);
+}
+
+// How far in under a cave's roof the listener is (0 .. 1): the stone echo follows it.
+let caveVerb = null, caveSend = null, caveK = 0;
+export function setCave(k) {
+  if (!caveSend || Math.abs(k - caveK) < 0.02) return;
+  caveK = k;
+  caveSend.gain.setTargetAtTime(k * 0.42, ctx.currentTime, 0.25);
 }
 
 // Knocked out: the world goes dull and far away until you're back up.

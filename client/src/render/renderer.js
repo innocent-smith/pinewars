@@ -16,7 +16,7 @@ import { Viewmodel } from './viewmodel.js';
 import { Butterflies } from './butterflies.js';
 import { SwingTrail } from './trail.js';
 import { swingPhase } from '../art/creature3d.js';
-import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver } from '../audio.js';
+import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
 
 // Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -1108,6 +1108,7 @@ export class Renderer {
       const c = this.camera.position, dark = this.cq ? this.cq.caveAt(c.x, c.z, c.y - 1.2) : 0;
       this.vmDark = (this.vmDark || 0) + (dark - (this.vmDark || 0)) * Math.min(1, dt * 4);
       for (const [l, base] of this.vmLights) l.intensity = base * (1 - 0.62 * this.vmDark);
+      setCave(Math.round(this.vmDark * 20) / 20);
     }
     const r = this.renderer;
     if (this.shadows) {
