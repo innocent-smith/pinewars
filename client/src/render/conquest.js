@@ -452,6 +452,8 @@ export function buildConquest(r, scene, map, worldMat) {
       ].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.0022));
       const bw = f.cave ? 0.95 : 1.5, bh = f.cave ? 1.25 : 2.15;
       const banners = [-1, 0, 1].map((t) => { const b = flagBanner(t, f.id, bw, bh); b.position.set(0.09, tall - 0.1, 0); b.visible = t === -1; g.add(b); return b; });
+      // (In a cave there's no wind to turn it: hang it across the chamber, to be seen from every tunnel.)
+      if (f.cave) g.rotation.y = f.x > 0 ? Math.PI / 4 : -3 * Math.PI / 4;
       scene.add(g);
       // The ring on the ground, and the arc inside it that fills as a side pulls the banner its way.
       const rm = new THREE.Mesh(new THREE.PlaneGeometry(f.r * 2, f.r * 2), new THREE.MeshBasicMaterial({ map: ring, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, fog: true }));
