@@ -464,3 +464,9 @@ body.touch #minimap { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 88px)
   .mode-seg button small { display: none; }
 }
 #res-chart { display: block; width: min(560px, 100%); height: auto; margin: 2px auto 8px; }
+body.touch .cq-bar { width: 52px; }
+body.touch .cq-side b { font-size: 21px; min-width: 32px; }
+body.touch .cqf { width: 26px; height: 26px; } body.touch .cqf span { width: 20px; height: 20px; font-size: 15px; }
+body.touch .cq-flags { gap: 3px; padding: 3px 6px; }
+body.touch #cq-zone { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 66px); }
+body.touch .cq-zbar { width: 170px; }
