@@ -91,7 +91,7 @@ export class Bot {
     if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
     else if (this.helpUp(V, cmd, dt, atk)) { /* getting a friend up */ }
     else if (!atk && sp.weapon.kind === 'bow' && this.manWall(V, cmd, dt)) { /* up on the walkway */ }
-    else if (!atk && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
+    else if ((!atk || this.cqMender()) && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
     else if (V) this.fight(V, cmd, dt, atk);
     else if (T) this.hunt(T, K, cmd, dt, atk);
     else this.travel(this.goalFor(atk), cmd, dt, atk);
@@ -360,7 +360,7 @@ export class Bot {
   // breach near them that attackers aren't coming through.
   mend(T, cmd, dt) {
     const g = this.game, P = this.P, st = P.st, w = g.world, F = g.map.fort;
-    const busy = SPECIES[st.species].weapon.kind === 'bow' || g.phase !== 'live' || g.contested || g.progress > 1 || this.foeInside(16)
+    const busy = SPECIES[st.species].weapon.kind === 'bow' || g.phase !== 'live' || (!g.cq && (g.contested || g.progress > 1)) || this.foeInside(16)
       || (T && T.alive && Math.hypot(T.st.x - st.x, T.st.z - st.z) < 7);
     if (busy) { this.job = null; return false; }
     if (this.job != null && !this.needs(this.job)) { this.job = null; this.jobT = 0; }
@@ -372,7 +372,12 @@ export class Bot {
     }
     if (this.job == null) return false;
     const p = w.pieces[this.job];
-    const side = Math.abs(p.z - F.z1) < 0.1 ? [0, -1] : Math.abs(p.z - F.z0) < 0.1 ? [0, 1] : p.x < 0 ? [1, 0] : [-1, 0];
+    let side;
+    if (!F) {
+      // Conquest: work from the side facing the banner (the inside of the yard).
+      const f = g.map.flags[this.cqFlag ?? 0], dx = f.x - p.x, dz = f.z - p.z;
+      side = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    } else side = Math.abs(p.z - F.z1) < 0.1 ? [0, -1] : Math.abs(p.z - F.z0) < 0.1 ? [0, 1] : p.x < 0 ? [1, 0] : [-1, 0];
     // Behind the walkways the near side is boarded up, so they work from just inside it.
     const off = side[1] === -1 && Math.abs(p.x) > 6 ? 2.6 : 1.35;
     const x = p.x + side[0] * off, z = p.z + side[1] * off, d = Math.hypot(x - st.x, z - st.z);
@@ -402,6 +407,8 @@ export class Bot {
     for (const Q of this.game.players.values()) {
       const q = Q.team === this.P.team ? null : this.knows(Q);
       if (!q) continue;
+      // (In Conquest there's no fort: any foe it knows of near by counts.)
+      if (!F) { if (Math.hypot(q.x - st.x, q.z - st.z) < r) return true; continue; }
       if (q.x > F.x0 && q.x < F.x1 && q.z > F.z0 && q.z < F.z1 - 0.3 && Math.hypot(q.x - st.x, q.z - st.z) < r) return true;
     }
     return false;
@@ -669,6 +676,14 @@ export class Bot {
     if (best !== cur) this.cqSince = this.t;
     return best;
   }
+  // Conquest: at a banner of ours that's safe, a bot may patch up the palisade round it.
+  cqMender() {
+    const g = this.game;
+    if (!g.cq || this.cqFlag == null) return false;
+    const f = g.flags[this.cqFlag], m = g.map.flags[this.cqFlag], st = this.P.st;
+    return f.own === this.P.team && !this.threat(this.cqFlag) && Math.hypot(st.x - m.x, st.z - m.z) < m.r + 8;
+  }
+
   // One of ours with a foe on it or being pulled away.
   threat(i) {
     const f = this.game.flags[i], team = this.P.team;
