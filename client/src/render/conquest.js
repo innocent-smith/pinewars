@@ -674,6 +674,28 @@ export function buildConquest(r, scene, map, worldMat) {
     ].map((q) => (q.index ? q.toNonIndexed() : q)));
     out.fish = { mesh: outlined(fishGeo, worldMat, 0.002), t: -1, next: 3 };
     out.fish.mesh.visible = false; scene.add(out.fish.mesh);
+    // A grey heron: stands in the shallows, pecks now and then, and flaps off along the river when anyone comes near.
+    {
+      const gr = new THREE.Group(), body = new THREE.Group(), neck = new THREE.Group();
+      const P = (g, c, m) => painted(g, c, m);
+      body.add(outlined(mergeGeometries([
+        P(new THREE.SphereGeometry(0.2, 9, 7), '#9aa3a8', trs(0, 0, 0, 0, 0, 0, 0.8, 0.75, 1.6)),
+        P(new THREE.ConeGeometry(0.12, 0.3, 5), '#7f888e', trs(0, -0.02, -0.38, -Math.PI / 2 - 0.3, 0, 0, 1.2, 1, 0.4)),
+      ].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
+      neck.add(outlined(mergeGeometries([
+        P(new THREE.CylinderGeometry(0.035, 0.05, 0.42, 6), '#e4e6e2', trs(0, 0.2, 0.06, 0.35, 0, 0)),
+        P(new THREE.SphereGeometry(0.065, 8, 6), '#eef0ec', trs(0, 0.42, 0.14, 0, 0, 0, 0.9, 0.85, 1.25)),
+        P(new THREE.BoxGeometry(0.02, 0.02, 0.18), '#2a2a2a', trs(0, 0.47, 0.08, 0.3, 0, 0)),
+        P(new THREE.ConeGeometry(0.022, 0.24, 5), '#d8a440', trs(0, 0.41, 0.31, Math.PI / 2, 0, 0)),
+      ].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
+      neck.position.set(0, 0.08, 0.22); body.add(neck);
+      const legs = outlined(mergeGeometries([-0.05, 0.05].map((x) => P(new THREE.CylinderGeometry(0.012, 0.012, 0.62, 4), '#b48a3c', trs(x, -0.31, 0)))), worldMat, 0.0018);
+      const wings = [-1, 1].map((sd) => { const w = new THREE.Group(); w.add(outlined(P(new THREE.SphereGeometry(0.2, 7, 5), '#868f95', trs(sd * 0.3, 0, -0.05, 0, 0, 0, 1.6, 0.18, 0.9)).toNonIndexed(), worldMat, 0.0018)); w.position.set(sd * 0.1, 0.06, 0); body.add(w); return w; });
+      body.position.y = 0.62; gr.add(body, legs);
+      gr.scale.setScalar(1.15); gr.visible = false;
+      scene.add(gr);
+      out.heron = { gr, body, neck, legs, wings, state: 'none', t: 0, x: 0, z: 0, y: 0, yaw: 0, from: null, to: null, peckAt: 2 };
+    }
     // A ring of colour bursting out from a banner when it changes hands.
     out.pulses = [];
     out.pulse = (i, team) => {
@@ -739,6 +761,48 @@ export function buildConquest(r, scene, map, worldMat) {
           F.mesh.rotation.set(-Math.cos(u * Math.PI) * 1.1, F.dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0, 'YXZ');
         }
       }
+    }
+    // The heron.
+    {
+      const H = out.heron, cam = c;
+      const shallow = (near) => {
+        for (let k = 0; k < 30; k++) {
+          const x = near.x + (Math.random() - 0.5) * 70, sd = Math.random() < 0.5 ? -1 : 1, v = sd * (R.halfW(x) + 0.35 + Math.random() * 0.45), z = R.zAt(x, v), g = groundHeight(x, z);
+          if (g > L - 0.25 && g < L + 0.02 && Math.abs(x) < 95 && !map.bridges.some((b) => Math.abs(x - b.x) < 5 && z > b.z0 - 3 && z < b.z1 + 3) && Math.hypot(x - cam.x, z - cam.z) > 14) return { x, z, y: Math.max(g, L - 0.18) };
+        }
+        return null;
+      };
+      // Nearest creature (or you).
+      let near = Math.hypot(H.x - cam.x, H.z - cam.z);
+      for (const a of r.avatars.values()) if (a.group.visible) near = Math.min(near, Math.hypot(a.group.position.x - H.x, a.group.position.z - H.z));
+      H.t += dt;
+      if (H.state === 'none' || (H.state === 'stand' && Math.hypot(H.x - cam.x, H.z - cam.z) > 75)) {
+        const s0 = day ? shallow(cam) : null;
+        if (s0) { Object.assign(H, s0); H.state = 'stand'; H.t = 0; H.yaw = Math.random() * 6.28; H.gr.visible = true; } else H.gr.visible = false;
+      } else if (H.state === 'stand') {
+        // Pecking at the water now and then; off at a fright.
+        if ((H.peckAt -= dt) <= 0) { H.peckAt = 2 + Math.random() * 5; H.peck = 0; }
+        if (H.peck != null) { H.peck += dt; if (H.peck > 0.7) H.peck = null; }
+        H.neck.rotation.x = H.peck != null ? Math.sin(Math.min(1, H.peck / 0.7) * Math.PI) * 1.3 : Math.sin(H.t * 0.8) * 0.05;
+        if (near < 8 || !day) {
+          const to = day ? shallow({ x: H.x + flow * (30 + Math.random() * 25), z: H.z }) : null;
+          H.state = 'fly'; H.t = 0; H.from = { x: H.x, y: H.y, z: H.z }; H.to = to || { x: H.x + flow * 60, y: L + 8, z: H.z + 10 };
+          H.yaw = Math.atan2(H.to.x - H.x, H.to.z - H.z);
+          play('flutter', [H.x, H.y + 1, H.z], 0.8, 0.8); play('caw', [H.x, H.y + 1, H.z], 0.35, 0.55);
+        }
+        H.wings.forEach((w) => { w.rotation.z = 0; });
+        H.legs.visible = true;
+      } else if (H.state === 'fly') {
+        const dist = Math.hypot(H.to.x - H.from.x, H.to.z - H.from.z), dur = Math.max(2, dist / 6), u = Math.min(1, H.t / dur);
+        H.x = H.from.x + (H.to.x - H.from.x) * u; H.z = H.from.z + (H.to.z - H.from.z) * u;
+        H.y = H.from.y + (H.to.y - H.from.y) * u + Math.sin(u * Math.PI) * 4.5;
+        const flap = Math.sin(H.t * (u < 0.15 ? 16 : 9)) * (u > 0.85 ? 0.5 : 1);
+        H.wings.forEach((w, i) => { w.rotation.z = (i ? -1 : 1) * flap * 0.9; });
+        H.neck.rotation.x = 0.6; H.legs.visible = u < 0.1 || u > 0.9;
+        if (u >= 1) { if (H.to.y > L + 2) { H.state = 'none'; H.gr.visible = false; } else { H.state = 'stand'; H.t = 0; } }
+      }
+      H.gr.position.set(H.x, H.y, H.z); H.gr.rotation.y = H.yaw;
+      H.body.rotation.x = H.state === 'fly' ? -0.25 : 0;
     }
     // A wooden bridge creaks underfoot now and then.
     if ((out.creakT = (out.creakT || 2) - dt) <= 0) {
