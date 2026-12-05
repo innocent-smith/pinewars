@@ -456,3 +456,4 @@ body.cq .hud-top { display: none; }
 #minimap canvas { display: block; width: 100%; height: 100%; }
 @media (max-width: 900px) { #minimap { width: 120px; height: 120px; } }
 @media (max-height: 520px) { #minimap { width: 104px; height: 104px; } }
+body.touch #minimap { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 88px); width: 104px; height: 104px; }

@@ -40,6 +40,9 @@ const SPOTS = [
   ['chamber', 31.5, 1.6, 29, 38, 1.0, 30.5],
   ['camp', 0, 4, 44, 0, 2, 62],
   ['north', 0, 30, -80, 0, 0, -20],
+  ['west', -40, 1.8, 14, -110, 0, 0],
+  ['east', 52, 1.8, -8, 110, 2, 8],
+  ['south', -20, 2, 40, -40, 3, 110],
 ].filter((s) => !only || only.split(',').includes(s[0]));
 for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
   if (x == null) { await p.waitForTimeout(800); await shot(n); continue; }

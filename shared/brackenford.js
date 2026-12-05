@@ -46,7 +46,7 @@ function land(x, z) {
   const roll = (n(0.028, 0) - 0.5) * 3.4 + (n(0.09, 13) - 0.5) * 0.8;
   const away = Math.abs(riverV(x, z));
   const edge = Math.max(Math.abs(x), Math.abs(z));
-  return 0.45 + smooth(12, 60, away) * 3.2 + roll + smooth(64, 92, edge) * 10;
+  return 0.45 + smooth(12, 60, away) * 3.2 + roll + smooth(62, 104, edge) * 8;
 }
 
 // ---- where things stand (for team 0's half; the other half is the same turned round) ----
@@ -402,11 +402,11 @@ export function buildBrackenford(KINDS) {
     const s0 = 0.9 + TR() * 0.5;
     sym(trees, { x, z, s: s0, r: 0.3 * s0, y: gy(x, z), kind: 'willow' });
   }
-  while (trees.length < 250 && tries++ < 16000) {
+  while (trees.length < 300 && tries++ < 20000) {
     const x = (TR() - 0.5) * 184, z = TR() * 92;
     const edge = Math.max(Math.abs(x), Math.abs(z));
     const away = Math.abs(riverV(x, z));
-    const dense = edge > 60 ? 1 : edge > 46 ? 0.45 : away < 20 ? 0.07 : 0.16;
+    const dense = edge > 66 ? 1 : edge > 56 ? 0.7 : edge > 46 ? 0.4 : away < 20 ? 0.07 : 0.16;
     if (TR() > dense) continue;
     if (!clear(x, z, 4) || !clear(-x, -z, 4)) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
