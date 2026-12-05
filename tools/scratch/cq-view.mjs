@@ -53,6 +53,7 @@ for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
   await p.evaluate(() => new Promise((res) => { let n = 0; const f = () => (++n >= 3 ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }));
   await shot(n);
 }
+if (process.env.DIAG) console.log(await p.evaluate(() => { const r = window.__pw.renderer, out = {}; r.scene.traverse((o) => { if (!(o.isMesh || o.isSprite || o.isPoints || o.isLine) || !o.visible) return; let p = o, vis = true; while (p) { if (!p.visible) vis = false; p = p.parent; } if (!vis) return; const k = (o.isSprite ? 'sprite:' : o.isPoints ? 'points:' : o.isInstancedMesh ? 'inst:' : 'mesh:') + (o.name || (o.parent && o.parent.name) || o.material.type); out[k] = (out[k] || 0) + 1; }); return JSON.stringify(Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 25)); }));
 const info = await p.evaluate(() => ({ calls: window.__pw.renderer.renderer.info.render.calls, tris: window.__pw.renderer.renderer.info.render.triangles, hud: document.querySelector('#cq-flags')?.children.length }));
 console.log('errors', [...new Set(errs)].join(' | ') || 'none', 'shots', files.length, JSON.stringify(info));
 await b.close(); srv.kill('SIGTERM');

@@ -1,0 +1,37 @@
+// The end of a Conquest battle on a local server: tickets run out, the banner, the results card, back to the lobby.
+// node tools/scratch/cq-end.mjs <tag>
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { spawn, execSync } from 'node:child_process';
+const [,, tag = 'end'] = process.argv;
+const PORT = 3095;
+const srv = spawn('node', ['server/index.js'], { cwd: '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
+let log = ''; srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
+await new Promise((r) => { const t = setInterval(() => { if (/listening/.test(log)) { clearInterval(t); r(); } }, 100); });
+process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message.slice(0, 600)); srv.kill('SIGKILL'); process.exit(1); });
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const p = await b.newPage({ viewport: { width: 1000, height: 562 } });
+p.on('pageerror', (e) => errs.push('PAGE ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' ')));
+p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
+await p.addInitScript(() => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low' })); });
+await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
+await p.click('#btn-quick'); await p.click('#mu-mode button[data-mode="conquest"]'); await p.click('#btn-mu-go');
+await p.waitForFunction(() => window.__pw.game.active && window.__pw.world.map.id === 'brackenford', null, { timeout: 120000 });
+const files = [];
+const shot = async (name) => { await p.evaluate(() => new Promise((res) => { let n = 0; const f = () => (++n >= 3 ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); })); const f = `tools/scratch/out/cqe-${tag}-${name}.png`; await p.screenshot({ path: f }); files.push(f); };
+const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);
+await dev({ live: 1 }); await p.waitForTimeout(3000);
+await dev({ tickets: [40, 2] });
+await p.waitForTimeout(6000);
+await shot('banner');
+await p.waitForFunction(() => !document.querySelector('#results').hidden, null, { timeout: 90000 });
+await p.waitForTimeout(3000);
+await shot('results');
+console.log('title', await p.evaluate(() => document.querySelector('#res-title').textContent), '|', await p.evaluate(() => document.querySelector('#res-sub').textContent));
+console.log('map after', await p.evaluate(() => window.__pw.world.map.id), 'screen', await p.evaluate(() => document.body.dataset.screen));
+console.log('errors', [...new Set(errs)].join(' | ') || 'none');
+console.log('server:', log.split('\n').filter((l) => /CRASH|Error/.test(l)).slice(0, 5).join('\n') || 'clean');
+await b.close(); srv.kill('SIGTERM');
+execSync(`ffmpeg -y -loglevel error ${files.map((f) => `-i ${f}`).join(' ')} -filter_complex "${files.map((_, i) => `[${i}:v]scale=500:281[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${files.length}" tools/scratch/out/cqe-${tag}.png`);
+setTimeout(() => process.exit(0), 300);

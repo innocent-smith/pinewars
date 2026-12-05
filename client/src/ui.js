@@ -256,7 +256,7 @@ export class UI {
     const w = over.winner;
     $('#res-title').textContent = w === -1 ? 'A draw!' : `${TEAM_NAME[w]} wins!`;
     const cq = over.mode === 'conquest';
-    const parts = cq ? [`${TEAM_NAME[0]} ended with ${Math.max(0, over.results[0])} tickets, ${TEAM_NAME[1]} with ${Math.max(0, over.results[1])}`, ...(over.held ? [`banners held: ${TEAM_NAME[0]} ${over.held.filter((h) => h === 0).length}, ${TEAM_NAME[1]} ${over.held.filter((h) => h === 1).length}`] : [])] : over.results.map((r, i) => {
+    const parts = cq ? [`${TEAM_NAME[0]} ended with ${Math.max(0, over.results[0])} tickets, ${TEAM_NAME[1]} with ${Math.max(0, over.results[1])}`, ...(over.held ? [`At the end ${TEAM_NAME[0]} held ${over.held.filter((h) => h === 0).length} of the banners and ${TEAM_NAME[1]} ${over.held.filter((h) => h === 1).length}`] : [])] : over.results.map((r, i) => {
       const atk = TEAM_NAME[i === 0 ? 0 : 1];
       return r >= 0 ? `${atk} took the banner in ${fmtTime(r)}` : `${atk} didn't take the banner${over.best ? ` (got ${over.best[i]}% of the way)` : ''}`;
     });

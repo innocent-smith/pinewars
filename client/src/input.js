@@ -18,6 +18,9 @@ export class Input {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       this.keys[e.code] = true; this.mode = 'kbm';
       if (!this.enabled) return;
+      // Each press of a skill key is a press of its own, even with another skill key held (Shift is one of them) or
+      // a tap quicker than one step.
+      if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
       if (e.code === 'Tab') { e.preventDefault(); this.onBoard && this.onBoard(true); }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
@@ -25,7 +28,7 @@ export class Input {
       this.keys[e.code] = false;
       if (e.code === 'Tab' && this.enabled) { e.preventDefault(); this.onBoard && this.onBoard(false); }
     });
-    addEventListener('blur', () => { this.keys = Object.create(null); this.mouseL = this.mouseR = false; });
+    addEventListener('blur', () => { this.keys = Object.create(null); this.mouseL = this.mouseR = false; this.abTaps = 0; });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.enabled) return;
       this.mode = 'kbm';
@@ -138,13 +141,23 @@ export class Input {
     return out;
   }
 
+  // The skill button for one game step: down for one step per press, then up for at least one, so presses in a
+  // row each count and none falls between steps.
+  abilityStep() {
+    const on = (this.abTaps || 0) > 0 && !this.abOut;
+    if (on) this.abTaps--;
+    this.abOut = on;
+    return on;
+  }
+
   // ---------- per-step sample ----------
   sample(dt) {
-    if (this.paused) { this.lookX = this.lookY = 0; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
+    if (this.paused) { this.lookX = this.lookY = 0; this.abTaps = 0; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
     const k = this.keys;
     let mx = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
     let mz = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
-    let attack = this.mouseL, block = this.mouseR, jump = !!k.Space, ability = !!(k.KeyE || k.KeyQ || k.ShiftLeft), build = !!k.KeyF;
+    let attack = this.mouseL, block = this.mouseR, jump = !!k.Space, ability = false, build = !!k.KeyF;
+    const abSrc = [];
     const sens = this.settings.sens;
     let dyaw = -this.lookX * 0.0022 * sens, dpitch = -this.lookY * 0.0022 * sens;
     if (!this.locked && this.mode === 'kbm') { attack = block = false; }
@@ -153,7 +166,7 @@ export class Input {
     const m = this.t.move;
     if (m) { const dx = m.x - m.ox, dy = m.y - m.oy, d = Math.hypot(dx, dy); if (d > 6) { const kk = Math.min(1, d / 56); mx += (dx / d) * kk; mz -= (dy / d) * kk; } }
     const th = this.t.held;
-    attack = attack || th.attack; block = block || th.block; jump = jump || th.jump; ability = ability || th.ability; build = build || th.build;
+    attack = attack || th.attack; block = block || th.block; jump = jump || th.jump; abSrc.push(!!th.ability); build = build || th.build;
 
     // Controller.
     const p = this.pad();
@@ -167,8 +180,13 @@ export class Input {
       const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
       dyaw -= curve(rx) * 3.3 * sens * dt;
       dpitch -= curve(ry) * 2.3 * sens * dt;
-      attack = attack || b(7); block = block || b(6); jump = jump || b(0); ability = ability || b(2) || b(5) || b(4); build = build || b(3);
+      attack = attack || b(7); block = block || b(6); jump = jump || b(0); abSrc.push(b(2), b(5), b(4)); build = build || b(3);
     }
+    // The skill: a press on any one source (touch button, any of three pad buttons) counts, whatever the others are doing.
+    const was = this.abPrev || [];
+    abSrc.forEach((on, i) => { if (on && !was[i]) this.abTaps = Math.min(3, (this.abTaps || 0) + 1); });
+    this.abPrev = abSrc;
+    // (The presses are handed out one per game step, by abilityStep.)
     if (this.settings.invertY) dpitch = -dpitch;
     this.lookX = 0; this.lookY = 0;
     return { mx: Math.max(-1, Math.min(1, mx)), mz: Math.max(-1, Math.min(1, mz)), dyaw, dpitch, attack, block, jump, ability, build };

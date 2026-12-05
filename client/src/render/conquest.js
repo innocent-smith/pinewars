@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, shared } from '../art/toon.js';
-import { plantField, plantTexture, blade, stemLine, bushGeometry, pineGeometry } from '../art/world.js';
+import { plantField, plantTexture, blade, stemLine, bushGeometry, pineGeometry, makeBanner } from '../art/world.js';
 import { Pen } from '../art/paint2d.js';
 import { TEAMS, MAT, INK, mixHex } from '../art/palette.js';
 import { emblem } from '../art/standee.js';
@@ -305,22 +305,25 @@ export function buildConquest(r, scene, map, worldMat) {
 
     // In the caves: lanterns along the walls, glowing toadstools at their feet, and a shaft of light down through
     // the hole over each chamber.
-    const lantern = (lx, lz, ly) => {
-      const gr = new THREE.Group();
-      gr.add(outlined(mergeGeometries([
+    // Each lantern: a post and arm (merged with all the others into one mesh), and its flame and glow, which flicker.
+    const lanternParts = [];
+    const lantern = (lx, lz, ly, rot) => {
+      const m = new THREE.Matrix4().makeRotationY(rot).setPosition(lx, ly, lz);
+      for (const g of [
         painted(new THREE.CylinderGeometry(0.05, 0.06, 1.7, 6), MAT.woodDark, trs(0, 0.85, 0)),
         painted(new THREE.BoxGeometry(0.5, 0.05, 0.05), MAT.woodDark, trs(0.22, 1.68, 0)),
         painted(new THREE.CylinderGeometry(0.1, 0.12, 0.24, 6), '#4a3c30', trs(0.42, 1.44, 0)),
         painted(new THREE.ConeGeometry(0.14, 0.12, 6), '#3a2e26', trs(0.42, 1.6, 0)),
-      ].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
+      ]) lanternParts.push((g.index ? g.toNonIndexed() : g).applyMatrix4(m));
+      const at = new THREE.Vector3(0.42, 1.45, 0).applyMatrix4(m);
+      const gr = new THREE.Group();
       const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
-      flame.position.set(0.42, 1.45, 0); flame.scale.setScalar(0.28);
+      flame.scale.setScalar(0.28);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-      glow.position.set(0.42, 1.45, 0); glow.scale.setScalar(3.4);
+      glow.scale.setScalar(3.4);
       gr.add(flame, glow);
-      gr.position.set(lx, ly, lz);
-      gr.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 1.45, lampK: 0.75 };
-      gr.rotation.y = Math.atan2(lz - Math.round(lz), lx - Math.round(lx));
+      gr.position.copy(at);
+      gr.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.75 };
       scene.add(gr); r.torches.push(gr);
       return gr;
     };
@@ -336,7 +339,7 @@ export function buildConquest(r, scene, map, worldMat) {
         for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
           if (!solid.has(`${Math.round(p.x + dx)},${Math.round(p.z + dz)}`)) continue;
           // A lantern by every few stretches of wall, set back against the rock.
-          if ((n++ % 5) === 0) { const lg = lantern(p.x + dx * 0.33, p.z + dz * 0.33, cave.floor); lg.rotation.y = Math.atan2(-dx, -dz) - Math.PI / 2; }
+          if ((n++ % 8) === 0) lantern(p.x + dx * 0.33, p.z + dz * 0.33, cave.floor, Math.atan2(-dx, -dz) - Math.PI / 2);
           for (let k = 0; k < 3; k++) if (RR() < 0.55) caps.push([p.x + dx * 0.36 + (RR() - 0.5) * (dz ? 1.6 : 0.2), cave.floor + 0.02, p.z + dz * 0.36 + (RR() - 0.5) * (dx ? 1.6 : 0.2), 0.7 + RR() * 0.9]);
         }
       }
@@ -353,11 +356,15 @@ export function buildConquest(r, scene, map, worldMat) {
       const im = new THREE.InstancedMesh(capGeo, mat, caps.length), cc = new THREE.Color();
       caps.forEach(([cx, cy, cz, s], i) => { im.setMatrixAt(i, trs(cx, cy, cz, 0, i, 0, s)); im.setColorAt(i, cc.set(i % 3 ? '#9ff0d0' : '#c6f7a0')); });
       im.instanceMatrix.needsUpdate = true; scene.add(im);
-      // A soft glow over each little clump.
-      const gm = new THREE.SpriteMaterial({ map: r.glowTex, color: '#7de8c8', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.5 });
-      for (let i = 0; i < caps.length; i += 3) { const sp = new THREE.Sprite(gm); sp.position.set(caps[i][0], caps[i][1] + 0.18, caps[i][2]); sp.scale.setScalar(1.3); scene.add(sp); }
+      // A soft glow over each little clump (all of them one cloud of points).
+      const gp = [];
+      for (let i = 0; i < caps.length; i += 3) gp.push(caps[i][0], caps[i][1] + 0.18, caps[i][2]);
+      const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+      const gm = new THREE.PointsMaterial({ map: r.glowTex, color: '#7de8c8', size: 1.3, sizeAttenuation: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.5 });
+      scene.add(new THREE.Points(gg, gm));
       out.glowMat = gm;
     }
+    if (lanternParts.length) scene.add(outlined(mergeGeometries(lanternParts, false), worldMat, 0.002));
   }
 
   // ---------------- banners ----------------
@@ -419,6 +426,16 @@ export function buildConquest(r, scene, map, worldMat) {
       glow.position.set(0, 0.6, 0); glow.scale.setScalar(6); fire.add(glow);
       r.camps.push({ spot, flames, glow });
       ribbons.push(new CampRibbons(scene, { ...pen, face: -s }, worldMat));
+      // The side's own great banner, so the camp can be told from afar.
+      const bx = pen.x + 6.5 * s, bz = pen.z - 3.5 * s, by = groundHeight(bx, bz);
+      const hp = outlined(mergeGeometries([
+        painted(new THREE.CylinderGeometry(0.1, 0.14, 9, 7), MAT.woodDark, trs(0, 4.5, 0)),
+        painted(new THREE.SphereGeometry(0.2, 8, 6), MAT.brass, trs(0, 9.1, 0)),
+        painted(new THREE.BoxGeometry(2.2, 0.08, 0.08), MAT.woodDark, trs(1.0, 8.75, 0)),
+      ].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.0022);
+      hp.position.set(bx, by, bz); scene.add(hp);
+      const hb = makeBanner(team, 2.0, 3.2); hb.position.set(bx + 0.05, by + 8.7, bz); scene.add(hb);
+      out.homeBanners = (out.homeBanners || []).concat(hb);
     });
     r.ribbons = ribbonSet(ribbons, true);
   }
@@ -489,7 +506,7 @@ export function buildConquest(r, scene, map, worldMat) {
     { const x = mc.getContext('2d'); const gr = x.createRadialGradient(64, 32, 4, 64, 32, 62); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.save(); x.scale(1, 0.5); x.fillRect(0, 0, 128, 128); x.restore(); }
     const mTex = new THREE.CanvasTexture(mc);
     out.mistMat = new THREE.SpriteMaterial({ map: mTex, transparent: true, depthWrite: false, opacity: 0, fog: true, color: '#f4f1ea' });
-    out.mist = Array.from({ length: fine ? 16 : 8 }, () => { const sp = new THREE.Sprite(out.mistMat); sp.scale.set(9, 2.2, 1); sp.visible = false; scene.add(sp); return { sp, x: 0, v: 0, live: false }; });
+    out.mist = Array.from({ length: fine ? 9 : 5 }, () => { const sp = new THREE.Sprite(out.mistMat); sp.scale.set(13, 2.6, 1); sp.visible = false; scene.add(sp); return { sp, x: 0, v: 0, live: false }; });
     out.mistK = 0;
     // A ring of colour bursting out from a banner when it changes hands.
     out.pulses = [];
@@ -555,9 +572,12 @@ export function buildConquest(r, scene, map, worldMat) {
   };
 
   // ---------------- every frame ----------------
+  out.lanterns = r.torches.slice();
   out.update = (dt, t, gust) => {
     out.t = t;
     riverLife(Math.min(dt, 0.1), t);
+    // Lanterns far off aren't worth drawing (they're deep in the rock anyway).
+    if ((out.lanT = (out.lanT || 0) - dt) <= 0) { out.lanT = 0.3; const c = r.camera.position; for (const g of out.lanterns) g.visible = Math.hypot(g.position.x - c.x, g.position.z - c.z) < 60; }
     // The river heard from wherever you stand (looked at a few times a second).
     if ((out.riverT = (out.riverT || 0) - dt) <= 0) {
       out.riverT = 0.25;
@@ -576,6 +596,7 @@ export function buildConquest(r, scene, map, worldMat) {
       }
     }
     for (const F of out.flags) for (const b of F.banners) if (b.visible) b.userData.wave(t * (1 + 0.7 * gust), 1 + gust * 1.2);
+    for (const b of out.homeBanners || []) b.userData.wave(t * 0.8 * (1 + 0.7 * gust), 1 + gust * 1.4);
     for (const s of out.shafts) s.material.opacity = 0.3 + Math.sin(t * 0.4) * 0.05;
     if (out.glowMat) out.glowMat.opacity = 0.42 + Math.sin(t * 1.3) * 0.1;
     for (const F of out.flags) {
