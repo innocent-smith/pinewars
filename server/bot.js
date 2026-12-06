@@ -5,6 +5,7 @@
 // way a blow came from.
 import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
+import { RAM, along, ends, fromRam } from '../shared/ram.js';
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -93,14 +94,19 @@ export class Bot {
     // (And while the outposts stand, attackers in the ring they're taking stay in it.)
     const o = g.cq ? null : this.ring().o, inRing = o && (g.stage === 1 ? Math.hypot(st.x - o.x, st.z - o.z) < o.r - 0.5 : st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16);
     if (T && atk && inRing && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
+    // So do the ones seeing to the ram.
+    const ramJ = this.ramJ = g.cq ? -1 : this.ramJob(atk);
+    if (ramJ >= 0) this.job = null;
+    if (T && ramJ >= 0 && Math.hypot(K.x - st.x, K.z - st.z) > (atk ? 3.5 : 2.5)) T = null;
     // A foe it can't see right now is only where it was last seen.
     const V = T && this.seeing ? T : null;
     if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
     else if (this.helpUp(V, cmd, dt, atk)) { /* getting a friend up */ }
     else if (!atk && sp.weapon.kind === 'bow' && this.manWall(V, cmd, dt)) { /* up on the walkway */ }
-    else if (!atk && sp.ability.id === 'barricade' && this.plug(V, cmd, dt)) { /* barricading a breach */ }
-    else if ((!atk || this.cqMender()) && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
+    else if (ramJ < 0 && !atk && sp.ability.id === 'barricade' && this.plug(V, cmd, dt)) { /* barricading a breach */ }
+    else if (ramJ < 0 && (!atk || this.cqMender()) && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
     else if (V) this.fight(V, cmd, dt, atk);
+    else if (ramJ >= 0) this.atRam(ramJ, atk, cmd, dt);
     else if (T) this.hunt(T, K, cmd, dt, atk);
     else this.travel(this.goalFor(atk), cmd, dt, atk);
 
@@ -459,8 +465,9 @@ export class Bot {
     if (atk) return { x: o.x + Math.sin(this.id * 1.7) * 2, z: o.z + Math.cos(this.id * 1.3) * 2 };
     if (!this.post) {
       // The gate first, then the yard, the flanks and the sally port, so a big side spreads round the whole fort.
-      const posts = [[0, -12], [-4, -12.5], [4, -12.5], [-11, -14], [11, -14], [-3, -21], [3, -24], [-14, -23], [14, -23], [9, -17], [-6, -29], [6, -29]];
-      const [x, z] = posts[this.id % posts.length];
+      // (By its place in the side, so every post is taken before any is doubled.)
+      const posts = [[0, -12], [-4, -12.5], [4, -12.5], [-11, -14], [11, -14], [-3, -21], [3, -24], [-14, -23], [14, -23], [9, -17], [0, -31.5], [-6, -29], [6, -29]];
+      const [x, z] = posts[this.rank() % posts.length];
       this.post = { x: x + rnd(-1, 1), z: z + rnd(-1, 1) };
     }
     // If the attackers are on the banner, everybody goes home.
@@ -502,12 +509,34 @@ export class Bot {
   }
 
   // How far a defender goes after a foe: not far outside the walls, or (while the outposts stand) from its outpost.
+  // (One sent out to stop the ram fights round it.)
   mayGo(x, z, extra) {
     const g = this.game;
     if (z < g.map.fort.z1 + extra) return true;
+    if (this.ramJ >= 0 && g.ram?.alive) { const p = along(g.map.ram, g.ram.s); if (Math.hypot(x - p.x, z - p.z) < 6 + extra / 2) return true; }
     if (g.stage !== 1) return false;
     const o = this.ring().o;
     return Math.hypot(x - o.x, z - o.z) < o.r + extra + 4;
+  }
+
+  // ---- Siege's ram ----
+  // Its place in the ram's crew, or -1.
+  ramJob(atk) { const c = ramCrew(this.game); return (atk ? c.atk : c.def).indexOf(this.id); }
+
+  // Attackers push it from a spot of their own beside it, a little ahead so it keeps rolling, looking the way it's
+  // going. Defenders stand beside its head, in its way, and hack at it.
+  atRam(j, atk, cmd, dt) {
+    const g = this.game, st = this.P.st, T = g.map.ram, R = g.ram;
+    const p = along(T, Math.min(T.length, R.s + (atk ? 0.35 : 0))), fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    const side = j % 2 ? 1 : -1, back = atk ? [0.2, 0.2, 1.1, 1.1, -0.6][j % 5] : [-0.9, -0.9, 0.4, 0.4][j % 4];
+    const lat = RAM.wide / 2 + 0.6; // (clear of its wheels, well inside reach)
+    const x = p.x - fx * back + fz * side * lat, z = p.z - fz * back - fx * side * lat;
+    const d = Math.hypot(x - st.x, z - st.z);
+    if (d > 3) { this.travel({ x, z }, cmd, dt, atk); return; }
+    this.held = true; this.smashing = false;
+    if (atk) this.face(p.x + fx * 8, p.z + fz * 8, st.y + EYE_H, dt, cmd, 5);
+    else { const off = this.face(p.x, p.z, g.world.ground(p.x, p.z) + 1.1, dt, cmd); if (d < 0.9 && off < 0.35) this.tap(cmd, st); }
+    if (d > 0.25) this.steer(x, z, cmd, Math.min(1, d * 1.5));
   }
 
   // ---- aiming ----
@@ -878,6 +907,38 @@ export class Bot {
     for (const Q of this.game.players.values()) if (Q !== P && Q.alive && !Q.st.down && Q.team === P.team && Math.hypot(Q.st.x - P.st.x, Q.st.z - P.st.z) < r) n++;
     return n;
   }
+}
+
+// Siege's ram: which bots see to it, chosen every couple of seconds and kept on for the rest of their life. Attackers: a quarter
+// of the side, up to five, less any players already at it, push it while the gate stands (once the fort is open), the
+// nearest first. Defenders: once it's on the causeway, the fighters nearest its head (the way round), up to four, go
+// out to stop it.
+function ramCrew(g) {
+  const R = g.ram, was = g.ramCrew;
+  if (was && was.ram === R && g.liveT >= was.t && g.liveT - was.t < 2) return was;
+  const crew = g.ramCrew = { t: g.liveT, ram: R, atk: [], def: [], lives: new Map() };
+  if (!R?.alive) return crew;
+  const T = g.map.ram, at = along(T, R.s), e = ends(at), atkTeam = g.attackers();
+  const team = (t) => [...g.players.values()].filter((Q) => Q.team === t);
+  const same = was && was.ram === R ? was : { lives: new Map() };
+  const pick = (list, n, far) => {
+    const ok = list.filter((Q) => Q.bot && Q.alive && !Q.st.down);
+    const keep = ok.filter((Q) => same.lives.get(Q.id) === Q.spawnN);
+    const ids = [...keep, ...ok.filter((Q) => !keep.includes(Q)).sort((a, b) => far(a) - far(b))].slice(0, n);
+    for (const Q of ids) crew.lives.set(Q.id, Q.spawnN);
+    return ids.map((Q) => Q.id);
+  };
+  if (g.stage === 2 && g.doors.some((p) => g.world.alive[p.id])) {
+    const side = team(atkTeam), on = side.filter((Q) => !Q.bot && Q.alive && !Q.st.down && fromRam(at, Q.st.x, Q.st.z) < RAM.beside).length;
+    crew.atk = pick(side, Math.max(0, Math.min(5, Math.ceil(side.length / 4)) - on), (Q) => Math.hypot(Q.st.x - at.x, Q.st.z - at.z));
+  }
+  if (R.s > T.length - 18) {
+    // (Nearest by the way round: from inside a shut fort that's out through the sally port, a long way.)
+    const side = team(1 - atkTeam), F = g.map.fort, shut = g.doors.some((p) => g.world.alive[p.id]);
+    const far = (Q) => Math.hypot(Q.st.x - e.nx, Q.st.z - e.nz) + (shut && Q.st.x > F.x0 && Q.st.x < F.x1 && Q.st.z > F.z0 && Q.st.z < F.z1 ? 60 : 0);
+    crew.def = pick(side.filter((Q) => SPECIES[Q.st.species].weapon.kind === 'melee'), Math.min(4, Math.ceil(side.length / 5)), far);
+  }
+  return crew;
 }
 
 export function pickSpecies(attacking) {

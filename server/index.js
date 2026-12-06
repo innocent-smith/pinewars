@@ -213,6 +213,8 @@ function onText(ws, data) {
           if (P && Number.isFinite(m.hurt)) { const F = [...r.game.players.values()].find((q) => q.team !== P.team && q.alive); r.game.damage(P, F || null, m.hurt, m.cause || 'wolf', { facing: m.facing, from: [P.st.x, P.st.z - 2] }); }
           if (m.away) for (const Q of r.game.players.values()) if (Q.bot && (m.away !== 'foes' || Q.team !== P.team)) { Q.st.x = 60; Q.st.z = -60; Q.bot.think = () => ({ mx: 0, mz: 0, yaw: 0, pitch: 0, b: 0 }); }
           if (m.live) r.game.phaseT = 0;
+          if (Number.isFinite(m.clock)) r.game.phaseT = m.clock;
+          if (Number.isFinite(m.ramAt) && r.game.ram) r.game.ram.s = Math.max(0, Math.min(r.game.map.ram.length, m.ramAt));
           if (Array.isArray(m.tickets) && r.game.cq) r.game.tickets = m.tickets.slice(0, 2).map((v) => Math.max(0, Number(v) || 0));
           if (Number.isFinite(m.downT)) for (const Q of r.game.players.values()) if (Q.alive && Q.st.down) Q.downT = m.downT;
           if (Number.isInteger(m.piece)) { const pc = r.game.world.pieces[m.piece]; if (pc) r.game.damagePiece(m.piece, Number.isFinite(m.frac) ? pc.hp * m.frac : 1e6, null, m.hx ?? pc.x, pc.y + pc.sy / 2, m.hz ?? pc.z); }

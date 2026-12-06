@@ -113,6 +113,7 @@ export class ClientGame {
     // Siege's stages as they stand: the outposts, then the fort (quietly: this is joining, or a new round).
     this.stage = msg.stage ?? 2; this.lastPosts = null;
     if (this.r.outposts) { this.r.outposts.setPosts(msg.posts || [], 0, msg.attackers); this.r.outposts.setStage(this.stage, true); }
+    this.r.ram?.set(msg.ram, msg.attackers, true);
     // The room code picks the weather, so everyone in a room sees the same sky.
     const code = this.roomCode || '';
     let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -159,6 +160,7 @@ export class ClientGame {
       // (Missed the moment the fort opened? Then just show it open.)
       if (s.g[6] !== this.stage && !s.ev.some((e) => e[0] === 'stage')) { this.stage = s.g[6]; this.r.outposts.setStage(this.stage, true); }
     }
+    this.r.ram?.set(s.g[10], s.g[1]);
     const mine = this.myTeam();
     this.fallen = s.p.filter((p) => (p[7] & 2049) === 2049 && p[11] === mine && p[0] !== this.me).map((p) => ({ id: p[0], x: p[1] / 100, y: p[2] / 100, z: p[3] / 100, left: p[15] / 100, help: p[16] / 100, by: p[17] }));
     this.meRow = players.get(this.me);
@@ -598,7 +600,7 @@ export class ClientGame {
         const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100, W = this.world.map.water;
         // Into the river: a little splash, and it's gone.
         if (W && y < W.level + 0.05 && groundHeight(x, z) < W.level - 0.05) { fx.puff(x, W.level + 0.1, z, { size: 0.18, grow: 1.8, life: 0.45, vy: 1.2, drag: 3 }); play('plop', [x, W.level, z], 0.5, 1.4); break; }
-        fx.stickArrow(x, y, z, e[4] / 1000, e[5] / 1000, e[6] ?? -1); play('thunk', [x, y, z], 0.7); break;
+        fx.stickArrow(x, y, z, e[4] / 1000, e[5] / 1000, e[6] ?? -1, e[6] === -2 && this.r.ram?.alive ? this.r.ram.group : null); play('thunk', [x, y, z], 0.7); break;
       }
       case 'fizz': { const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100; this.splash(x, z, 0.7); fx.puff(x, y + 0.3, z, { size: 0.5, grow: 2, life: 1.4, vy: 0.8, tex: fx.smokeTex[0] }); play('fuse', [x, y, z], 0.5, 0.6); break; }
       case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
@@ -614,6 +616,23 @@ export class ClientGame {
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
       case 'post': this.postFell(e[1]); break;
       case 'stage': this.fortOpens(); break;
+      case 'ram': this.ramMade(); break;
+      case 'ramhit': this.ramHit(e[1] / 100, e[2] / 100, e[3] / 100); break;
+      case 'ramd': {
+        const x = e[2] / 100, y = e[3] / 100, z = e[4] / 100;
+        fx.splinters(x, y, z, '#8a5b34', 3, 3, 0.12);
+        play('knock', [x, y, z], 0.9, 0.8);
+        if (e[5] === me) this.feelImpact(0.05, 0.12);
+        break;
+      }
+      case 'ramx': {
+        const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100;
+        this.r.ram?.broke(x, y, z);
+        fx.unstick([-2]);
+        play('collapse', [x, y + 1, z], 1); play('crack', [x, y + 1, z], 0.9, 0.8);
+        fx.word('krak', x, y + 2.6, z, 1.2);
+        break;
+      }
       case 'round': {
         if (this.mode === 'conquest') {
           const w = e[2], mine = this.myTeam();
@@ -683,6 +702,42 @@ export class ClientGame {
     [0.8, 1.25, 1.7, 2.15, 2.4].forEach((d, k) => setTimeout(() => { if (this.active) play('drum', null, k >= 3 ? 0.8 : 0.55); }, d * 1000));
     this.roar((a) => a.team === this.g?.[1], 0.4, 1.4);
     this.hud.fortOpens(); this.hud.timeAdded();
+  }
+
+  // Siege: the attackers knock a ram together from the Lodge's timber, by its woodpile.
+  ramMade() {
+    const ram = this.r.ram;
+    if (!ram) return;
+    ram.made();
+    const at = ram.at();
+    [0, 0.35, 0.7, 1.05].forEach((d, k) => setTimeout(() => { if (this.active) play('hammer', at, 0.8, 0.9 + k * 0.07); }, d * 1000));
+    setTimeout(() => { if (this.active) play('raised', at, 0.9); }, 1500);
+  }
+
+  // The ram's log slams into the gate: a deep boom, dust off the doors and the ground, and a jolt close by.
+  ramHit(x, y, z) {
+    const fx = this.r.fx;
+    this.r.ram?.strike();
+    play('thump', [x, y, z], 1.2, 0.55); play('crack', [x, y, z], 0.7, 0.7);
+    for (let i = 0; i < 6; i++) fx.dust(x + (Math.random() - 0.5) * 1.8, y - 1.15, z - Math.random() * 0.6, 0.5);
+    for (let i = 0; i < 3; i++) fx.puff(x + (Math.random() - 0.5) * 1.4, y + 0.3 + Math.random() * 1.2, z - 0.3, { size: 0.4, grow: 1.6, life: 0.8, vy: -0.2 });
+    fx.splinters(x, y + 0.3, z - 0.25, '#7a5236', 5, 3.5, 0.16);
+    fx.word('thud', x, y + 1.4, z, 1.3);
+    const d = this.r.camera.position.distanceTo({ x, y, z });
+    if (d < 14) { const k = 1 - d / 14; fx.shake(0.5 * k); if (k > 0.3) this.input.rumble(k, k * 0.6, 220); }
+  }
+
+  // The ram heard: its wheels creaking along as it's pushed or rolls back, and the ropes as its log is drawn back.
+  ramSounds() {
+    const ram = this.r.ram;
+    if (!ram?.alive) { this.ramDraw = 0; return; }
+    const now = performance.now();
+    if (ram.moving && now > (this.ramRollAt || 0)) {
+      this.ramRollAt = now + 600 + Math.random() * 300;
+      play(Math.random() < 0.6 ? 'creak' : 'drag', ram.at(), ram.moving > 0 ? 0.55 : 0.45, ram.moving > 0 ? 0.7 + Math.random() * 0.15 : 0.9);
+    }
+    if (ram.draw > 0.35 && (this.ramDraw ?? 0) <= 0.35) play('creak', ram.nose(), 0.7, 0.6);
+    this.ramDraw = ram.draw;
   }
 
   // Something big going into the river: a ring of spray and a splash.
@@ -1167,6 +1222,7 @@ export class ClientGame {
     }
     this.r.setCapture(prog / 20, g[1], !!g[5]);
     if (this.r.outposts && g[7]) this.postSounds(g);
+    if (this.r.ram) this.ramSounds();
     // The banner coming down ticks, rising in pitch; a contest sounds an alarm.
     const step = Math.floor(prog);
     if (g[2] === 'live' && step > (this.lastCapStep ?? 0) && prog > 0.5) play('capTick', null, 0.6, 1 + prog / 20);

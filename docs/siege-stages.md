@@ -132,6 +132,141 @@ Bots don't tell us whether people can read it. Questions for the first human pla
 3. Did you notice stage 2 begin before you saw the banner bar?
 4. In stage 2, did anyone attack from a flank instead of the gate?
 
+## Phase 2: the gate, the walls and the ram
+
+### The problem, measured
+
+In 64 bot rounds on Phase 1, once the fort opened, the first wall piece broke a median 11 s later, the first
+attacker was inside by 13 s, and the gate was down by 14 s (in 30 of the 40 rounds that reached it). A badger's maul
+does 147 to a palisade log that has 160, so one blow opens the wall anywhere. A gate door has 520, so it's no weaker
+than the wall either side of it and it's watched by both towers. Nobody has a reason to pick the gate, and the walls
+aren't really walls.
+
+### The choice we want
+
+| Way in | Speed | Cost |
+| --- | --- | --- |
+| **Ram the gate** | Fastest once it's there: the gate bursts open, both doors at once | The ram is slow and has to be pushed up the causeway under both towers. Defenders can stand in its way, roll it back, or break it |
+| **Pick at a wall** | Slow: a badger needs about four blows a log, and a mending defender can keep up with a mole | Quiet. Anywhere along 120 m of wall, so it splits the defenders |
+| **Keg it** | Quick: one keg opens about 3 m of wall | Moles only, one every 11 s, from close in. A keg alone won't open the gate |
+| **The sally port** | Open already | Round the back of the fort, past the muster ground where defenders come back |
+
+### Rules and numbers
+
+In `SIEGE`, `RAM` and the map, all tunable.
+
+| Rule | Value | Was |
+| --- | --- | --- |
+| Palisade log | 480 | 160 |
+| Gate door (each of two) | 1500 | 520 |
+| Mending | three times as fast, so a mended wall feels the same | |
+| A keg against the wall or gate | half as much again | |
+| Blows, arrows and a badger's charge | unchanged, so three times slower against the wall | |
+
+**The ram.** When the Lodge falls, its woodcutters' timber becomes a ram: a covered frame on four wheels with a
+log slung inside, standing by the Lodge's woodpile. It runs on a fixed track, out past the woodpile, onto the road, up
+the causeway to the gate, about 40 m.
+
+- **Pushing.** It moves while attackers beside it outnumber the defenders beside it: the same rule as every ring, at
+  0.9 m/s for one pusher, faster with more, slower uphill. With nobody pushing it stays put, except on the causeway,
+  where it rolls back down. Once it's up against the gate it stays there, manned or not, until it's broken.
+- **At the gate.** While attackers man it, it swings every 2.4 s and hits both doors for 300. That's five blows, 12 s,
+  to burst the gate. Once the gate is down the ram stays in the gateway, and the doors can't be raised again while it's
+  there.
+- **Breaking it.** It has 900. Defenders' blows and kegs break it, with arrows counting for a quarter, as against any
+  wood. The roof stops arrows, so pushers under it are covered from the walls. A broken ram falls apart where it
+  stands, and a new one is ready at the woodpile 40 s later.
+- **Hay in the way** (there's a bale at the foot of the causeway) gets crushed.
+
+### Show, don't tell
+
+| Moment | In the world | Sound | HUD |
+| --- | --- | --- | --- |
+| The Lodge falls | The ram is knocked together beside the woodpile: its frame, roof and log appear in turn, with an attackers' pennant on top | Hammering from the woodpile | |
+| Being pushed | Wheels turn and kick up dust; it tilts with the ground | Creak and drag, from where it is | |
+| Rolling back | Same, backward | Same | |
+| Swinging at the gate | The log draws back and slams forward; the doors shudder and splinter, dust bursts out | A deep thump and a crack at the gate | The gate mark wears down (today's) |
+| The gate bursts | Today's door break, both at once | Today's, louder | Today's |
+| The ram breaks | It falls apart into planks where it stands | Collapse | |
+| A new ram | Knocked together again at the woodpile | Hammering | |
+
+### Bots
+
+- **Attackers:** once the ram is there, a few (a quarter, up to five) push it. Each has a spot beside it, and like an
+  attacker in a ring, only fights what comes right up to it. Once the gate is down they go for the banner. The others
+  go on as today, so some still pick at walls and throw kegs.
+- **Defenders:** once the ram is on the causeway, the ones near the gate go out to meet it, stand in its way and hit
+  it.
+
+### How we'll know it works
+
+| Measure | Phase 1 | Target |
+| --- | --- | --- |
+| First attacker inside, after the fort opens | median 13 s | 40–90 s |
+| Gate broken | 30 of 40 rounds, median 14 s | most rounds, mostly by the ram |
+| How attackers get in | gate 19, south wall 16, other 5 | the gate most often, with every wall and the sally port still used |
+| Banner taken | 27% of rounds | 25–45% (unchanged) |
+
+### Results
+
+Bot battles, 16 a side, 32 seeded matches (64 rounds) each, on the Phase 1 code and on this one.
+
+| Measure | Phase 1 | Phase 2 |
+| --- | --- | --- |
+| Rounds reaching the fort | 40 of 64 | 39 of 64 |
+| First wall or gate piece broken, after the fort opens | median 11 s | median 40 s (kegs 16, the ram 13, blows 9) |
+| First attacker inside | median 13 s, through a broken wall or the gate | median 21 s, nearly always one bot through the sally port |
+| Gate broken | 30 of 40 rounds, median 14 s | 35 of 39, median 50 s; by the ram in 29 |
+| The ram | | reached the gate in 36 of 39 rounds, median 37 s after the fort opened; broken 50 times, 7 of them on the way |
+| Attackers coming into the fort, all round | south wall 59%, gate 19%, west and east 14%, sally port 7% | gate 40%, south wall 32%, sally port 21%, west, east and north 7% |
+| Banner taken | 17 of 64 rounds (27%) | 19 of 64 (30%) |
+| Server step, mean (run side by side) | 0.41 ms | 0.50 ms |
+
+What it says:
+
+- **The walls hold and the gate is the way in.** The fort's first piece goes a median 40 s after it opens rather than
+  11 s, the gate takes 50 s to fall rather than 14, the ram breaks it in most rounds, and more attackers come in by
+  the gate than any other way. The banner rate is inside its target.
+- **The first-attacker-inside target was the wrong measure.** With the walls tough, the first one in is a lone bot
+  that runs round to the sally port, about 20 s after the fort opens, whatever the walls are like. What matters is
+  how the attackers come in over the round.
+- **The sally port's share tripled, and the flank walls went quiet.** The east and west walls stand on the motte's bank
+  and are now too slow to break from there. The sally port is the one way in that needs nothing broken. A defender
+  post just inside it didn't change that. Whether it wants a door belongs with the moat (Phase 3), which changes how
+  the fort is reached anyway.
+- **The ram nearly always reaches the gate.** Defenders inside a shut fort can only get out to it by the sally port and
+  round the walls, about 25 s, so bots mostly meet it at the gate and break it there, usually after it has done its
+  work. A new one comes 40 s later. People will do better, with kegs from the gate towers and by fighting the pushers
+  on the berm. If it's still too easy, its health comes down before its speed.
+- **The server step costs about a fifth more,** from longer fights at the fort. That's 1.5% of a core at 30 Hz.
+
+**Bots, as built.** A quarter of the attackers, up to five, less any players already at it, push the ram once the fort
+is open and while the gate stands. They're chosen nearest first every couple of seconds and kept on while they live,
+and they only fight what comes within 3.5 m. Up to four defender fighters, nearest its head by the way round (from
+inside a shut fort that's out through the sally port), go out to it once it's on the causeway, stand beside its head
+and hack at it, and fight whoever's right there. Defenders also now spread over
+their posts in the fort by their place in the side (by id, half the posts were empty in a bot-filled room), and one post
+is just inside the sally port.
+
+**Decided.** The ram can be pushed, and can batter the gate, while the Well still stands: a reward for an attacking
+side that splits up (Erik, 2026-12-06). Bots only push it once the fort is open.
+
+**Open.** The sally port, above.
+
+### What could go wrong
+
+- **The fort becomes a stalemate.** Tougher walls could push the banner below its target, since it already sits near
+  the bottom of it. The ram is the counterweight. If that's not enough, the walls get less tough before the ram gets
+  stronger.
+- **Bots won't push the ram well enough to show its value**, though people would. If so, it shows up as rams that
+  rarely reach the gate, and needs better bots rather than a stronger ram.
+- **A ram that can't be stopped is boring; one that's always broken is pointless.** Its health and the defenders'
+  blows set that balance. It's measured as how often a ram is broken before it reaches the gate.
+
+**An alternative we didn't take:** make the gate the weak point by numbers alone, with doors weaker than the wall
+either side of them, and no ram. It's far less work. But it leaves the gate a plain damage race, and the ram makes
+breaking in a team job that defenders can see coming and answer.
+
 ## Phases
 
 1. **Stages on today's map (this work).** Outposts, stage rules, spawns, bots, signals, tuning. New things drawn:

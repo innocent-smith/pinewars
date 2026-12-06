@@ -6,6 +6,8 @@ import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK,
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
+import { KINDS } from '../shared/map.js';
+import { RAM, NOSE, along, ends, fromRam, rayRam } from '../shared/ram.js';
 
 export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
@@ -77,6 +79,7 @@ export class Game {
     this.stage = this.cq || !this.map.outposts ? 2 : 1;
     this.posts = (this.cq ? [] : this.map.outposts || []).map(() => ({ p: 0, taken: false, cont: false }));
     this.liveT = 0; this.otT = 0; this.otGrace = 0; this.overtime = false;
+    this.ram = null; // the battering ram, once the Lodge has fallen
   }
 
   attackers() { return this.cq ? -1 : this.round === 0 ? 0 : 1; }
@@ -319,9 +322,11 @@ export class Game {
       if (kind >= 3 && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
       landed = true;
     }
-    // Also strike whatever wood is in front of us.
+    // Also strike whatever wood is in front of us: the attackers' ram, if it's the defenders swinging, or the fort.
     const hit = this.world.raycast(ex, ey, ez, f[0], f[1], f[2], range + 0.4, { noTrees: true });
-    if (hit && hit.kind === 'piece' && !this.world.pieces[hit.id].fixed && !this.ownBar(hit.id, P)) this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
+    const rt = P.team !== this.attackers() ? this.rayRamT(ex, ey, ez, f[0], f[1], f[2], hit ? hit.t : range + 0.4) : null;
+    if (rt != null) this.damageRam(w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * rt, ey + f[1] * rt, ez + f[2] * rt);
+    else if (hit && hit.kind === 'piece' && !this.world.pieces[hit.id].fixed && !this.ownBar(hit.id, P)) this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
     else if (!landed && hit && (hit.kind === 'terrain' || hit.kind === 'piece')) this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]);
   }
 
@@ -548,7 +553,9 @@ export class Game {
   // nobody (on either side) is standing where it goes.
   mend(P, id, dt) {
     const w = this.world, p = w.pieces[id];
-    if (w.alive[id]) { const was = w.hp[id]; w.hp[id] = Math.min(p.hp, was + MEND.heal[p.k] * (this.time - (this.struck.get(id) ?? -9) < MEND.struckFor ? MEND.struck : 1) * dt); P.stats.mend += w.hp[id] - was; }
+    // (A piece built tougher than its kind, like Pinehold's palisade, is made good as much faster.)
+    const tough = p.hp / KINDS[p.k].hp;
+    if (w.alive[id]) { const was = w.hp[id]; w.hp[id] = Math.min(p.hp, was + MEND.heal[p.k] * tough * (this.time - (this.struck.get(id) ?? -9) < MEND.struckFor ? MEND.struck : 1) * dt); P.stats.mend += w.hp[id] - was; }
     else {
       const k = Math.min(1, (this.work.get(id) || 0) + dt / MEND.raise[p.k]);
       this.work.set(id, k);
@@ -566,6 +573,8 @@ export class Game {
 
   clearOf(id) {
     const p = this.world.pieces[id];
+    // A ram standing in the gateway keeps the doors from going back up.
+    if (this.ram?.alive) { const e = ends(this.ramAt()); for (const k of [0, 0.5, 1]) if (circleRect(e.nx + (e.tx - e.nx) * k, e.nz + (e.tz - e.nz) * k, RAM.wide / 2, p)) return false; }
     for (const Q of this.players.values()) if (Q.alive && Q.st.y < p.y + p.sy && Q.st.y + Q.st.h > p.y && circleRect(Q.st.x, Q.st.z, Q.st.r + 0.02, p)) return false;
     return true;
   }
@@ -690,7 +699,10 @@ export class Game {
     pr.vy -= 9.8 * dt;
     const sx = pr.vx * dt, sy = pr.vy * dt, sz = pr.vz * dt, len = Math.hypot(sx, sy, sz);
     const dx = sx / len, dy = sy / len, dz = sz / len;
-    const wall = this.world.raycast(pr.x, pr.y, pr.z, dx, dy, dz, len, { arrow: true });
+    let wall = this.world.raycast(pr.x, pr.y, pr.z, dx, dy, dz, len, { arrow: true });
+    // The ram's roof stops arrows: those pushing it are under cover.
+    const rt = this.rayRamT(pr.x, pr.y, pr.z, dx, dy, dz, wall ? wall.t : len);
+    if (rt != null) wall = { t: rt, kind: 'ram' };
     const maxT = wall ? wall.t : len;
     // Players: sample along the segment.
     const owner = this.players.get(pr.owner);
@@ -712,7 +724,9 @@ export class Game {
     if (wall) {
       const x = pr.x + dx * wall.t, y = pr.y + dy * wall.t, z = pr.z + dz * wall.t;
       if (wall.kind === 'piece') this.damagePiece(wall.id, pr.dmg * 0.25, owner, x, y, z);
-      this.events.push(['stick', r2(x), r2(y), r2(z), Math.round(Math.atan2(dx, dz) * 1000), Math.round(Math.asin(Math.max(-1, Math.min(1, dy))) * 1000), wall.kind === 'piece' ? wall.id : -1]);
+      if (wall.kind === 'ram' && pr.team !== this.attackers()) this.damageRam(pr.dmg * 0.25, owner, x, y, z);
+      // (An arrow in the ram is sent as stuck in piece -2, so it rides along with it.)
+      this.events.push(['stick', r2(x), r2(y), r2(z), Math.round(Math.atan2(dx, dz) * 1000), Math.round(Math.asin(Math.max(-1, Math.min(1, dy))) * 1000), wall.kind === 'piece' ? wall.id : wall.kind === 'ram' ? -2 : -1]);
       return false;
     }
     pr.x += sx; pr.y += sy; pr.z += sz;
@@ -769,7 +783,12 @@ export class Game {
       const d = Math.hypot(cx - pr.x, cy - pr.y, cz - pr.z);
       if (d > R) continue;
       if (p.slot) { const b = bars.get(p.bar); if (!b || d < b[0]) bars.set(p.bar, [d, id, cx, cy, cz]); continue; }
-      this.damagePiece(id, 380 * (1 - d / R) + 60, owner, cx, cy, cz);
+      // (A keg is the one thing that opens a toughened wall quickly: half as much again against it.)
+      this.damagePiece(id, (380 * (1 - d / R) + 60) * (p.wall && p.hp > KINDS[p.k].hp ? 1.5 : 1), owner, cx, cy, cz);
+    }
+    if (this.ram?.alive && pr.team !== this.attackers()) {
+      const at = this.ramAt(), gy = this.world.ground(at.x, at.z), d = Math.max(0, fromRam(at, pr.x, pr.z) - RAM.wide / 2, pr.y - gy - RAM.tall);
+      if (d < R) this.damageRam(380 * (1 - d / R) + 60, owner, at.x, gy + 1, at.z);
     }
     for (const [d, id, cx, cy, cz] of bars.values()) this.damagePiece(id, 380 * (1 - d / R) + 60, owner, cx, cy, cz);
   }
@@ -780,6 +799,7 @@ export class Game {
     if (this.phase === 'prep' && this.phaseT <= 0) { this.phase = 'live'; this.phaseT = this.stage === 1 ? SIEGE.stage1 : ROUND.live; this.events.push(['phase', 'live']); }
     else if (this.phase === 'live') {
       this.liveT += dt;
+      this.stepRam(dt);
       const atkTeam = this.attackers();
       // Are the attackers bringing a banner down right now? (Keeps the clock from running out under them.)
       let onIt = false;
@@ -846,6 +866,7 @@ export class Game {
     const q = this.posts[i];
     q.taken = true; q.p = SIEGE.post; q.cont = false;
     this.events.push(['post', i]);
+    if (this.map.outposts[i].id === 'lodge' && this.map.ram) this.makeRam();
     // (Taken in overtime, the clock starts again from what it's given.)
     this.otT = 0; this.otGrace = 0; this.overtime = false;
     if (this.posts.every((p) => p.taken)) {
@@ -853,6 +874,83 @@ export class Game {
       this.phaseT = SIEGE.stage2;
       this.events.push(['stage', 2]);
     } else this.phaseT = Math.max(0, this.phaseT) + SIEGE.bonus;
+  }
+
+  // ---- the ram ----
+  // A new ram stands by the Lodge's woodpile (the Lodge has just fallen, or the last ram was broken a while ago).
+  makeRam() {
+    this.ram = { s: 0, hp: RAM.hp, alive: true, swing: 0, moving: 0, cont: false, by: null, rebuildT: 0 };
+    this.events.push(['ram']);
+  }
+
+  ramAt() { return along(this.map.ram, this.ram.s); }
+
+  // Where a ray meets a standing ram, or null.
+  rayRamT(ox, oy, oz, dx, dy, dz, maxT) {
+    if (!this.ram?.alive) return null;
+    const at = this.ramAt();
+    return rayRam(at, this.world.ground(at.x, at.z), ox, oy, oz, dx, dy, dz, maxT);
+  }
+
+  // The ram pushed along by attackers who outnumber the defenders beside it, at a ring's pace, slower uphill. With
+  // nobody pushing it stays put, except on the causeway, where it rolls back down (though not once it's up against the
+  // gate: there it stays, in the gateway, until it's broken). At the gate, while it's manned, it swings at the doors. A
+  // broken one is rebuilt at the woodpile a while later.
+  stepRam(dt) {
+    const R = this.ram;
+    if (!R) return;
+    if (!R.alive) { if ((R.rebuildT -= dt) <= 0) this.makeRam(); return; }
+    const T = this.map.ram, at = this.ramAt(), e = ends(at), gy = this.world.ground(at.x, at.z), atk = this.attackers();
+    let att = 0, def = 0;
+    R.by = null;
+    for (const P of this.players.values()) {
+      if (!P.alive || P.st.down || Math.abs(P.st.y - gy) > 2 || fromRam(at, P.st.x, P.st.z) > RAM.beside) continue;
+      if (P.team === atk) { att++; R.by ||= P; } else def++;
+    }
+    R.cont = att > 0 && def >= att;
+    R.moving = 0;
+    const grade = (this.world.ground(e.nx, e.nz) - this.world.ground(e.tx, e.tz)) / (NOSE + RAM.len / 2);
+    const atGate = R.s >= T.length - 0.01;
+    if (att > def && !atGate) {
+      R.s = Math.min(T.length, R.s + RAM.speed * Math.min(1.8, 1 + 0.2 * (att - 1)) * ((att - def) / (att + def)) * Math.max(0.4, 1 - 1.5 * Math.max(0, grade)) * dt);
+      R.moving = 1;
+      // Hay, crates and barrels in its way go under it.
+      for (const id of this.world.boxesIn(e.nx - 1, e.nz - 1, e.nx + 1, e.nz + 1, [])) {
+        const p = this.world.pieces[id];
+        if (this.world.alive[id] && CHARGE.light.includes(p.k) && circleRect(e.nx, e.nz, 0.8, p)) this.damagePiece(id, 999, R.by, e.nx, p.y + p.sy / 2, e.nz);
+      }
+    } else if (att === 0 && grade > 0.08 && !atGate) { R.s = Math.max(0, R.s - RAM.back * dt); R.moving = -1; }
+    // At the gate: the log draws back while it's manned, and slams into the doors.
+    const doors = this.doors.filter((p) => this.world.alive[p.id]);
+    if (atGate && att > def && doors.length) {
+      if ((R.swing += dt / RAM.every) >= 1) { R.swing = 0; this.ramStrike(e, doors, R.by); }
+    } else R.swing = Math.max(0, R.swing - dt);
+  }
+
+  ramStrike(e, doors, by) {
+    const y = this.world.ground(e.nx, e.nz) + 1.2;
+    this.events.push(['ramhit', r2(e.nx), r2(y), r2(e.nz)]);
+    for (const p of doors) this.damagePiece(p.id, RAM.blow, by, e.nx + (p.x - e.nx) * 0.4, y, p.z);
+  }
+
+  damageRam(dmg, P, x, y, z) {
+    const R = this.ram;
+    if (!R?.alive) return;
+    R.hp -= dmg;
+    if (P) P.stats.wreck += Math.min(dmg, R.hp + dmg);
+    this.events.push(['ramd', Math.max(0, Math.round(R.hp)), r2(x), r2(y), r2(z), P ? P.id : 0]);
+    if (R.hp <= 0) {
+      R.alive = false; R.rebuildT = RAM.rebuild; R.swing = 0; R.moving = 0;
+      const at = this.ramAt();
+      this.events.push(['ramx', r2(at.x), r2(this.world.ground(at.x, at.z)), r2(at.z)]);
+    }
+  }
+
+  // The ram at a glance: how far along (cm), its health (-1 once broken), moving forward (1), rolling back (2), held (4),
+  // and how far the log is drawn back (hundredths); or 0 before there is one.
+  ramView() {
+    const R = this.ram;
+    return R ? [Math.round(R.s * 100), R.alive ? Math.max(0, Math.round(R.hp)) : -1, (R.moving > 0 ? 1 : 0) | (R.moving < 0 ? 2 : 0) | (R.cont ? 4 : 0), Math.round(R.swing * 100)] : 0;
   }
 
   // ---- conquest ----
@@ -949,7 +1047,7 @@ export class Game {
   // ---- network views ----
   initFor() {
     return { broken: this.brokenSince.slice(), damaged: this.damagedList(), bars: this.barList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase,
-      mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart, stage: this.stage, posts: this.postView() };
+      mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart, stage: this.stage, posts: this.postView(), ram: this.ramView() };
   }
   // Siege's outposts at a glance: how far each one's banner has come down, in hundredths, or -1 once taken.
   postView() { return this.posts.map((q) => (q.taken ? -1 : Math.round((q.p / SIEGE.post) * 100))); }
@@ -991,9 +1089,9 @@ export class Game {
       t: 's', tm: Math.round(this.time * 1000), p: ps, pr, ev,
       sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
       // Siege: round, attackers, phase, clock, banner pulled, banner in dispute, stage, outposts (see postView), which
-      // outposts are in dispute (a bit each), overtime.
+      // outposts are in dispute (a bit each), overtime, the ram (see ramView).
       g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0,
-        this.stage, this.postView(), this.posts.reduce((b, q, i) => b | (q.cont ? 1 << i : 0), 0), this.overtime ? 1 : 0],
+        this.stage, this.postView(), this.posts.reduce((b, q, i) => b | (q.cont ? 1 << i : 0), 0), this.overtime ? 1 : 0, this.ramView()],
       cq: this.cq ? this.cqView() : undefined,
       sb: this.tickN % 30 === 0 ? [...this.players.values()].map((P) => [P.id, P.stats.k, P.stats.d, Math.round(P.stats.wreck), Math.round(P.stats.cap), Math.round(P.stats.mend), P.stats.up]) : undefined,
     };

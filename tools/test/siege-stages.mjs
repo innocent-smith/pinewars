@@ -31,7 +31,7 @@ const had = (name) => events.some((e) => e[0] === name);
 ok('starts on the outposts', g.stage === 1 && g.posts.length === 2, g.stage);
 ok('defenders start on the berm', def.every((P) => near(P, M.spawns.forecourt)), def.map((P) => [P.st.x, P.st.z].map(Math.round)));
 ok('attackers start in camp', atk.every((P) => near(P, M.spawns.attack)));
-ok('snapshot carries stage and outposts', JSON.stringify(g.snapshot().g.slice(6)) === JSON.stringify([1, [0, 0], 0, 0]), g.snapshot().g);
+ok('snapshot carries stage and outposts', JSON.stringify(g.snapshot().g.slice(6)) === JSON.stringify([1, [0, 0], 0, 0, 0]), g.snapshot().g);
 
 run(ROUND.prep + 0.1, park);
 ok('the clock starts at the outposts\' time', g.phase === 'live' && Math.abs(g.phaseT - SIEGE.stage1) < 0.2, g.phaseT);

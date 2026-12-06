@@ -29,6 +29,7 @@ const T = [
   { name: 'fuzz-conquest', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'conquest' }, pass: /finished[\s\S]*books balance\s*$/ },
   // Siege's stages: the outposts, then the fort, with hand-placed creatures.
   { name: 'siege-stages', file: 'tools/test/siege-stages.mjs', noRoot: true, pass: allPass },
+  { name: 'siege-ram', file: 'tools/test/siege-ram.mjs', noRoot: true, pass: allPass },
   // Conquest, played out by bots (seeded, so a failure replays the same way).
   { name: 'conquest-6v6', file: 'tools/test/conquest-sim.mjs', args: ['3', '6', '1'], noRoot: true, pass: allPass },
   { name: 'conquest-2v2', file: 'tools/test/conquest-sim.mjs', args: ['2', '2', '101'], noRoot: true, pass: allPass },

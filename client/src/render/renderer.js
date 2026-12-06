@@ -30,6 +30,7 @@ export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1]
 import { rng } from '../art/rng.js';
 import { buildConquest } from './conquest.js';
 import { buildOutposts } from './outposts.js';
+import { buildRam } from './ram.js';
 
 export class Renderer {
   constructor(canvas, world, quality) {
@@ -317,7 +318,7 @@ export class Renderer {
     if (this.butterflies) { const W = map.water; this.butterflies.floor = W ? (x, z) => Math.max(groundHeight(x, z), W.level + 0.2) : null; this.butterflies.fort = map.mode !== 'conquest'; }
     this.fx.darkAt = null;
     if (map.mode === 'conquest') {
-      this.flags = []; this.pennants = []; this.ring = null; this.capArc = null; this.outposts = null;
+      this.flags = []; this.pennants = []; this.ring = null; this.capArc = null; this.outposts = null; this.ram = null;
       this.cq = buildConquest(this, scene, map, worldMat);
       this.fx.darkAt = (x, z, y) => this.cq.caveAt(x, z, y);
     } else {
@@ -383,6 +384,8 @@ export class Renderer {
       this.capK = -1;
       // The outposts out in the field, and the beacons that are lit when the fort opens.
       this.outposts = map.outposts ? buildOutposts(this, scene, map, worldMat, ringTex) : null;
+      // The battering ram the Lodge's timber makes, once the attackers have it.
+      this.ram = map.ram ? buildRam(this, scene, map, worldMat) : null;
 
       // The attackers' camp: tents around a fire pit.
       const tents = outlinedInstanced(tentGeometry(0), worldMat, 6, 0.0022);
@@ -1134,6 +1137,7 @@ export class Renderer {
     this.flagT = (this.flagT || 0) + dt * (1 + 0.7 * shared.gust.value);
     for (const f of this.flags) f.userData.wave(this.flagT, 1 + shared.gust.value * 1.2);
     if (this.outposts) this.outposts.update(dt, this.t, shared.gust.value, this.flagT);
+    if (this.ram) this.ram.update(dt, this.t, this.flagT, shared.gust.value);
     for (const pn of this.pennants) {
       if (pn.state === 'up') { for (const b of pn.pair) if (b.visible) b.userData.wave(this.flagT * 1.3, 1 + shared.gust.value * 1.2); continue; }
       if (pn.state !== 'falling') continue;

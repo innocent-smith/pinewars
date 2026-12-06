@@ -2,6 +2,7 @@
 // server and every client agree on every piece. Each piece is a breakable axis-aligned box.
 import { rng } from './rng.js';
 import { pineholdGround as groundHeight, pineholdGrade, FORT, BOUNDS, HILL, MUSTER, fortDistance } from './terrain.js';
+import { makeTrack, NOSE as RAM_NOSE } from './ram.js';
 
 // Piece kinds: how they look (client) and how tough they are.
 export const KINDS = {
@@ -22,6 +23,9 @@ export const KINDS = {
   stone: { hp: 600, mat: 'stone' },
   sticks: { hp: 320, mat: 'wood' },   // a section of a beaver's barricade (see BAR in species.js)
 };
+// Pinehold's palisade and gate are built three times as tough as the same logs and doors elsewhere, so a fort is a
+// fort: a blow or two no longer opens it. (Mending keeps pace: see the server's mend.)
+export const FORT_HP = { log: 480, door: 1500 };
 
 export function buildMap() {
   const pieces = [];
@@ -46,19 +50,19 @@ export function buildMap() {
     if (Math.abs(x) < 2.6) continue;
     // In front of the walkways the logs are cut level, so archers can shoot down over them.
     const h = wallH(n++);
-    add('log', x, gy(x, FORT.z1) - 0.25, FORT.z1, LOG, (Math.abs(x) > 6 ? 2.72 + (n % 3) * 0.015 : h) + 0.25, LOG, { wall: true });
+    add('log', x, gy(x, FORT.z1) - 0.25, FORT.z1, LOG, (Math.abs(x) > 6 ? 2.72 + (n % 3) * 0.015 : h) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   // North wall, with an open sally port the defenders use (and bold attackers can flank through).
   for (let x = FORT.x0 + LOG / 2; x < FORT.x1; x += LOG) {
     if (Math.abs(x) < 1.6) continue;
-    add('log', x, gy(x, FORT.z0) - 0.25, FORT.z0, LOG, wallH(n++) + 0.25, LOG, { wall: true });
+    add('log', x, gy(x, FORT.z0) - 0.25, FORT.z0, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   for (let z = FORT.z0 + LOG; z < FORT.z1 - LOG / 2; z += LOG) {
-    add('log', FORT.x0, gy(FORT.x0, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true });
-    add('log', FORT.x1, gy(FORT.x1, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true });
+    add('log', FORT.x0, gy(FORT.x0, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
+    add('log', FORT.x1, gy(FORT.x1, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   // Gate doors.
-  for (const s of [-1, 1]) add('door', s * 1.3, F - 0.05, FORT.z1, 2.6, 3.05, 0.36, { wall: true });
+  for (const s of [-1, 1]) add('door', s * 1.3, F - 0.05, FORT.z1, 2.6, 3.05, 0.36, { wall: true, hp: FORT_HP.door });
 
   // ---- Gate towers (posts, floor, rails, roof) ----
   const tower = (cx, cz) => {
@@ -246,8 +250,11 @@ export function buildMap() {
     if (Math.hypot(x, z - (FORT.z0 - 12)) < 6) return 0.5;
     return 0;
   };
+  // The ram's road, once the Lodge has fallen: from beside the Lodge's woodpile, round onto the road, up the causeway
+  // (over the hay bale at its foot) to the gate, where its head meets the doors.
+  const ram = makeTrack([[-12.5, 21.5], [-6, 21], [-1.5, 18.5], [0, 15.5], [0, FORT.z1 + 0.18 + RAM_NOSE]]);
   return { id: 'pinehold', mode: 'siege', name: 'Pinehold', ground: groundHeight, grade: pineholdGrade, road, water: null,
-    pieces, trees, rocks, decor, spawns, objective, outposts, fort: FORT, bounds: BOUNDS,
+    pieces, trees, rocks, decor, spawns, objective, outposts, ram, fort: FORT, bounds: BOUNDS,
     // Attackers wait inside this ring, marked out with ribbons, until the battle starts.
     pen: { x: 0, z: 54, r: 14 } };
 }
