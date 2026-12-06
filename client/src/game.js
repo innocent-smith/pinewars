@@ -94,7 +94,7 @@ export class ClientGame {
     this.endCamOff();
     // A Conquest battle just mustering: the view glides in over the valley while everyone gets ready.
     this.introCam = this.mode === 'conquest' && msg.phase === 'prep' && this.motion !== 0 ? { t: -0.3, dur: 7.6 } : null;
-    if (this.introCam) { document.body.classList.add('endcam'); this.hud.banner('Brackenford', 'Five banners and three bridges. Hold more banners than they do.', 5200); }
+    if (this.introCam) { document.body.classList.add('endcam'); this.hud.banner('Brackenford', 'Five banners, three bridges, one river.', 5200); }
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();

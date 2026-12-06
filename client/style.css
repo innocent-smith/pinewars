@@ -439,6 +439,9 @@ body.cq .hud-top { display: none; }
 .cqm[data-own="0"] b { background: var(--russet); color: #fde8d2; } .cqm[data-own="1"] b { background: var(--bluebell); color: #e4eef8; }
 .cqm.cont b { animation: cont .5s ease-in-out infinite alternate; }
 .cqm.far { opacity: .8; }
+.cqm em { position: absolute; top: 4px; left: 32px; white-space: nowrap; font-style: normal; font-weight: 800; font-size: 13px; color: #fbf1d8; text-shadow: 0 0 3px var(--ink), 1px 1px 0 var(--ink); opacity: 0; transform: translateX(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.cqm.look em { opacity: 1; transform: none; }
+.cqm.look { opacity: 1; }
 #dead-spawn .spawn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 4px; }
 #dead-spawn button { pointer-events: auto; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px; border: 2px solid var(--ink); border-radius: 8px 12px 9px 11px; background: var(--paper); font-weight: 800; font-size: 15px; }
 #dead-spawn button b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--ink); font-family: var(--display); font-size: 16px; line-height: 1; }

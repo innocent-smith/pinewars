@@ -165,7 +165,8 @@ export class UI {
     }
     // Markers over the banners, where they are on screen.
     const marks = $('#cq-marks');
-    if (marks.children.length !== flags.length) marks.innerHTML = flags.map((f) => `<div class="cqm"><b>${f.id}</b><small></small></div>`).join('');
+    if (marks.children.length !== flags.length) marks.innerHTML = flags.map((f) => `<div class="cqm"><b>${f.id}</b><em>${esc(f.name)}</em><small></small></div>`).join('');
+    const cx = innerWidth / 2, cy = innerHeight / 2;
     (s.marks || []).forEach((m, i) => {
       const el = marks.children[i];
       if (!el) return;
@@ -176,6 +177,8 @@ export class UI {
       if (el.dataset.own !== own) el.dataset.own = own;
       el.classList.toggle('cont', cont);
       el.classList.toggle('far', m.d > 60);
+      // Looked at (near the middle of the view): its name too.
+      el.classList.toggle('look', Math.hypot(m.x - cx, m.y - cy) < Math.min(110, innerWidth * 0.1));
       const sm = el.lastChild; if (sm.textContent !== d) sm.textContent = d;
     });
   }
