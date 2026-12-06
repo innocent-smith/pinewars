@@ -58,8 +58,13 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 - `server/` the Node server: serves `dist/` and runs rooms over WebSockets
 - `shared/` the game rules and maps, used by both: `map.js` Pinehold, `brackenford.js` Brackenford,
   `maps.js` which map each kind of battle uses (every room runs on its own map)
-- `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners); `client/src/minimap.js`
-  the Conquest map in the corner
+- `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners, weirs, and the wildlife:
+  ducks, frogs, fish, bats, the heron); `client/src/minimap.js` the Conquest map in the corner
+- Conquest's opening fly-over (`introCam`) and end-of-battle view over the valley (`endCam`) are in `client/src/game.js`
+- Brackenford pictures from a local server: `node tools/scratch/cq-view.mjs <tag> [quality] [spots] [time of day]`
+  (spots named in the file; `e-*` ones are at eye height), plus `cq-live.mjs` (take a banner, get knocked out, come
+  back), `cq-end.mjs` (a battle's end and results), `cq-intro.mjs`, `cq-bats.mjs`, `cq-ducks.mjs` (`WHAT=frogs|fish`),
+  `cq-rails.mjs`
 - `tools/` build script, network and balance tests (`tools/netsim/`), and view/check scripts (`tools/scratch/`)
 - `npm test` runs the fast rule checks from `tools/netsim/` plus seeded bots-only Conquest battles
   (`tools/test/conquest-sim.mjs`) in about half a minute; `npm test -- conquest` runs only matching ones.
