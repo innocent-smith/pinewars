@@ -1,5 +1,6 @@
 // The match as seen from one player: predicts your own movement, interpolates everyone else,
 // and turns server events into sounds, effects and HUD feedback.
+import * as THREE from 'three';
 import { World } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
@@ -51,6 +52,9 @@ export class ClientGame {
     this.active = false;
     this.lastHurt = 0;
     this.newStat();
+    // Any key or click cuts the opening fly-over short.
+    const skip = () => { if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t; };
+    addEventListener('keydown', skip); addEventListener('mousedown', skip); addEventListener('touchstart', skip, { passive: true });
   }
 
   // A move as the server will run it. Attackers are held at their camp until the battle starts; a move made
@@ -88,6 +92,9 @@ export class ClientGame {
     this.mode = msg.mode || 'siege';
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
     this.endCamOff();
+    // A Conquest battle just mustering: the view glides in over the valley while everyone gets ready.
+    this.introCam = this.mode === 'conquest' && msg.phase === 'prep' && this.motion !== 0 ? { t: -0.3, dur: 7.6 } : null;
+    if (this.introCam) { document.body.classList.add('endcam'); this.hud.banner('Brackenford', 'Five banners and three bridges. Hold more banners than they do.', 5200); }
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
@@ -529,6 +536,7 @@ export class ClientGame {
       case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {
+        if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t;
         play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
         if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
@@ -725,7 +733,11 @@ export class ClientGame {
       if (ev.jumped) play(ev.jumped === 2 ? 'boing' : 'jump');
       if (ev.leapt) play('jump', null, 0.8, 0.8);
       // Knees: a push as you leave the ground, and they give as you land, the more the harder.
-      if (ev.landed) { play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
+      if (ev.landed) {
+        const W = this.world.map.water, P = this.pred;
+        // (Into the shallows it's a splash.)
+        if (W && groundHeight(P.x, P.z) < W.level + 0.02 && P.y < W.level + 0.3) { play('splash', null, Math.min(0.8, 0.3 - wasVy * 0.04), 1.4); for (let i = 0; i < 6; i++) { const ang = (i / 6) * 6.28; fx.puff(P.x + Math.cos(ang) * 0.35, W.level + 0.08, P.z + Math.sin(ang) * 0.35, { size: 0.18, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.9, vz: Math.sin(ang) * 0.9, drag: 2.5 }); } }
+        else play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
       if (ev.jumped || ev.leapt) this.dip.v += 0.45;
       if (ev.ability) this.r.viewmodel.gesture(ev.ability, this.r.t);
       if (ev.ability === 'howl') this.kickBy(0.03, 0, -2);
@@ -748,7 +760,7 @@ export class ClientGame {
     this.drawOthers();
     this.placeCamera(dt);
     this.updateHud();
-    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25 && !this.endCam?.from;
+    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25 && !this.endCam?.from && !this.introCam;
     if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
     if (this.pred) {
       this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
@@ -913,6 +925,31 @@ export class ClientGame {
       cam.lookAt(lerp(E.look.x, 0, u), lerp(E.look.y, -3, u), lerp(E.look.z, 0, u));
       cam.fov = lerp(E.fov, 58, u); cam.updateProjectionMatrix();
       setListener(cam.position.x, cam.position.y, cam.position.z, a);
+    }
+    // The opening fly-over: in from upstream, high over the river, past the mill, down behind your camp and into
+    // your own eyes. (Laid out for the south camp, and turned round for the north.)
+    const I = this.introCam;
+    // (Its clock runs by frames, not by the wall, so a stall as the scene first draws doesn't eat into it.)
+    if (I) I.t += Math.min(dt, 1 / 24);
+    if (I && I.t > 0) {
+      const t = I.t;
+      const end = I.skip != null ? Math.min(I.dur, Math.max(0, I.skip) + 0.8) : I.dur;
+      if (t >= end) { this.introCam = null; document.body.classList.remove('endcam'); }
+      else {
+        if (!I.path) {
+          const sg = this.myTeam() === 1 ? -1 : 1, V = (x, y, z) => new THREE.Vector3(x * sg, y, z * sg);
+          I.path = new THREE.CatmullRomCurve3([V(-78, 28, -22), V(-50, 20, 8), V(-16, 13, 32), V(6, 7, 74)]);
+          I.look = new THREE.CatmullRomCurve3([V(0, 0, 0), V(-22, 0, 2), V(0, 0, 10), V(0, 1, 30)]);
+        }
+        cam.updateMatrixWorld();
+        const me = cam.position.clone(), meLook = me.clone().addScaledVector(cam.getWorldDirection(new THREE.Vector3()), 10);
+        const u0 = Math.min(1, t / (I.dur - 1.4)), u = u0 * u0 * (3 - 2 * u0);
+        const k0 = Math.max(0, Math.min(1, (t - (end - 1.7)) / 1.7)), k = k0 * k0 * (3 - 2 * k0);
+        const p = I.path.getPointAt(u), l = I.look.getPointAt(u);
+        cam.position.set(lerp(p.x, me.x, k), lerp(p.y, me.y, k), lerp(p.z, me.z, k));
+        cam.lookAt(lerp(l.x, meLook.x, k), lerp(l.y, meLook.y, k), lerp(l.z, meLook.z, k));
+        if (k >= 0.999) document.body.classList.remove('endcam');
+      }
     }
   }
 

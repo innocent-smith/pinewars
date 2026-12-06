@@ -705,7 +705,18 @@ export class Renderer {
     if (s.blocking && !a.wasBlocking && this.camera.position.distanceTo(a.group.position) < 12) play('guardUp', [s.x, s.y + 1, s.z], 0.8, a.sp === 'hare' ? 1.5 : a.sp === 'badger' ? 0.8 : 1);
     a.wasBlocking = s.blocking;
     // Landing: a squash and a little dust.
-    if (a.air && !s.air && s.alive && !down) { a.landAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('land', [s.x, s.y, s.z], 0.5 * (STEP_FEEL[a.sp] || [1])[0], (STEP_FEEL[a.sp] || [1, 1])[1]); this.fx.puff(s.x, s.y + 0.1, s.z, { size: 0.35, grow: 1.1, life: 0.45, vy: 0.3 }); }
+    if (a.air && !s.air && s.alive && !down) {
+      a.landAt = this.t;
+      const W = this.world.map.water, near = this.camera.position.distanceTo(a.group.position) < 16;
+      // Into the shallows: a splash, not dust.
+      if (W && groundHeight(s.x, s.z) < W.level + 0.02 && s.y < W.level + 0.3) {
+        if (near) play('splash', [s.x, W.level, s.z], 0.45, 1.5);
+        for (let i = 0; i < 5; i++) { const ang = (i / 5) * 6.28; this.fx.puff(s.x + Math.cos(ang) * 0.3, W.level + 0.08, s.z + Math.sin(ang) * 0.3, { size: 0.16, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.8, vz: Math.sin(ang) * 0.8, drag: 2.5 }); }
+      } else {
+        if (near) play('land', [s.x, s.y, s.z], 0.5 * (STEP_FEEL[a.sp] || [1])[0], (STEP_FEEL[a.sp] || [1, 1])[1]);
+        this.fx.puff(s.x, s.y + 0.1, s.z, { size: 0.35, grow: 1.1, life: 0.45, vy: 0.3 });
+      }
+    }
     a.air = s.air;
     if (a.prevDraw > 0 && s.draw === 0 && !s.kicking) a.relAt = this.t;
     a.prevDraw = s.draw;
