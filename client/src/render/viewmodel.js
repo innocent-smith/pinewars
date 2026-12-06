@@ -152,6 +152,8 @@ const GEST = {
   dash: { time: 0.42, keys: [[0.07, K(V(0.42, -0.27, -0.52), V(0.86, 0.42, 0.3), 1), K(V(-0.42, -0.27, -0.52), V(-0.86, 0.42, 0.3), 1)], [0.2, K(V(0.46, -0.31, -0.5), V(0.9, 0.3, 0.35), 1), K(V(-0.46, -0.31, -0.5), V(-0.9, 0.3, 0.35), 1)]] },
   keg: { time: 0.6, keys: [[0.07, K(V(0.36, -0.4, -0.5), V(0.1, 0.9, -0.3)), K(V(-0.2, 0.08, -0.48), V(0, 1, 0.4))], [0.17, K(V(0.4, -0.44, -0.46), V(0.15, 0.9, -0.2)), K(V(0.0, -0.14, -0.84), V(0.3, 0.6, -0.6))], [0.3, K(V(0.38, -0.42, -0.48), V(0.1, 0.9, -0.3)), K(V(0.06, -0.42, -0.68), V(0.6, 0.3, -0.6))]] },
   smoke: { time: 0.5, keys: [[0.08, K(V(0.24, 0.05, -0.5), UP.clone()), null], [0.18, K(V(0.14, -0.5, -0.66), UP.clone()), null], [0.3, K(V(0.16, -0.56, -0.6), UP.clone()), null]] },
+  // A barricade: the crossbow swung down out of the way and the free paw shoving the bundles up out of the ground ahead.
+  barricade: { time: 0.75, keys: [[0.1, [V(0.2, -0.38, -0.36), V(0.05, -0.62, -0.78).normalize(), 1, V(0, 0.78, -0.62)], K(V(-0.12, -0.3, -0.5), V(0.1, 1, -0.3))], [0.22, [V(0.22, -0.4, -0.34), V(0.05, -0.65, -0.76).normalize(), 1, V(0, 0.76, -0.65)], K(V(-0.04, -0.44, -0.72), V(0, -0.2, -1))], [0.42, [V(0.21, -0.39, -0.36), V(0.05, -0.62, -0.78).normalize(), 1, V(0, 0.78, -0.62)], K(V(-0.05, -0.4, -0.7), V(0, -0.1, -1))]] },
 };
 // Getting a friend up: the weapon's put away, the right paw reaches down to them and hauls, over and over, and the left
 // keeps out of the way (or, with nothing in it, hauls too).
@@ -398,7 +400,8 @@ export class Viewmodel {
     if (chk > 0 && this.cheer > 0) {
       r = blendKey(r, K(V(0.3, 0.1 + Math.sin(t * 7) * 0.035, -0.58), V(-0.15, 1, -0.25)), chk);
     }
-    { const g = this.gest && this.gestureAt(t, p.swing >= 0 || p.blocking || p.lungeC >= 0 || p.build >= 0 || p.stunT > 0, [r, l]); if (g) { r = blendKey(r, g[0], g[2]); l = blendKey(l, g[1], g[2]); } }
+    let gestOff = 0; // (a gesture that takes the left paw off the crossbow)
+    { const g = this.gest && this.gestureAt(t, p.swing >= 0 || p.blocking || p.lungeC >= 0 || p.build >= 0 || p.stunT > 0, [r, l]); if (g && this.gest === 'barricade') gestOff = g[2] * Math.min(1, (t - this.gestAt) / 0.08) * Math.min(1, (GEST.barricade.time - (t - this.gestAt)) / 0.2); if (g) { r = blendKey(r, g[0], g[2]); l = blendKey(l, g[1], g[2]); } }
     // (The helping eases in and out; a pull every second or so, slow back and quick to reach again.)
     this.helpK = ease(this.helpK || 0, !!p.help, 6);
     if (this.helpK > 0) {
@@ -444,7 +447,7 @@ export class Viewmodel {
       wp.getWorldQuaternion(_q);
       c.armR.updateMatrixWorld(true);
       const dir = V(0, 0, 1).applyQuaternion(wp.getWorldQuaternion(_q)), hold = [rr[0].clone().addScaledVector(dir, -F.haft), dir.clone(), 1];
-      const off = Math.max(mk, easeInOut(this.helpK), loadOff); this.place(c.armL, shL, off > 0 ? blendKey(hold, ll, off) : hold, c.reach);
+      const off = Math.max(mk, easeInOut(this.helpK), loadOff, gestOff); this.place(c.armL, shL, off > 0 ? blendKey(hold, ll, off) : hold, c.reach);
     } else this.place(c.armL, shL, ll, c.reach);
     this.holdMallet(mk, rr);
 
