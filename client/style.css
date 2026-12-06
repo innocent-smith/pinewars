@@ -340,6 +340,7 @@ body[data-screen="lobby"] #view, body[data-screen="title"] #view { filter: satur
 #clickplay p { font: 800 34px var(--display); color: #fbf1d8; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 2px 3px 0 rgba(42,29,21,.6); margin: 0; }
 .keys-hint { font-weight: 500; color: var(--ink-soft); }
 body.touch .keys-hint { display: none; }
+body:not(.pad) .pad-hint, body.pad .kbm-hint { display: none; }
 
 /* Badly hurt: the screen edges pulse red. */
 body.lowhp #hurt { animation: lowhp 0.95s ease-in-out infinite; }

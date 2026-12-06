@@ -200,7 +200,7 @@ export class UI {
     for (const b of row.children) { const i = +b.dataset.i; b.setAttribute('aria-pressed', String(want === i)); b.disabled = i >= 0 && !ok[i]; }
     this.spawnOk = ok;
   }
-  // Q and E step through where to come back.
+  // Q and E (LB and RB on a controller) step through where to come back.
   cycleSpawn(dir, current) {
     const ok = this.spawnOk || [], list = [-1, ...ok.map((o, i) => (o ? i : null)).filter((i) => i != null)];
     const at = Math.max(0, list.indexOf(current));
@@ -363,6 +363,7 @@ export class UI {
     $('#hud-ab-key').textContent = mode === 'pad' ? 'X' : 'E';
     $('#down-key').textContent = mode === 'pad' ? 'A' : 'Space';
     document.body.classList.toggle('touch', mode === 'touch');
+    document.body.classList.toggle('pad', mode === 'pad');
     $('#touch').hidden = mode !== 'touch';
   }
 
