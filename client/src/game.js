@@ -176,6 +176,11 @@ export class ClientGame {
       this.hud.fadeIn();
       this.r.setViewmodel(me.species, this.myTeam());
       this.hud.spawned(me.species, this.myTeam());
+      // Come back at a banner: a swirl of leaves where you appear, and a bright note.
+      if (this.mode === 'conquest') {
+        const f = this.world.map.flags.find((q) => Math.hypot(q.x - me.x, q.z - me.z) < q.r + 3);
+        if (f) { fx.leafBurst(me.x, me.y + 1.2, me.z, 18); play('ribbon', null, 0.5, 1.2); }
+      }
       // The first Conquest battle on this device: a word on how it works.
       // (Joining a battle already under way, there's no opening title to wait for.)
       if (this.mode === 'conquest' && this.g?.[2] === 'live') this.cqTip(1500);

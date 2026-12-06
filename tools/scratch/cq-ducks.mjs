@@ -16,7 +16,7 @@ await p.click('#btn-quick'); await p.click('#mu-mode button[data-mode="conquest"
 await p.waitForFunction(() => window.__pw.game.active && window.__pw.world.map.id === 'brackenford', null, { timeout: 120000 });
 await p.evaluate((what) => {
   const r = window.__pw.renderer;
-  window.__who = () => (what === 'frogs' ? r.cq.frogs.find((f) => f.state === 'sit') && { x: r.cq.frogs[3].x, z: r.cq.frogs[3].z, g: { visible: true } } : { x: r.cq.ducks[0].x, z: r.cq.ducks[0].z, g: r.cq.ducks[0].g });
+  window.__who = () => (what === 'fish' ? (() => { const f = r.cq.shoal.fish.find((q) => q.live); return f ? { x: f.x, z: f.z, g: { visible: true } } : { x: 0, z: 0, g: { visible: false } }; })() : what === 'frogs' ? r.cq.frogs.find((f) => f.state === 'sit') && { x: r.cq.frogs[3].x, z: r.cq.frogs[3].z, g: { visible: true } } : { x: r.cq.ducks[0].x, z: r.cq.ducks[0].z, g: r.cq.ducks[0].g });
   document.querySelectorAll('#hud').forEach((e) => { e.style.visibility = 'hidden'; });
   // A camera that hangs back from the ducks at a set distance, on the bank side.
   window.__cam = { d: 9, fixed: null };

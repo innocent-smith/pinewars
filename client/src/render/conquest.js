@@ -933,6 +933,20 @@ export function buildConquest(r, scene, map, worldMat) {
       painted(new THREE.ConeGeometry(0.09, 0.14, 4), '#7f9294', trs(0, 0, -0.28, -Math.PI / 2, 0, 0, 1, 1, 0.35)),
     ].map((q) => (q.index ? q.toNonIndexed() : q)));
     out.fish = { mesh: outlined(fishGeo, worldMat, 0.002), t: -1, next: 3 };
+    // Fish under the surface: dark shapes gliding in the shallows near you, darting off when anyone comes close.
+    {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+      const x = c.getContext('2d'); x.filter = 'blur(2px)'; x.fillStyle = '#000';
+      x.beginPath(); x.ellipse(32, 52, 13, 34, 0, 0, 7); x.fill();
+      x.beginPath(); x.moveTo(32, 80); x.lineTo(18, 116); x.lineTo(32, 104); x.lineTo(46, 116); x.closePath(); x.fill();
+      const tex = new THREE.CanvasTexture(c);
+      const g = new THREE.PlaneGeometry(0.32, 0.64); g.rotateX(-Math.PI / 2);
+      const n = 7, im = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ map: tex, color: '#10303a', transparent: true, opacity: 0.38, depthWrite: false, fog: true }), n);
+      im.renderOrder = 3; im.frustumCulled = false;
+      for (let i = 0; i < n; i++) im.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+      scene.add(im);
+      out.shoal = { im, fish: Array.from({ length: n }, (_, i) => ({ live: false, x: 0, z: 0, yaw: 0, sp: 0.4, dart: 0, ph: i * 1.3, s: 1.0 + Math.random() * 0.7 })) };
+    }
     out.fish.mesh.visible = false; scene.add(out.fish.mesh);
     // A grey heron: stands in the shallows, pecks now and then, and flaps off along the river when anyone comes near.
     {
@@ -1084,6 +1098,34 @@ export function buildConquest(r, scene, map, worldMat) {
           F.mesh.rotation.set(-Math.cos(u * Math.PI) * 1.1, F.dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0, 'YXZ');
         }
       }
+    }
+    // The fish in the shallows.
+    if (out.shoal) {
+      const S = out.shoal, near = (x, z) => { let d = Math.hypot(x - c.x, z - c.z); for (const a of r.avatars.values()) if (a.group.visible) d = Math.min(d, Math.hypot(a.group.position.x - x, a.group.position.z - z)); return d; };
+      const depth = (x, z) => L - groundHeight(x, z);
+      S.fish.forEach((f, i) => {
+        if (!f.live || Math.hypot(f.x - c.x, f.z - c.z) > 30) {
+          f.live = false;
+          for (let k = 0; k < 6; k++) {
+            const x = c.x + (Math.random() - 0.5) * 36, sd = Math.random() < 0.5 ? -1 : 1, v = sd * (R.halfW(x) - 0.6 - Math.random() * 2.2), z = R.zAt(x, v), d = depth(x, z);
+            if (d < 0.35 || d > 1.8 || Math.hypot(x - c.x, z - c.z) < 5) continue;
+            Object.assign(f, { live: true, x, z, yaw: Math.random() * 6.28, dart: 0 }); break;
+          }
+          if (!f.live) { S.im.setMatrixAt(i, ZERO); return; }
+        }
+        if (f.dart <= 0 && near(f.x, f.z) < 3.2) { f.dart = 0.8; f.yaw += Math.PI * (0.6 + Math.random() * 0.8); }
+        f.dart -= dt;
+        const sp = f.dart > 0 ? 3.2 : 0.35 + 0.15 * Math.sin(t * 0.7 + f.ph);
+        f.yaw += (f.dart > 0 ? 0 : Math.sin(t * 0.5 + f.ph * 2) * 0.6) * dt;
+        let nx = f.x + Math.sin(f.yaw) * sp * dt, nz = f.z + Math.cos(f.yaw) * sp * dt;
+        // (Keep to water of the right depth: turn back from the bank or the deep.)
+        const d = depth(nx, nz);
+        if (d < 0.3 || d > 2) { f.yaw += Math.PI * 0.7; nx = f.x; nz = f.z; }
+        f.x = nx; f.z = nz;
+        const wig = Math.sin(t * (f.dart > 0 ? 18 : 6) + f.ph) * 0.18;
+        S.im.setMatrixAt(i, trs(f.x, L + 0.006, f.z, 0, f.yaw + Math.PI + wig, 0, f.s, 1, f.s)); // (the picture's head is at its far end)
+      });
+      S.im.instanceMatrix.needsUpdate = true;
     }
     // The heron.
     {
