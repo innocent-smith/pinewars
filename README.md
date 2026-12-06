@@ -26,8 +26,8 @@ Play it at **https://pinewars.jrheaton.com** (no login; make a room and send the
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.
-- **Left click**: attack (hold to lunge). **Right click**: block.
-- **Space**: jump. **E** (or Q, Shift): your creature's skill.
+- **Left click**: attack (hold to lunge). **Right click** or **Q** (hold): block.
+- **Space**: jump. **E** (or Shift): your creature's skill.
 - **F**: build or mend. **B**: switch creature or side.
 - **Tab**: scoreboard. **Esc**: pause.
 - Conquest, when knocked out: **Q** and **E** choose where to come back (your camp or a banner you hold).

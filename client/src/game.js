@@ -755,7 +755,7 @@ export class ClientGame {
     let steps = 0;
     while (this.acc >= SIM_DT && steps < 5) {
       this.acc -= SIM_DT; steps++;
-      if (!this.pred) { this.input.abTaps = 0; continue; } // (Q and E choose where to come back while you're out)
+      if (!this.pred) { this.input.abTaps = 0; continue; } // (while you're out, E steps through where to come back, not the skill)
       const c = [++this.seq, +inp.mx.toFixed(3), +inp.mz.toFixed(3), +this.yaw.toFixed(4), +this.pitch.toFixed(4), b | (this.input.abilityStep() ? BTN.ability : 0), this.spawnN];
       this.prev = { x: this.pred.x, y: this.pred.y, z: this.pred.z };
       const wasDraw = this.pred.draw, wasLunge = this.pred.lungeC, wasNock = this.pred.nockT, wasVy = this.pred.vy;

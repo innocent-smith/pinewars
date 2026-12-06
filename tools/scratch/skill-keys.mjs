@@ -22,6 +22,6 @@ await p.keyboard.down('KeyE'); await p.waitForTimeout(10); await p.keyboard.up('
 await p.waitForTimeout(1500);
 console.log('after a quick E with Shift held', await uses());
 await p.keyboard.up('ShiftLeft');
-await p.keyboard.press('KeyQ'); await p.waitForTimeout(1500);
-console.log('after Q', await uses());
+await p.keyboard.press('KeyE'); await p.waitForTimeout(1500); // (Q blocks now, so it's no longer a skill key)
+console.log('after another E', await uses());
 await b.close(); srv.kill('SIGTERM'); setTimeout(() => process.exit(0), 300);
