@@ -577,6 +577,7 @@ export function buildConquest(r, scene, map, worldMat) {
         g.userData.always = false; g.visible = false;
       }
     }
+    const pools = [];
     const capGeo = mergeGeometries([new THREE.SphereGeometry(0.09, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.1, 0), new THREE.CylinderGeometry(0.02, 0.025, 0.1, 5).translate(0, 0.05, 0)].map((q) => (q.index ? q.toNonIndexed() : q)));
     const caps = [];
     for (const cave of map.caves) {
@@ -589,7 +590,7 @@ export function buildConquest(r, scene, map, worldMat) {
         for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
           if (!solid.has(`${Math.round(p.x + dx)},${Math.round(p.z + dz)}`)) continue;
           // A lantern by every few stretches of wall, set back against the rock.
-          if ((n++ % 8) === 0) lantern(p.x + dx * 0.33, p.z + dz * 0.33, cave.floor, Math.atan2(-dx, -dz) - Math.PI / 2);
+          if ((n++ % 8) === 0) { const g = lantern(p.x + dx * 0.33, p.z + dz * 0.33, cave.floor, Math.atan2(-dx, -dz) - Math.PI / 2); pools.push([g.position.x, g.position.z]); }
           for (let k = 0; k < 3; k++) if (RR() < 0.55) caps.push([p.x + dx * 0.36 + (RR() - 0.5) * (dz ? 1.6 : 0.2), cave.floor + 0.02, p.z + dz * 0.36 + (RR() - 0.5) * (dx ? 1.6 : 0.2), 0.7 + RR() * 0.9]);
         }
       }
@@ -634,6 +635,17 @@ export function buildConquest(r, scene, map, worldMat) {
       out.glowMat = gm;
     }
     if (lanternParts.length) scene.add(outlined(mergeGeometries(lanternParts, false), worldMat, 0.002));
+    // A warm pool of light on the floor under each cave lantern (all one mesh).
+    if (pools.length) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+      g.addColorStop(0, 'rgba(255,190,110,0.9)'); g.addColorStop(0.5, 'rgba(255,170,90,0.35)'); g.addColorStop(1, 'rgba(255,160,80,0)');
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      const geo = mergeGeometries(pools.map(([px, pz]) => new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI / 2).translate(px, groundHeight(px, pz) + 0.03, pz)));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.32, fog: true, polygonOffset: true, polygonOffsetFactor: -2 }));
+      scene.add(m);
+    }
   }
 
   // ---------------- banners ----------------
