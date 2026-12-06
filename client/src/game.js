@@ -332,9 +332,10 @@ export class ClientGame {
   // A crossbow's bundle let go from the eye at (x, y, z), shot number n: each stick goes the way the server judged it,
   // drawn from `from` (the crossbow's nose) to where it meets a wall, the ground or someone, or drops at its range.
   spraySticks(x, y, z, yaw, pitch, n, shooter, from) {
-    const w = SPECIES.beaver.weapon, ways = [], bodies = [];
-    for (const [id, a] of this.r.avatars) if (id !== shooter && a.group.visible) bodies.push(a.group.position);
-    if (shooter !== this.me && this.pred && !this.pred.down) bodies.push({ x: this.pred.x, y: this.pred.y, z: this.pred.z });
+    // (Sticks pass friends by, as on the server: only the other side's bodies stop them.)
+    const w = SPECIES.beaver.weapon, ways = [], bodies = [], row = this.snaps.at(-1)?.players.get(shooter), side = shooter === this.me ? this.myTeam() : row ? row[11] : -1;
+    for (const [id, a] of this.r.avatars) if (id !== shooter && a.group.visible && a.team !== side) bodies.push(a.group.position);
+    if (shooter !== this.me && this.pred && !this.pred.down && this.myTeam() !== side) bodies.push({ x: this.pred.x, y: this.pred.y, z: this.pred.z });
     let near = null;
     for (const [oy, op] of sprayOf(n, w)) {
       const yw = yaw + oy, pt = Math.max(-1.5, Math.min(1.5, pitch + op)), cp = Math.cos(pt);

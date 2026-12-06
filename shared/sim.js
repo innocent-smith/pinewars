@@ -64,7 +64,7 @@ export function dropAll(p) {
 //        pen { x, z, r } (attackers are held inside it until the battle starts), out { x, z, r } (kept out of it),
 //        defend (may mend walls),
 //        help (id of a fallen friend in reach, or 0) }
-// Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), shot (a crossbow's, its number), nocked, ability, bar (where a barricade goes),
+// Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), shot (a crossbow loosed; swingN numbers it), nocked, ability, bar (where a barricade goes),
 //   noRoom (a barricade with nowhere to stand), jumped, landed, quit, kicked (begun), kick (lands), crash (pieces a charge ran into) }
 export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   const sp = SPECIES[p.species];
