@@ -1495,6 +1495,19 @@ export function buildConquest(r, scene, map, worldMat) {
       setRiver(Math.max(0, 1 - Math.max(0, edge) / 26) * (c.y > L - 0.5 ? 1 : 0.3));
     }
     out.water.material.uniforms.uTime.value = t;
+    // A storm over the valley when it rains: now and then the sky flashes white, twice, and the thunder follows.
+    if (r.weather === 'drizzle') {
+      if ((out.boltT = (out.boltT ?? 12 + Math.random() * 15) - dt) <= 0) {
+        out.boltT = 22 + Math.random() * 25;
+        const c = r.camera.position, under = out.caveAt(c.x, c.z, c.y), k = (1 - under * 0.8) * (0.7 + Math.random() * 0.3);
+        let el = document.getElementById('pw-flash');
+        if (!el) { el = document.createElement('div'); el.id = 'pw-flash'; el.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:#eef0ff;opacity:0;mix-blend-mode:screen'; r.renderer.domElement.after(el); }
+        el.animate([{ opacity: 0 }, { opacity: 0.55 * k, offset: 0.06 }, { opacity: 0.08 * k, offset: 0.22 }, { opacity: 0.4 * k, offset: 0.34 }, { opacity: 0 }], { duration: 650, easing: 'ease-out' });
+        // (Near or far: sometimes a crack right overhead, mostly a roll from down the valley.)
+        const close = Math.random() < 0.3;
+        setTimeout(() => { if (r.weather === 'drizzle') play('thunder', null, (close ? 0.9 : 0.55) * (1 - under * 0.4), close ? 1.2 : 0.9); }, close ? 350 : 1200 + Math.random() * 2000);
+      }
+    }
     // Steam off the camp pots.
     for (const q of out.pots || []) if ((q[3] = (q[3] ?? 0) - dt) <= 0) { q[3] = 0.35 + Math.random() * 0.3; const c = r.camera.position; if (Math.hypot(c.x - q[0], c.z - q[2]) < 40) r.fx.puff(q[0] + (Math.random() - 0.5) * 0.15, q[1], q[2] + (Math.random() - 0.5) * 0.15, { vy: 0.5, vx: 0.15, vz: 0, size: 0.12, grow: 2.2, life: 1.6, drag: 0.5 }); }
     // The white water over the weirs: churning, spray, and its rush when you're near.

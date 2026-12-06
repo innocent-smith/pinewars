@@ -207,6 +207,14 @@ const SOUNDS = {
   },
   // Iron pauldrons and buckles clinking on a footfall.
   jingle(d, t, r) { tone(d, t, 0.09, 2900 * r, 2750 * r, 'sine', 0.07, 0.002); tone(d, t + 0.014, 0.06, 4150 * r, 4000 * r, 'sine', 0.045, 0.002); noise(d, t, 0.03, 6200, 5000, 4, 'bandpass', 0.05, 0.002); },
+  // Thunder rolling down the valley: a crack (when it's close), then a long low rumble that swells and dies away.
+  thunder(d, t, r) {
+    const near = r > 1;
+    if (near) { noise(d, t, 0.35, 2600, 500, 0.6, 'lowpass', 0.5, 0.004); for (let i = 0; i < 6; i++) noise(d, t + Math.random() * 0.25, 0.05, 1800 + Math.random() * 2000, 700, 2, 'bandpass', 0.18); }
+    noise(d, t + (near ? 0.1 : 0), 3.2, 320, 45, 0.7, 'lowpass', 0.85, 0.35);
+    tone(d, t + 0.2, 2.6, 46, 30, 'sine', 0.4, 0.4);
+    for (let i = 0; i < 5; i++) noise(d, t + 0.4 + Math.random() * 2, 0.6 + Math.random() * 0.6, 260, 60, 0.8, 'lowpass', 0.25 + Math.random() * 0.2, 0.15);
+  },
   croak(d, t, r) { for (const k of [0, 0.1, 0.19]) { tone(d, t + k, 0.07, 230 * r, 170 * r, 'square', 0.035, 0.006); noise(d, t + k, 0.06, 820 * r, 560 * r, 6, 'bandpass', 0.14, 0.006); } },
   quack(d, t, r) { for (const k of [0, 0.15]) { tone(d, t + k, 0.11, 360 * r, 250 * r, 'sawtooth', 0.09, 0.008); noise(d, t + k, 0.1, 1150 * r, 900 * r, 4, 'bandpass', 0.22, 0.008); } },
   squeak(d, t, r) { for (let i = 0; i < 5; i++) { const k = t + i * 0.06 + Math.random() * 0.05; tone(d, k, 0.035, (3600 + Math.random() * 1400) * r, 2900 * r, 'sine', 0.07, 0.002); } },
@@ -343,9 +351,9 @@ export function play(name, pos = null, gain = 1, rate = null) {
   if (DUCK[name] && gain > 0.6) duck(DUCK[name], pos);
 }
 // How much room there is round a sound, where that isn't the usual: big things fill the valley, small ones stay close.
-const WET = { boom: 0.7, collapse: 0.5, howl: 0.6, horn: 0.5, alarm: 0.5, drum: 0.4, knockHeavy: 0.35, crack: 0.35, step: 0.08, stepGrass: 0.08, stepWood: 0.14, stepWet: 0.08, jingle: 0.1, land: 0.12, nock: 0.1, arrowOut: 0.1, creak: 0.12, drag: 0.06, crackle: 0.1 };
+const WET = { thunder: 0.8, boom: 0.7, collapse: 0.5, howl: 0.6, horn: 0.5, alarm: 0.5, drum: 0.4, knockHeavy: 0.35, crack: 0.35, step: 0.08, stepGrass: 0.08, stepWood: 0.14, stepWet: 0.08, jingle: 0.1, land: 0.12, nock: 0.1, arrowOut: 0.1, creak: 0.12, drag: 0.06, crackle: 0.1 };
 // A great noise leaves the birds and the wind, for a moment, unheard.
-const DUCK = { boom: 0.25, collapse: 0.45, horn: 0.5, fanfare: 0.4 };
+const DUCK = { thunder: 0.6, boom: 0.25, collapse: 0.45, horn: 0.5, fanfare: 0.4 };
 function duck(to, pos) {
   const near = pos ? Math.max(0, 1 - Math.hypot(pos[0] - L.x, pos[1] - L.y, pos[2] - L.z) / 45) : 1, t = ctx.currentTime;
   if (near < 0.1) return;
