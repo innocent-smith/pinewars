@@ -87,6 +87,7 @@ export class ClientGame {
   init(msg) {
     this.mode = msg.mode || 'siege';
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
+    this.endCamOff();
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
@@ -112,7 +113,12 @@ export class ClientGame {
     this.active = true;
   }
 
-  stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
+  endCamOff() {
+    const E = this.endCam;
+    if (E?.fog) { this.r.scene.fog.near = E.fog[0]; this.r.scene.fog.far = E.fog[1]; }
+    this.endCam = null; document.body.classList.remove('endcam');
+  }
+  stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.endCamOff(); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
 
   // ---------- network in ----------
   onSnapshot(s) {
@@ -164,7 +170,8 @@ export class ClientGame {
       this.r.setViewmodel(me.species, this.myTeam());
       this.hud.spawned(me.species, this.myTeam());
       // The first Conquest battle on this device: a word on how it works.
-      if (this.mode === 'conquest') { let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {} if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it. Hold more banners than they do to drain their tickets. Knocked out, pick where to come back.', 7000), 6500); }
+      // (Joining a battle already under way, there's no opening title to wait for.)
+      if (this.mode === 'conquest' && this.g?.[2] === 'live') this.cqTip(1500);
       play('spawn', null, 0.7);
       return;
     }
@@ -523,7 +530,7 @@ export class ClientGame {
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {
         play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
-        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); break; }
+        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
       } break;
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
@@ -533,6 +540,9 @@ export class ClientGame {
           this.hud.cqOver(w, this);
           play(w === -1 ? 'cheer' : w === mine ? 'cheer' : 'lose', null, 0.9);
           if (w >= 0) { this.r.cheer = { team: w, at: this.r.t }; this.roar((a) => a.team === w, 0.15, 2.4); }
+          // The winners' banners burst with leaves, and after a moment the view rises to take in the valley.
+          if (w >= 0) this.world.map.flags.forEach((m, i) => { if (this.cqv?.[2 + i * 4] === w) setTimeout(() => fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 45), 300 + i * 260); });
+          this.endCam = { at: performance.now() + 2600 };
           break;
         }
         this.hud.roundOver(e[1], e[2], this);
@@ -549,6 +559,12 @@ export class ClientGame {
   }
 
   // A banner changing hands: taken by a side (own 0 or 1), or pulled back to nobody's (-1).
+  // The first Conquest battle on this device: a word on how it works, once the opening title has gone.
+  cqTip(ms) {
+    let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {}
+    if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it: more of you take it faster. Knocked out, pick where to come back.', 7000), ms);
+  }
+
   flagEvent(i, own, was) {
     const m = this.world.map.flags && this.world.map.flags[i];
     if (!m) return;
@@ -732,7 +748,7 @@ export class ClientGame {
     this.drawOthers();
     this.placeCamera(dt);
     this.updateHud();
-    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25;
+    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25 && !this.endCam?.from;
     if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
     if (this.pred) {
       this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
@@ -877,6 +893,26 @@ export class ClientGame {
       this.deathLook.x += (tx2 - this.deathLook.x) * lk; this.deathLook.y += (ty2 - this.deathLook.y) * lk; this.deathLook.z += (tz2 - this.deathLook.z) * lk;
       cam.lookAt(this.deathLook.x, this.deathLook.y, this.deathLook.z);
       setListener(cam.position.x, cam.position.y, cam.position.z, d.yaw);
+    }
+    // A Conquest battle over: the view lifts off your shoulders and turns slowly over the valley until the results.
+    const E = this.endCam;
+    if (E && performance.now() > E.at) {
+      const t = (performance.now() - E.at) / 1000;
+      if (!E.from) {
+        E.from = cam.position.clone();
+        const f = cam.getWorldDirection(cam.position.clone());
+        E.look = E.from.clone().addScaledVector(f, 8); E.a0 = Math.atan2(E.from.x, E.from.z); E.fov = cam.fov;
+        const F = this.r.scene.fog; E.fog = [F.near, F.far];
+        document.body.classList.add('endcam');
+      }
+      const u0 = Math.min(1, t / 5), u = u0 * u0 * (3 - 2 * u0), a = E.a0 + t * 0.045, R = 54, H = 25;
+      // (Thinner haze from up here, so the far bank isn't lost.)
+      this.r.scene.fog.near = E.fog[0] + 25 * u; this.r.scene.fog.far = E.fog[1] + 45 * u;
+      cam.position.set(lerp(E.from.x, Math.sin(a) * R, u), lerp(E.from.y, H, u), lerp(E.from.z, Math.cos(a) * R, u));
+      cam.up.set(0, 1, 0);
+      cam.lookAt(lerp(E.look.x, 0, u), lerp(E.look.y, -3, u), lerp(E.look.z, 0, u));
+      cam.fov = lerp(E.fov, 58, u); cam.updateProjectionMatrix();
+      setListener(cam.position.x, cam.position.y, cam.position.z, a);
     }
   }
 
