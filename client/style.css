@@ -298,6 +298,17 @@ body.touch #toast { max-width: min(80vw, calc(100vw - 440px)); font-size: 18px; 
 #guard-aim.rip { border-color: var(--gold); box-shadow: 0 0 0 2px var(--ink), 0 0 12px 3px var(--gold); animation: grip .18s ease-out; }
 #guard-aim.rip i { background: var(--gold); }
 @keyframes grip { 0% { transform: scale(1.35); } 100% { transform: none; } }
+/* A riposte open: a ring round the crosshair that runs down with the moment left, the button to press above it,
+   a gold edge to the screen as it opens, and on a touch screen the Attack button lit. */
+#rip { position: absolute; left: 50%; top: 50%; width: 80px; height: 80px; transform: translate(-50%, -50%); pointer-events: none; opacity: 0; }
+#rip svg { display: block; width: 100%; height: 100%; }
+#rip.on { opacity: 1; animation: ripin .16s ease-out; }
+#rip b { position: absolute; left: 50%; bottom: calc(100% + 2px); transform: translateX(-50%); font-weight: 900; font-size: 26px; color: #f6d36b; text-shadow: 0 0 5px var(--ink), 2px 2px 0 var(--ink); white-space: nowrap; }
+@keyframes ripin { 0% { transform: translate(-50%, -50%) scale(1.7); } 100% { transform: translate(-50%, -50%) scale(1); } }
+#rip-flash { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; background: radial-gradient(ellipse at center, rgba(246,211,107,0) 52%, rgba(246,211,107,.55) 100%); }
+#rip-flash.go { animation: ripflash .5s ease-out; }
+@keyframes ripflash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.tb.attack.rip { background: #f6d36b; box-shadow: 0 0 0 3px var(--ink), 0 0 18px 6px #f6d36b; animation: grip .18s ease-out; }
 @keyframes gout { 0% { transform: scale(1.5) rotate(-4deg); } 100% { transform: none; } }
 /* On the ground. */
 #down { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(460px, calc(100% - 32px)); padding: 6px 12px 7px; pointer-events: none; }

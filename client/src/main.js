@@ -58,6 +58,12 @@ game.motion = settings.motion;
 const wake = () => { initAudio(); if (!game.active) startMusic(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); };
 addEventListener('pointerdown', wake); addEventListener('keydown', wake);
 ui.onReady = () => { if (game.active && game.pred) play('ready', null, 0.7); };
+// A riposte open: a bright rising ding-ding nothing else makes, and two sharp buzzes on a controller.
+ui.onRiposte = () => {
+  if (!game.active || !game.pred) return;
+  play('ting', null, 1, 1.8); setTimeout(() => play('ting', null, 1, 2.4), 75);
+  input.rumble(0.9, 0.3, 55); setTimeout(() => input.rumble(0.9, 0.3, 55), 115);
+};
 ui.onTap = () => play('ui');
 ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); voice(sp, 'attack', null, -2, 0.6); };
 // Conquest: where to come back (a banner's number, or -1 for the camp).
