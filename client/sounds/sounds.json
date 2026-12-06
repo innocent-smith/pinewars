@@ -1,4 +1,11 @@
 {
+ "alarm": {
+  "gain": 1.029,
+  "files": [
+   "alarm_01.flac"
+  ],
+  "option": "bell"
+ },
  "badger.attack": {
   "gain": 1.589,
   "files": [
@@ -95,11 +102,11 @@
   "option": "clips"
  },
  "contested": {
-  "gain": 0.905,
+  "gain": 1.233,
   "files": [
    "contested_01.flac"
   ],
-  "option": "horn"
+  "option": "drums"
  },
  "countTick": {
   "gain": 1.123,

@@ -518,8 +518,23 @@ export function stopAmbience() {
   setRiver(0);
 }
 
-// ---------- menu music: a gentle folk tune on a plucked lute over a drone ----------
+// ---------- menu music: the title theme, or a gentle folk tune on a plucked lute over a drone ----------
 let musicOn = false, musicTimer = null, musicStep = 0, musicNext = 0, droneNodes = null;
+// The theme is a recorded song (client/music/theme.mp3, put in dist/ by the build), looped whole. Its file is fetched
+// once as the page loads (loadTheme) and kept as it came, 2.7 MB; it's decoded each time the menu music starts (about
+// 40 MB as samples) and let go once it stops, so a battle doesn't carry it. A build without it, or a page that couldn't
+// fetch or decode it, plays the folk tune below instead.
+// Matched to the old tune by measurement, not by ear: at half, the theme's typical peaks sit where the tune's did and
+// its loudest passes reach the tune's loudest notes. The music slider scales it like the tune.
+const THEME_LEVEL = 0.5;
+let themeFile = null, themeNode = null, musicGen = 0;
+export function loadTheme() {
+  if (!themeFile) {
+    const build = document.querySelector('meta[name="pw-build"]')?.content;
+    themeFile = fetch('/theme.mp3' + (build ? '?v=' + build : '')).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+  }
+  return themeFile;
+}
 // D dorian, two four-bar phrases of eighth notes (0 = rest), repeated with a small variation.
 const SCALE = [146.83, 164.81, 174.61, 196, 220, 246.94, 261.63, 293.66, 329.63, 349.23, 392];
 const TUNE = [
@@ -546,7 +561,19 @@ function flute(t, freq, dur, vol) {
 function drumTap(t, vol) { const buf = take('countTick'); if (buf) sample(buf, mus, Math.max(t, ctx.currentTime), 0.9, vol * (LEVEL.countTick ?? 0.3)); return !!buf; }
 export function startMusic() {
   if (!ctx || musicOn) return;
-  musicOn = true; musicStep = 0; musicNext = ctx.currentTime + 0.3;
+  musicOn = true;
+  const gen = ++musicGen, c = ctx, out = mus;
+  loadTheme().then((ab) => ab && c.decodeAudioData(ab.slice(0))).catch(() => null).then((buf) => {
+    if (!musicOn || gen !== musicGen) return;
+    if (!buf) { startTune(); return; }
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+    const g = c.createGain(); g.gain.setValueAtTime(0, c.currentTime); g.gain.linearRampToValueAtTime(THEME_LEVEL, c.currentTime + 0.05);
+    src.connect(g); g.connect(out); src.start();
+    themeNode = { src, g };
+  });
+}
+function startTune() {
+  musicStep = 0; musicNext = ctx.currentTime + 0.3;
   const dg = ctx.createGain(); dg.gain.value = 0;
   for (const f of [73.42, 110]) { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 400; o.connect(lp); lp.connect(dg); o.start(); (droneNodes = droneNodes || []).push(o); }
   dg.connect(mus); dg.gain.linearRampToValueAtTime(0.034, ctx.currentTime + 3);
@@ -572,7 +599,8 @@ export function startMusic() {
 }
 export function stopMusic() {
   if (!musicOn) return;
-  musicOn = false; clearTimeout(musicTimer);
+  musicOn = false; musicGen++; clearTimeout(musicTimer);
+  if (themeNode) { const { src, g } = themeNode; themeNode = null; g.gain.setTargetAtTime(0, ctx.currentTime, 0.5); setTimeout(() => { try { src.stop(); } catch {} src.disconnect(); }, 2500); }
   if (droneNodes) { const g = droneNodes[droneNodes.length - 1]; g.gain.setTargetAtTime(0, ctx.currentTime, 0.5); const nodes = droneNodes; setTimeout(() => nodes.forEach((o) => { try { o.stop && o.stop(); } catch {} }), 2500); droneNodes = null; }
 }
 

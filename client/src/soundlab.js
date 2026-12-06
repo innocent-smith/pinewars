@@ -3,7 +3,7 @@
 // Any sound can be swapped for a file of your own and compared, loudness-matched, in the moments that use it.
 // Built only on request: `npm run lab`, then open /soundlab.html.
 import {
-  initAudio, makeSounds, made, play, voice, setVolume, setMusicVolume, startMusic, stopMusic, startAmbience, stopAmbience,
+  initAudio, makeSounds, made, play, voice, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience,
   setAmbienceMood, setRain, setRainCover, setWindGust, setRiver, setMuffle, setRush, setListener, setOccluder, peak, setOverride, takesOf, BEDS,
 } from './audio.js';
 import { SOUNDS } from './synth.js';
@@ -631,6 +631,7 @@ buildListen();
 countNotes();
 show(location.hash.slice(1) || state.el);
 makeSounds();
+loadTheme();
 poll();
 // Portraits come from the real 3D models; draw them once the page is up.
 setTimeout(() => {
