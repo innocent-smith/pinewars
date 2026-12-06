@@ -1093,7 +1093,7 @@ export class Renderer {
       this.splash.instanceMatrix.needsUpdate = true;
     }
     if (Math.abs(this.todTarget - this.tod) > 0.001) { this.tod += Math.sign(this.todTarget - this.tod) * Math.min(Math.abs(this.todTarget - this.tod), dt * 0.25); this.applyTimeOfDay(); }
-    for (const t of this.torches) if (t.visible) { const u = t.userData, f = 0.85 + Math.sin(this.t * 13 + u.ph) * 0.08 + Math.sin(this.t * 7.3 + u.ph * 2) * 0.07; u.flame.scale.set(0.42 * f, 0.5 * f, 1); u.glow.material.opacity = 0.75 * f; }
+    for (const t of this.torches) if (t.visible) { const u = t.userData, f = 0.85 + Math.sin(this.t * 13 + u.ph) * 0.08 + Math.sin(this.t * 7.3 + u.ph * 2) * 0.07, fs = u.fs ?? 0.42; u.flame.scale.set(fs * f, fs * 1.2 * f, 1); u.glow.material.opacity = 0.75 * f; }
     if (this.lamps) this.lightLamps(dt);
     this.sky.update(this.t);
     if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < 0.35);

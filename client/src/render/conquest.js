@@ -364,6 +364,34 @@ export function buildConquest(r, scene, map, worldMat) {
         scene.add(worms); out.worms = worms;
       }
     }
+    // Cobwebs strung across corners where a tunnel meets the rock and the roof.
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const x = c.getContext('2d'); x.strokeStyle = 'rgba(240,236,226,0.75)'; x.lineWidth = 1.3;
+      const A = [4, 4], B = [124, 4], Cc = [64, 124], M = [64, 44];
+      for (const q of [A, B, Cc]) { x.beginPath(); x.moveTo(...M); x.lineTo(...q); x.stroke(); }
+      for (let i = 0; i < 9; i++) { const u = i / 8, P = [A, B, Cc].map((q) => [M[0] + (q[0] - M[0]) * u, M[1] + (q[1] - M[1]) * u]); x.beginPath(); x.moveTo(...P[0]); x.quadraticCurveTo(64, P[0][1] + 6 * u, ...P[1]); x.quadraticCurveTo(P[1][0] - 8 * u, (P[1][1] + P[2][1]) / 2, ...P[2]); x.quadraticCurveTo(P[0][0] + 8 * u, (P[0][1] + P[2][1]) / 2, ...P[0]); x.globalAlpha = 0.5 + u * 0.5; x.stroke(); }
+      const webTex = new THREE.CanvasTexture(c); webTex.colorSpace = THREE.SRGBColorSpace;
+      const pos = [], uv = [], RWb = rng(91);
+      for (const cave of map.caves) {
+        const C = map.pieces[cave.cells[0]].sx, roofY = cave.floor + 3.35;
+        const rock = new Set(cave.cells.map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }));
+        for (const id of cave.roofs) {
+          const p = map.pieces[id];
+          for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            if (!rock.has(`${Math.round(p.x + dx * C)},${Math.round(p.z)}`) || !rock.has(`${Math.round(p.x)},${Math.round(p.z + dz * C)}`) || RWb() < 0.4) continue;
+            // (Pulled in off the corner, since the rough rock bulges past its cell.)
+            const cx = p.x + dx * (C * 0.5 - 0.5), cz = p.z + dz * (C * 0.5 - 0.5), s = 0.6 + RWb() * 0.45;
+            pos.push(cx - dx * s, roofY - 0.02, cz, cx, roofY - 0.02, cz - dz * s, cx - dx * 0.08, roofY - s * 1.1, cz - dz * 0.08);
+            uv.push(0, 1, 1, 1, 0.5, 0);
+          }
+        }
+      }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: webTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true, opacity: 0.8 })));
+      }
+    }
     // Scree: loose stones fallen at the foot of the rock where it looks out on open ground.
     {
       const stones = [], RS = rng(29);
@@ -462,7 +490,7 @@ export function buildConquest(r, scene, map, worldMat) {
       glow.scale.setScalar(3.4);
       gr.add(flame, glow);
       gr.position.copy(at);
-      gr.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.75 };
+      gr.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.75, fs: 0.26 };
       scene.add(gr); r.torches.push(gr);
       return gr;
     };
@@ -594,6 +622,23 @@ export function buildConquest(r, scene, map, worldMat) {
       for (const [g, m] of local) parts.push(stone(g, place.clone().multiply(m)));
     }
     scene.add(outlined(mergeGeometries(parts, false), worldMat, 0.0022));
+    // Candles left at the foot of each heron, burning down in clusters.
+    const wax = [], RC = rng(88);
+    out.candles = [];
+    for (const h of map.herons) {
+      const fx = Math.sin(h.face), fz = Math.cos(h.face), sx = fz, sz = -fx;
+      for (let k = 0; k < 6; k++) {
+        const side = (RC() - 0.5) * 0.9, out1 = 0.62 + RC() * 0.25, x = h.x + fx * out1 + sx * side, z = h.z + fz * out1 + sz * side, y = groundHeight(x, z) - 0.02;
+        const tall = 0.09 + RC() * 0.22, rad = 0.03 + RC() * 0.02;
+        wax.push(painted(new THREE.CylinderGeometry(rad, rad * 1.08, tall, 7), ['#f1e6c8', '#e9dcb8', '#f6eed6'][k % 3], trs(x, y + tall / 2, z)));
+        wax.push(painted(new THREE.CylinderGeometry(rad * 1.6, rad * 1.9, 0.02, 7), '#efe3c2', trs(x, y + 0.01, z)));
+        const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, color: '#ffc37a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.4 }));
+        flame.position.set(x, y + tall + 0.05, z); glow.position.copy(flame.position); glow.scale.setScalar(0.8);
+        scene.add(flame, glow); out.candles.push({ flame, glow, ph: RC() * 6 });
+      }
+    }
+    scene.add(outlined(mergeGeometries(wax.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.0015));
   }
 
   // ---------------- the mill wheels ----------------
@@ -648,7 +693,7 @@ export function buildConquest(r, scene, map, worldMat) {
       scene.add(outlined(mergeGeometries(inside.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
       const lamp = new THREE.Group(), flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false })), glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
       flame.scale.setScalar(0.22); glow.scale.setScalar(2.6); lamp.add(flame, glow); lamp.position.set(lx0, by + 1.88, lz0);
-      lamp.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.6 };
+      lamp.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.6, fs: 0.2 };
       scene.add(lamp); r.torches.push(lamp);
       // The pit wheel: cogs round a spoked wheel, on the axle below the floor, its top half up through the slot.
       const gp = [];
@@ -1276,6 +1321,7 @@ export function buildConquest(r, scene, map, worldMat) {
       p.needsUpdate = true;
     }
     if (out.glowMat) out.glowMat.opacity = 0.42 + Math.sin(t * 1.3) * 0.1;
+    for (const c of out.candles || []) { const f = 0.8 + Math.sin(t * 11 + c.ph) * 0.12 + Math.sin(t * 17.3 + c.ph * 3) * 0.08; c.flame.scale.set(0.07 * f, 0.11 * f, 1); c.glow.material.opacity = (0.22 + 0.4 * Math.min(1, r.tod * 1.4)) * f; }
     if (out.worms) { const u = out.worms.material.uniforms; u.uT.value = t; u.uScale.value = r.renderer.domElement.height * 0.5; }
     for (const F of out.flags) {
       if (F.k > 0 && !F.cont) F.ring.rotation.z += dt * 0.25;
