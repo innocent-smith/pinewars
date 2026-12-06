@@ -26,8 +26,8 @@ Play it at **https://pinewars.jrheaton.com** (no login; make a room and send the
 
 The beaver's crossbow looses a bundle of eight sticks in a spread: deadly up close, weak past about ten metres,
 and it reloads after every shot. Its skill throws up a barricade of woven sticks in front of it that stops
-arrows, blades and bodies until it's smashed (any blow counts against the whole of it, and it comes down all
-at once). A beaver keeps two standing; building a third takes down its oldest. Numbers live in
+arrows, blades and bodies until the other side smashes it (its own side can't; any blow counts against the
+whole of it, and it comes down all at once). A beaver keeps two standing; building a third takes down its oldest. Numbers live in
 `shared/species.js` (`beaver`, `BAR`); barricades are pieces kept in spare slots at the end of every map's piece
 list (`withSlots` in `shared/maps.js`, `placeBar`/`barSpot` in `shared/physics.js`), and bots path round them or
 smash through like any wall (`Nav.barricade`). Test: `node tools/netsim/beaver-test.mjs`.
