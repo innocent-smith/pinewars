@@ -124,6 +124,9 @@ export class Nav {
     if (s < 0 || t < 0) return null;
     if (this.solid[t]) t = this.nearestOpen(t);
     if (t < 0) return null;
+    // A goal right by their own side's barricade (where foes stand to hack at it): the nearest spot they can reach.
+    if (this.extra.size && this.cost(t, wreck, team) === Infinity) t = this.nearestFree(t, wreck, team);
+    if (t < 0) return null;
     const st = ++stamp;
     const g = this.g, from = this.from, seen = this.seen;
     const heap = this.heap, hf = this.hf, done = this.done, cs = this.cs, cc = this.cc, cap = heap.length;
@@ -171,6 +174,17 @@ export class Nav {
     for (let i = t; i !== -1; i = from[i]) out.push(i);
     out.reverse();
     return out;
+  }
+
+  nearestFree(i, wreck, team) {
+    const ix = i % N, iz = Math.floor(i / N);
+    for (let r = 1; r < 6; r++)
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        const x = ix + dx, z = iz + dz;
+        if (x < 0 || z < 0 || x >= N || z >= N || Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        if (this.cost(z * N + x, wreck, team) < Infinity) return z * N + x;
+      }
+    return -1;
   }
 
   nearestOpen(i) {

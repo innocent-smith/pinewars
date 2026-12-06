@@ -137,6 +137,33 @@ const build = (w, id = 1, yaw = w.p(id).st.yaw) => { const st = w.p(id).st; st.c
   }
 }
 {
+  // Bodies in the way that can't be moved (a tree behind them, the beaver in front): too little left, so nothing goes up,
+  // the skill comes back, and the beaver's older barricades stay standing.
+  const w = mk([[0, 'beaver'], [1, 'wolf'], [1, 'wolf'], [1, 'wolf']]);
+  put(w.p(1), X, Z); put(w.p(2), X + 40, Z); put(w.p(3), X + 40, Z + 3); put(w.p(4), X + 40, Z + 6);
+  build(w, 1, 0); w.p(1).st.x = X + 8; build(w, 1, 0);
+  const before = standing(w).length;
+  put(w.p(1), X - 20, Z);
+  for (const [i, dx] of [[2, -0.68], [3, 0], [4, 0.68]]) put(w.p(i), X - 20 + dx, Z - BAR.dist, Math.PI);
+  const trees = w.g.world.circles, fake = []; // walls of trunks just beyond them, so out the far side is no way out either
+  for (const dx of [-1.4, -0.7, 0, 0.7, 1.4]) { const c = { x: X - 20 + dx, z: Z - BAR.dist - 0.95, r: 0.35, y0: -50, y1: 50 }; trees.push(c); fake.push(c); w.g.world._insert(w.g.world.cgrid, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r, trees.length - 1); }
+  for (const dx of [-1.4, -0.7, 0, 0.7, 1.4]) { const c = { x: X - 20 + dx, z: Z - BAR.dist + 0.95, r: 0.35, y0: -50, y1: 50 }; trees.push(c); w.g.world._insert(w.g.world.cgrid, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r, trees.length - 1); }
+  const st = w.p(1).st; st.cd = 0; st.uses = 1; const ev0 = w.ev.length;
+  w.step({ 1: [0, 0, 0, BTN.ability] }); w.step({ 1: [0, 0, 0, 0] });
+  const evn = w.ev.slice(ev0);
+  ok('hemmed in: nothing goes up', standing(w).length === before && !evn.some((e) => e[0] === 'bar') && evn.some((e) => e[0] === 'nobar'), [standing(w).length, before, evn.map((e) => e[0])]);
+  ok('hemmed in: the skill comes back', st.uses === 1 && st.cd === 0, [st.uses, st.cd]);
+}
+{
+  // A bot heading for a spot right by its own side's barricade (where foes stand to hack at it) still finds a way there.
+  const w = mk([[0, 'beaver'], [1, 'wolf']]);
+  put(w.p(1), X, Z); put(w.p(2), X + 40, Z);
+  build(w);
+  const nav = w.g.nav, goal = [X, Z - BAR.dist - 0.6];
+  ok('own barricade: goal next to it is reachable', !!nav.path(X + 6, Z - 8, goal[0], goal[1], 1.2, 9000, 0), 'null');
+  ok('own barricade: not a way through', nav.cost(nav.idx(X, Z - BAR.dist), 1.2, 0) === Infinity && nav.cost(nav.idx(X, Z - BAR.dist), 1.2, 1) < Infinity);
+}
+{
   // Never through the palisade: someone hugging the wall where a barricade goes up stays on their side of it.
   const sweep = (inside) => {
     let bad = 0, n = 0;

@@ -1,7 +1,7 @@
 // A match of Pine Wars. Siege: two rounds on Pinehold, sides swap between them. Conquest: one battle on Brackenford
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
-import { World, circleRect, rayCyl } from '../shared/physics.js';
+import { World, circleRect, rayCyl, barBox } from '../shared/physics.js';
 import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
@@ -495,6 +495,40 @@ export class Game {
   buildBar(P, segs) {
     // (Placed exactly as every page will have it: to the centimetre, and the turn to a thousandth.)
     segs = segs.map((s) => (s ? { x: Math.round(s.x * 100) / 100, y: Math.round(s.y * 100) / 100, z: Math.round(s.z * 100) / 100, ry: Math.round(s.ry * 1000) / 1000 } : null));
+    const w = this.world, boxes = segs.map((s) => (s ? barBox(s.x, s.y, s.z, s.ry) : null));
+    // Anyone it would spring up on is moved clear: out the far side if they can get there without going through anything,
+    // else back toward the beaver; with no way clear, the sections on them are left out. (Worked out before anything
+    // changes: too few sections left and it doesn't go up at all.)
+    const fx = -Math.sin(P.st.yaw), fz = -Math.cos(P.st.yaw), tmp = [], ctmp = [];
+    const over = (q, x, z, b) => !!b && q.y < b.y + BAR.h && q.y + q.h > b.y && circleRect(x, z, bodyR(q) + 0.02, b);
+    const inIt = (q, x, z) => boxes.some((b) => over(q, x, z, b));
+    const blocked = (q, x, z) => {
+      const r = bodyR(q);
+      if (w.deep(x, z)) return true;
+      for (const i of w.boxesIn(x - r, z - r, x + r, z + r, tmp)) { const p = w.pieces[i]; if (p.y + p.sy > q.y + STEP && p.y < q.y + q.h && circleRect(x, z, r, p)) return true; }
+      for (const i of w.circlesIn(x - r - 1, z - r - 1, x + r + 1, z + r + 1, ctmp)) { const c = w.circles[i]; if (c.y1 > q.y + STEP && c.y0 < q.y + q.h && Math.hypot(x - c.x, z - c.z) < c.r + r) return true; }
+      return false;
+    };
+    const moves = [];
+    for (const Q of this.players.values()) {
+      const q = Q.st;
+      if (!Q.alive || !inIt(q, q.x, q.z)) continue;
+      let to = null;
+      for (const out of [1, -1]) {
+        let x = q.x, z = q.z, ok = true;
+        for (let k = 0; k < 24 && inIt(q, x, z); k++) { x += fx * out * 0.1; z += fz * out * 0.1; if (blocked(q, x, z)) { ok = false; break; } }
+        if (ok && !inIt(q, x, z)) { to = [q, x, z, out]; break; }
+      }
+      if (to) moves.push(to);
+      else boxes.forEach((b, k) => { if (over(q, q.x, q.z, b)) { boxes[k] = null; segs[k] = null; } });
+    }
+    if (segs.filter(Boolean).length < BAR.need) {
+      // No room after all: nothing goes up, and the skill comes back.
+      const st = P.st, max = SPECIES[st.species].ability.uses || 1;
+      st.uses = Math.min(max, st.uses + 1); if (st.uses >= max) st.cd = 0;
+      this.events.push(['nobar', P.id]);
+      return;
+    }
     const mine = [];
     let free = -1, oldest = -1;
     this.bars.forEach((b, i) => {
@@ -504,36 +538,9 @@ export class Game {
     });
     if (mine.length >= BAR.each) { const i = mine.reduce((a, c) => (this.bars[c].at < this.bars[a].at ? c : a)); this.crumble(i); if (free < 0) free = i; }
     if (free < 0) { this.crumble(oldest); free = oldest; }
-    const w = this.world;
+    for (const [q, x, z, out] of moves) { q.x = x; q.z = z; q.vx = fx * out * 4.5; q.vz = fz * out * 4.5; q.vy = Math.max(q.vy, 2.5); q.onGround = false; q.lungeT = 0; q.dashT = 0; }
     w.placeBar(free, segs);
-    let ids = w.barIds(free).filter((id) => w.alive[id]);
-    // Anyone it springs up on is moved clear: out the far side if they can get there without going through anything,
-    // else back toward the beaver; with no way clear, the sections on them are left out.
-    const fx = -Math.sin(P.st.yaw), fz = -Math.cos(P.st.yaw), tmp = [], ctmp = [];
-    const inIt = (q, x, z) => ids.some((id) => { const p = w.pieces[id]; return q.y < p.y + p.sy && q.y + q.h > p.y && circleRect(x, z, bodyR(q) + 0.02, p); });
-    const blocked = (q, x, z) => {
-      const r = bodyR(q);
-      if (w.deep(x, z)) return true;
-      for (const i of w.boxesIn(x - r, z - r, x + r, z + r, tmp)) { const p = w.pieces[i]; if (!ids.includes(i) && p.y + p.sy > q.y + STEP && p.y < q.y + q.h && circleRect(x, z, r, p)) return true; }
-      for (const i of w.circlesIn(x - r - 1, z - r - 1, x + r + 1, z + r + 1, ctmp)) { const c = w.circles[i]; if (c.y1 > q.y + STEP && c.y0 < q.y + q.h && Math.hypot(x - c.x, z - c.z) < c.r + r) return true; }
-      return false;
-    };
-    for (const Q of this.players.values()) {
-      const q = Q.st;
-      if (!Q.alive || !inIt(q, q.x, q.z)) continue;
-      let moved = false;
-      for (const out of [1, -1]) {
-        let x = q.x, z = q.z, ok = true;
-        for (let k = 0; k < 24 && inIt(q, x, z); k++) { x += fx * out * 0.1; z += fz * out * 0.1; if (blocked(q, x, z)) { ok = false; break; } }
-        if (!ok || inIt(q, x, z)) continue;
-        q.x = x; q.z = z; q.vx = fx * out * 4.5; q.vz = fz * out * 4.5; q.vy = Math.max(q.vy, 2.5); q.onGround = false; q.lungeT = 0; q.dashT = 0;
-        moved = true; break;
-      }
-      if (moved) continue;
-      w.barIds(free).forEach((id, k) => { if (w.alive[id] && inIt(q, q.x, q.z) && circleRect(q.x, q.z, bodyR(q) + 0.02, w.pieces[id])) { w.dropSection(id); segs[k] = null; } });
-      ids = ids.filter((id) => w.alive[id]);
-    }
-    if (!ids.length) return;
+    const ids = w.barIds(free).filter((id) => w.alive[id]);
     this.nav.barricade(ids, false, P.team);
     this.bars[free] = { owner: P.id, team: P.team, at: this.time };
     this.events.push(['bar', free, P.id, ...segs.map((s) => (s ? [r2(s.x), r2(s.y), r2(s.z), Math.round(s.ry * 1000)] : 0))]);

@@ -344,7 +344,7 @@ export class ClientGame {
   // drawn from `from` (the crossbow's nose) to where it meets a wall, the ground or someone, or drops at its range.
   spraySticks(x, y, z, yaw, pitch, n, shooter, from) {
     // (Sticks pass friends by, as on the server: only the other side's bodies stop them.)
-    const w = SPECIES.beaver.weapon, ways = [], bodies = [], row = this.snaps.at(-1)?.players.get(shooter), side = shooter === this.me ? this.myTeam() : row ? row[11] : -1;
+    const w = SPECIES.beaver.weapon, ways = [], bodies = [], row = this.snaps[this.snaps.length - 1]?.players.get(shooter), side = shooter === this.me ? this.myTeam() : row ? row[11] : -1;
     for (const [id, a] of this.r.avatars) if (id !== shooter && a.group.visible && a.team !== side) bodies.push(a.group.position);
     if (shooter !== this.me && this.pred && !this.pred.down && this.myTeam() !== side) bodies.push({ x: this.pred.x, y: this.pred.y, z: this.pred.z });
     let near = null;
@@ -391,6 +391,9 @@ export class ClientGame {
         this.xbowSound([x, y, z]);
         break;
       }
+      case 'nobar': // mine had no room after all (bodies in the way that couldn't be moved): the skill came back
+        if (e[1] === me && performance.now() - (this.noRoomAt || 0) > 1500) { this.noRoomAt = performance.now(); this.hud.toast('No room for a barricade there'); play('knock', null, 0.35, 0.7); }
+        break;
       case 'bar': { // a barricade going up
         const [, b, owner, ...segs] = e, S = segs.map(barSeg);
         this.world.placeBar(b, S);
