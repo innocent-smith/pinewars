@@ -209,36 +209,39 @@ the causeway to the gate, about 40 m.
 
 ### Results
 
-Bot battles, 16 a side, 32 seeded matches (64 rounds) each, on the Phase 1 code and on this one.
+Bot battles, 16 a side, 32 seeded matches (64 rounds) each, on the Phase 1 code and on this one, both with the Beaver.
 
 | Measure | Phase 1 | Phase 2 |
 | --- | --- | --- |
-| Rounds reaching the fort | 40 of 64 | 39 of 64 |
-| First wall or gate piece broken, after the fort opens | median 11 s | median 40 s (kegs 16, the ram 13, blows 9) |
-| First attacker inside | median 13 s, through a broken wall or the gate | median 21 s, nearly always one bot through the sally port |
-| Gate broken | 30 of 40 rounds, median 14 s | 35 of 39, median 50 s; by the ram in 29 |
-| The ram | | reached the gate in 36 of 39 rounds, median 37 s after the fort opened; broken 50 times, 7 of them on the way |
-| Attackers coming into the fort, all round | south wall 59%, gate 19%, west and east 14%, sally port 7% | gate 40%, south wall 32%, sally port 21%, west, east and north 7% |
-| Banner taken | 17 of 64 rounds (27%) | 19 of 64 (30%) |
-| Server step, mean (run side by side) | 0.41 ms | 0.50 ms |
+| Rounds reaching the fort | 40 of 64 | 44 of 64 |
+| First wall or gate piece broken, after the fort opens | median 12 s | median 27 s (blows 21, kegs 15, the ram 5) |
+| First attacker inside | median 14 s, through a broken wall or the gate | median 21 s, nearly always one bot through the sally port |
+| Gate broken | 29 of 40 rounds, median 17 s | 38 of 44, median 61 s; by the ram in 21, blows in 16 |
+| The ram | | reached the gate in 40 of 44 rounds, median 40 s after the fort opened; broken 68 times, 18 of them on the way |
+| Attackers coming into the fort, all round | south wall 47%, gate 22%, west and east 22%, sally port 9% | gate 35%, south wall 33%, sally port 24%, west, east and north 8% |
+| Banner taken | 26 of 64 rounds (41%) | 18 of 64 (28%) |
 
 What it says:
 
-- **The walls hold and the gate is the way in.** The fort's first piece goes a median 40 s after it opens rather than
-  11 s, the gate takes 50 s to fall rather than 14, the ram breaks it in most rounds, and more attackers come in by
-  the gate than any other way. The banner rate is inside its target.
+- **The walls hold and the gate is the way in.** The fort's first piece goes a median 27 s after it opens rather than
+  12 s, the gate takes a minute to fall rather than 17 s, the ram breaks it more often than anything else, and more
+  attackers come in by the gate than any other way.
+- **The fort is harder to take.** The banner rate falls from 41% to 28%: still inside its target, but nearer the bottom.
+  If people find it too hard, the walls come down a little first (the spec's order), not the ram up.
 - **The first-attacker-inside target was the wrong measure.** With the walls tough, the first one in is a lone bot
   that runs round to the sally port, about 20 s after the fort opens, whatever the walls are like. What matters is
   how the attackers come in over the round.
-- **The sally port's share tripled, and the flank walls went quiet.** The east and west walls stand on the motte's bank
+- **The sally port's share went up and the flank walls went quiet.** The east and west walls stand on the motte's bank
   and are now too slow to break from there. The sally port is the one way in that needs nothing broken. A defender
   post just inside it didn't change that. Whether it wants a door belongs with the moat (Phase 3), which changes how
   the fort is reached anyway.
 - **The ram nearly always reaches the gate.** Defenders inside a shut fort can only get out to it by the sally port and
-  round the walls, about 25 s, so bots mostly meet it at the gate and break it there, usually after it has done its
+  round the walls, about 25 s, so bots mostly meet it at the gate and break it there, often after it has done its
   work. A new one comes 40 s later. People will do better, with kegs from the gate towers and by fighting the pushers
-  on the berm. If it's still too easy, its health comes down before its speed.
-- **The server step costs about a fifth more,** from longer fights at the fort. That's 1.5% of a core at 30 Hz.
+  on the berm.
+- **No measurable cost on the server.** Step times moved between 0.4 and 0.8 ms from run to run on either code.
+- **Not yet decided: barricades and the ram.** The ram passes through a beaver's barricade. Should one stop it until
+  it's smashed, as it stops a creature, or should the ram crush it like hay?
 
 **Bots, as built.** A quarter of the attackers, up to five, less any players already at it, push the ram once the fort
 is open and while the gate stands. They're chosen nearest first every couple of seconds and kept on while they live,
