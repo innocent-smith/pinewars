@@ -808,6 +808,24 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
 
+  // ---------------- the yard sheds ----------------
+  // Each mill yard's lean-to: hay heaped at the back, a spare cart wheel against the wall, a rake and a fork.
+  {
+    const kit = [];
+    for (const s2 of [1, -1]) {
+      const cx = -26.5 * s2, cz = 10.5 * s2, P = (lx, lz) => [cx + s2 * lx, cz + s2 * lz], by = groundHeight(cx, cz);
+      { const [x, z] = P(-0.6, -0.75); const g = new THREE.SphereGeometry(0.75, 9, 6); g.scale(1.3, 0.55, 0.8); kit.push(faceTint(g.applyMatrix4(trs(x, by + 0.12, z)), (xx, yy) => mixHex('#d9b65a', '#c49a3e', N(xx * 5, yy * 9)))); }
+      { const [x, z] = P(1.2, -1.15); const rim = new THREE.TorusGeometry(0.55, 0.05, 5, 16); kit.push(painted(rim, '#6d4a2c', trs(x, by + 0.58, z, -0.18 * s2, 0, 0))); for (let k = 0; k < 4; k++) kit.push(painted(new THREE.BoxGeometry(1.08, 0.04, 0.04), '#7a5232', trs(x, by + 0.58, z, -0.18 * s2, 0, (k / 4) * Math.PI))); kit.push(painted(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 8), '#5d3f27', trs(x, by + 0.58, z, Math.PI / 2 - 0.18 * s2, 0, 0))); }
+      for (const [lx, fork] of [[1.75, false], [-1.6, true]]) {
+        const [x, z] = P(lx, -1.2);
+        kit.push(painted(new THREE.CylinderGeometry(0.022, 0.022, 1.6, 5), '#9a7a52', trs(x, by + 0.8, z + 0.12 * s2, -0.15 * s2, 0, 0.05)));
+        if (fork) for (let k = -1; k <= 1; k++) kit.push(painted(new THREE.CylinderGeometry(0.01, 0.006, 0.3, 4), '#6f6a62', trs(x + k * 0.05, by + 1.72, z + 0.0, -0.15 * s2, 0, 0)));
+        else kit.push(painted(new THREE.BoxGeometry(0.42, 0.04, 0.05), '#6d4a2c', trs(x, by + 1.6, z, -0.15 * s2, 0, 0)));
+      }
+    }
+    scene.add(outlined(mergeGeometries(kit.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+  }
+
   // ---------------- camps ----------------
   {
     r.camps = [];
