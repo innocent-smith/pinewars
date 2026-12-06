@@ -127,14 +127,49 @@ const build = (w, id = 1, yaw = w.p(id).st.yaw) => { const st = w.p(id).st; st.c
   ok('room the other way', standing(w).length === 1, standing(w).length);
 }
 {
-  // Put up on top of someone: they're shoved out the far side (or the near side, nearer the beaver).
-  for (const [d, side] of [[BAR.dist + 0.15, 1], [BAR.dist - 0.25, -1]]) {
+  // Put up on top of someone in the open: they're shoved out the far side, whichever side they were nearer.
+  for (const [d, side] of [[BAR.dist + 0.15, 1], [BAR.dist - 0.25, 1]]) {
     const w = mk([[0, 'beaver'], [1, 'wolf']]);
     put(w.p(1), X, Z); put(w.p(2), X + 0.3, Z - d, Math.PI);
     build(w); w.step({}, 10);
     const q = w.p(2).st, along = Z - q.z;
-    ok(`shoved clear (${side > 0 ? 'far' : 'near'} side)`, standing(w)[0]?.segs.filter(Boolean).length === BAR.segs && (side > 0 ? along > BAR.dist + 0.3 : along < BAR.dist - 0.3), [along, standing(w)[0]?.segs.filter(Boolean).length]);
+    ok(`shoved clear from ${d.toFixed(2)} m`, standing(w)[0]?.segs.filter(Boolean).length === BAR.segs && (side > 0 ? along > BAR.dist + 0.3 : along < BAR.dist - 0.3), [along, standing(w)[0]?.segs.filter(Boolean).length]);
   }
+}
+{
+  // Never through the palisade: someone hugging the wall where a barricade goes up stays on their side of it.
+  const sweep = (inside) => {
+    let bad = 0, n = 0;
+    for (const x of [-12, -7.3, -3.1, 9.8, 13.6]) for (let k = 0; k < 6; k++) {
+      const w = mk([[1, 'beaver'], [0, 'wolf']]), F = w.g.map.fort, gy = (x, z) => w.g.world.groundAt(x, z, 0.45, 9);
+      const wz = inside ? F.z1 - 0.62 - k * 0.06 : F.z1 + 0.62 + k * 0.06, bz = inside ? wz - BAR.dist - 0.05 : wz + BAR.dist + 0.05, yaw = inside ? Math.PI : 0;
+      Object.assign(w.p(1).st, { x, z: bz, y: gy(x, bz), vx: 0, vy: 0, vz: 0, yaw, onGround: true });
+      Object.assign(w.p(2).st, { x: x + 0.1, z: wz, y: gy(x, wz), vx: 0, vy: 0, vz: 0, yaw: 0, onGround: true });
+      build(w, 1, yaw); w.step({}, 30);
+      if (!standing(w).length) continue;
+      n++; if (inside ? w.p(2).st.z > F.z1 - 0.2 : w.p(2).st.z < F.z1 + 0.2) bad++;
+    }
+    return [bad, n];
+  };
+  const a = sweep(true), b = sweep(false);
+  ok('not shoved out through the wall', a[0] === 0 && a[1] > 5, a); ok('not shoved in through the wall', b[0] === 0 && b[1] > 5, b);
+}
+{
+  // Its own side can't break it; the other side can. And where it stands is exactly where every page has it.
+  const w = mk([[0, 'beaver'], [0, 'wolf'], [1, 'wolf']]);
+  put(w.p(1), X, Z); put(w.p(2), X + 0.6, Z - BAR.dist - 1.3, Math.PI); put(w.p(3), X + 40, Z);
+  build(w);
+  for (let i = 0; i < 90; i++) w.step({ 2: [0, 0, Math.PI, i % 6 === 0 ? BTN.attack : 0, -0.25] });
+  ok('own side: no harm', standing(w)[0]?.hp === BAR.hp, standing(w)[0]?.hp);
+  const e = evs(w, 'bar')[0], u = standing(w)[0];
+  ok('placed to the centimetre the pages get', e && u.segs.every((g, k) => !g || (Math.round(g[0] * 100) === e[3 + k][0] && Math.round(g[2] * 100) === e[3 + k][2] && Math.abs(g[0] * 100 - e[3 + k][0]) < 1e-6)), e && e.slice(3, 5));
+  put(w.p(2), X + 40, Z); put(w.p(3), X + 0.6, Z - BAR.dist - 1.3, Math.PI);
+  for (let i = 0; i < 90; i++) w.step({ 3: [0, 0, Math.PI, i % 6 === 0 ? BTN.attack : 0, -0.25] });
+  ok('other side: it takes the blows', (standing(w)[0]?.hp ?? 0) < BAR.hp, standing(w)[0]?.hp);
+  // Round two starting in the same tick as a barricade went up: no news of it after the fresh start.
+  w.g.events.push(['bar', 0, 1, 0, 0, 0, 0, 0]);
+  w.g.startRound(1);
+  ok('round start drops news of old pieces', !w.g.events.some((e) => e[0] === 'bar') && !standing(w).length);
 }
 {
   // A keg takes it as one blow, not one per section.
@@ -148,7 +183,9 @@ const build = (w, id = 1, yaw = w.p(id).st.yaw) => { const st = w.p(id).st; st.c
   ok('a keg: one blow', left > 0 && left < BAR.hp, left);
 }
 {
-  // Bots: a beaver bot fights with it, and gets a barricade up now and then. (A whole bot battle, sides of 4.)
+  // Bots: a beaver bot fights with it, and gets a barricade up now and then. (A whole bot battle, sides of 4, on a
+  // fixed seed so it comes out the same every time.)
+  let sd = 4242; Math.random = () => { sd = (sd * 1664525 + 1013904223) >>> 0; return sd / 4294967296; };
   const g = new Game(new Proxy({}, { get: () => noop }));
   for (let i = 0; i < 8; i++) g.addPlayer({ id: i + 1, name: 'b', team: i % 2, species: i < 4 ? 'beaver' : ['wolf', 'fox', 'badger', 'mole'][i % 4], bot: true });
   for (const P of g.players.values()) P.bot.onSpawn = () => {};

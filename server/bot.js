@@ -487,7 +487,7 @@ export class Bot {
     if ((goalMoved || this.repathT <= 0) && g.searches > 0) {
       g.searches--;
       const wreck = sp.weapon.structure >= 2 ? 0.7 : sp.weapon.structure >= 1 ? 1.2 : 3;
-      this.path = nav.path(st.x, st.z, goal.x, goal.z, wreck);
+      this.path = nav.path(st.x, st.z, goal.x, goal.z, wreck, 9000, P.team);
       this.pathI = 1; this.repathT = rnd(1.4, 2.2); this.goal = goal;
     }
     if (!this.path || this.pathI >= this.path.length) { this.face(goal.x, goal.z, st.y + EYE_H, dt, cmd); this.steer(goal.x, goal.z, cmd); return; }
@@ -497,7 +497,7 @@ export class Bot {
       if (Math.hypot(nav.cx(i) - st.x, nav.cz(i) - st.z) < 0.75) this.pathI++; else break;
     }
     const wi = this.path[this.pathI];
-    const blockers = nav.blockers(wi);
+    const blockers = nav.blockers(wi, P.team);
     if (blockers) {
       // Something breakable stands in the way. Break it.
       let best = null, bd = 1e9;
@@ -526,7 +526,7 @@ export class Bot {
     }
     // Look ahead to the furthest waypoint we can walk straight to.
     let li = this.pathI;
-    for (let k = this.pathI + 1; k < Math.min(this.path.length, this.pathI + 5); k++) { if (nav.blockers(this.path[k]) || nav.solid[this.path[k]]) break; li = k; }
+    for (let k = this.pathI + 1; k < Math.min(this.path.length, this.pathI + 5); k++) { if (nav.blockers(this.path[k], P.team) || nav.solid[this.path[k]]) break; li = k; }
     const tx = nav.cx(this.path[li]), tz = nav.cz(this.path[li]);
     // Eyes front, with a glance to one side now and then.
     if ((this.glanceT -= dt) <= 0) { this.glanceT = this.glanceA ? rnd(2.5, 6) : rnd(0.4, 0.8); this.glanceA = this.glanceA ? 0 : rnd(0.5, 1.2) * (Math.random() < 0.5 ? -1 : 1); }
@@ -668,7 +668,10 @@ export class Bot {
         let shut = false;
         for (const u of w.barsUp()) for (const s of u.segs) if (s && Math.hypot(s[0] - p.x, s[2] - p.z) < 1.6) shut = true;
         if (shut) continue;
-        best = { id, x: p.x - out[0] * (BAR.dist - 0.1), z: p.z - out[1] * (BAR.dist - 0.1), fx: p.x + out[0] * 4, fz: p.z + out[1] * 4 }; bd = d;
+        // Only a gap a barricade would really go up in (a single log's is for mending).
+        const sx = p.x - out[0] * (BAR.dist - 0.1), sz = p.z - out[1] * (BAR.dist - 0.1);
+        if (!w.barSpot({ x: sx, z: sz, y: w.groundAt(sx, sz, 0.45, p.y + 1.2), r: 0.45, yaw: Math.atan2(-out[0], -out[1]), onGround: true })) { this.gaveUp.set('b' + id, this.t + 20); continue; }
+        best = { id, x: sx, z: sz, fx: p.x + out[0] * 4, fz: p.z + out[1] * 4 }; bd = d;
       }
       this.plugAt = best;
     }

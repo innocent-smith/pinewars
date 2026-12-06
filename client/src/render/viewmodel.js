@@ -390,7 +390,7 @@ export class Viewmodel {
     if (jt < 0.22) {
       const j = Math.sin((jt / 0.22) * Math.PI) * (1 - jt / 0.22) * 1.6;
       const shove = V(0, 0.03 * j, 0.09 * j);
-      if (F.l.block) l = [l[0].clone().add(shove), l[1], l[2]]; else r = [r[0].clone().add(shove), r[1], r[2]];
+      if (F.l.block) l = [l[0].clone().add(shove), l[1], l[2], l[3]]; else r = [r[0].clone().add(shove), r[1], r[2], r[3]];
     }
     // End of a round: a won round raises the weapon high and shakes it; a lost one lowers your arms.
     this.cheerK = ease(this.cheerK || 0, !!this.cheer, 3);
@@ -427,7 +427,7 @@ export class Viewmodel {
         }
       }
     }
-    if (jar) { r = [r[0], r[1].clone().applyAxisAngle(FWD, (0.25 + this.flinchS * 0.2) * jar), r[2]]; l = [l[0], l[1].clone().applyAxisAngle(FWD, (-0.25 + this.flinchS * 0.2) * jar), l[2]]; }
+    if (jar) { const a = (0.25 + this.flinchS * 0.2) * jar; r = [r[0], r[1].clone().applyAxisAngle(FWD, a), r[2], r[3] && r[3].clone().applyAxisAngle(FWD, a)]; l = [l[0], l[1].clone().applyAxisAngle(FWD, (-0.25 + this.flinchS * 0.2) * jar), l[2], l[3]]; }
     const rr = [r[0].clone().add(bob).add(this.pumpR), rock(r[1], 1), r[2], r[3] && rock(r[3], 1)], ll = [l[0].clone().add(bob).sub(V(0, bob.y * 1.6, 0)).add(this.pumpL), rock(l[1], -1), l[2]];
     if (chk > 0 && this.cheer < 0) { rr[0].y -= 0.22 * chk; ll[0].y -= 0.22 * chk; }
     if (p.stunT > 0) { rr[0].y += Math.sin(t * 15) * 0.03; ll[0].y += Math.cos(t * 15) * 0.03; }

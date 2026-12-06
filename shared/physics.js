@@ -107,6 +107,12 @@ export class World {
       this.placed[id] = 1; this.alive[id] = 1; this.hp[id] = p.hp;
     });
   }
+  // One section of a barricade left out after all (out of the grid; the rest stand).
+  dropSection(id) {
+    const p = this.pieces[id];
+    if (this.placed[id]) this._remove(this.grid, p.x - p.sx / 2, p.z - p.sz / 2, p.x + p.sx / 2, p.z + p.sz / 2, id);
+    this.placed[id] = 0; this.alive[id] = 0; this.hp[id] = 0;
+  }
   // Take barricade b down (out of the grid; nothing left of it).
   clearBar(b) {
     for (const id of this.barIds(b)) {
