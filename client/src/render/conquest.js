@@ -94,7 +94,7 @@ export function buildConquest(r, scene, map, worldMat) {
         uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uInk; uniform vec3 uSky; uniform vec3 uLight;
         uniform sampler2D uPaper;
         uniform vec3 uPiles[${PILES}];
-        uniform vec3 uSun; uniform vec3 uGlint; uniform float uCloud; uniform float uWindT;
+        uniform vec3 uSun; uniform vec3 uGlint; uniform float uCloud; uniform float uWindT; uniform float uGust;
         varying float vDepth; varying vec3 vW;
         #include <fog_pars_fragment>
         float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -144,6 +144,11 @@ export function buildConquest(r, scene, map, worldMat) {
           vec3 V = normalize(cameraPosition - vW);
           float fres = pow(1.0 - max(V.y, 0.0), 4.0);
           col = mix(col, uSky, fres * 0.5);
+          // Cat's-paws: patches of wind-ruffled water drifting across, darker and finely rippled, more in a gust.
+          vec2 wp = q * 0.11 + uWindT * vec2(0.9, 0.5) * 0.35;
+          float paw = smoothstep(0.58, 0.78, vn(wp) * 0.7 + vn(wp * 2.7 + 3.0) * 0.3) * (0.35 + 0.65 * uGust) * deepK;
+          float fine = vn(q * 6.0 + uWindT * 2.0);
+          col = mix(col, col * 0.82 + uSky * 0.08, paw * (0.45 + 0.25 * fine));
           // Sunlight glittering on the ripples, toward the sun.
           vec3 Rf = reflect(-V, vec3(0.0, 1.0, 0.0));
           float toSun = max(dot(Rf, normalize(uSun)), 0.0);
@@ -165,7 +170,7 @@ export function buildConquest(r, scene, map, worldMat) {
         }`,
       fog: true, transparent: true,
     });
-    mat.uniforms.uPaper = shared.paper; mat.uniforms.uCloud = shared.cloud; mat.uniforms.uWindT = shared.wind;
+    mat.uniforms.uPaper = shared.paper; mat.uniforms.uCloud = shared.cloud; mat.uniforms.uWindT = shared.wind; mat.uniforms.uGust = shared.gust;
     const water = new THREE.Mesh(g, mat);
     water.name = 'water'; water.renderOrder = 2; water.frustumCulled = false;
     scene.add(water);
