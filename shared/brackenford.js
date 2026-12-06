@@ -444,16 +444,19 @@ export function buildBrackenford(KINDS) {
   // ---- spawns ----
   // At camp, inside the ribbons; and round each banner, wherever there's room to stand.
   const pens = [{ x: 0, z: CAMP.z, r: CAMP.r }, { x: 0, z: -CAMP.z, r: CAMP.r }];
+  // Twenty at each camp, so sixteen coming back at once each find a spot of their own: rows toward the river and along
+  // the flanks, clear of the tents, the fire (2 m behind the middle) and the great banner (all drawn in conquest.js).
+  const CAMP_SPOTS = [[-6, -2], [-3, -2], [0, -2], [3, -2], [6, -2], [-4.5, -5.5], [-1.5, -5.5], [1.5, -5.5], [4.5, -5.5],
+    [-3, -8.5], [0, -8.5], [3, -8.5], [-6, 1.5], [-3.5, 1.5], [3.5, 1.5], [6, 1.5], [-5.5, 4.5], [-2, 5], [2, 5], [5.5, 4.5]];
   const base = [0, 1].map((t) => {
-    const s = t === 0 ? 1 : -1, out = [];
-    for (let i = 0; i < 10; i++) out.push({ x: (-7 + (i % 5) * 3.5) * s, z: (CAMP.z - 3 + Math.floor(i / 5) * 4) * s, yaw: t === 0 ? 0 : Math.PI });
-    return out;
+    const s = t === 0 ? 1 : -1;
+    return CAMP_SPOTS.map(([x, z]) => ({ x: x * s, z: (CAMP.z + z) * s, yaw: t === 0 ? 0 : Math.PI }));
   });
   const deep = (x, z) => brackenGround(x, z) < WATER - 0.3;
   const flagSpawns = flags.map((f) => {
     const out = [];
-    for (let k = 0; k < 40 && out.length < 8; k++) {
-      const a = (k / 40) * Math.PI * 2 * 3 + f.i, r = (f.cave ? 1.8 : 3) + (k % 3) * (f.cave ? 0.9 : 1.4);
+    for (let k = 0; k < 60 && out.length < 12; k++) {
+      const a = (k / 60) * Math.PI * 2 * 3 + f.i, r = (f.cave ? 1.8 : 3) + (k % 3) * (f.cave ? 0.9 : 1.4);
       const x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r;
       if (deep(x, z) || pieces.some((p) => p.k !== 'cavetop' && p.y < f.y + 1.6 && Math.abs(p.x - x) < p.sx / 2 + 0.7 && Math.abs(p.z - z) < p.sz / 2 + 0.7)) continue;
       if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 0.9) || rocks.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 0.9)) continue;

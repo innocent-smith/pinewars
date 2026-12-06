@@ -9,9 +9,20 @@ import { Bot } from './bot.js';
 
 export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
+// Siege in two stages: first the outposts in the field, then the fort. Seconds to take an outpost (for one attacker
+// alone in its ring), the clock while the outposts stand, what the first one taken adds, the clock the fort starts on,
+// and the most overtime a round can run while attackers are bringing a banner down.
+export const SIEGE = { post: 20, stage1: 120, bonus: 60, stage2: 240, overtime: 30 };
+// The furthest the attackers got, on one scale: 20 for each outpost (part of it while one is being pulled down), then
+// the banner's own 0 to 20 on top.
+export const siegeScore = (posts, progress) => posts.reduce((a, q) => a + (q.taken ? 20 : (20 * q.p) / SIEGE.post), 0) + progress;
 // Conquest: seconds for one creature to take a neutral banner (twice that from the other side), tickets a side starts
-// with, tickets a second lost per banner short, how long the battle may last, the wait to come back.
+// with, tickets a second lost per banner short (at up to 8 a side; see bleedFor), how long the battle may last, the wait
+// to come back.
 export const CQ = { capture: 9, tickets: (size) => Math.round(60 + size * 18), bleed: 0.3, time: 720, prep: 10, respawn: 6, crowd: 0.3, crowdMax: 2.2 };
+// Bigger sides start with more tickets and knock each other out faster, so past 8 a side the drain for holding fewer
+// banners grows with the tickets, and banners decide a 16 v 16 as much as an 8 v 8.
+export const bleedFor = (size) => CQ.bleed * Math.max(1, CQ.tickets(size) / CQ.tickets(8));
 
 const r2 = (v) => Math.round(v * 100);
 // How squarely someone is facing a spot: 1 dead ahead, -1 directly behind.
@@ -35,8 +46,10 @@ export class Game {
     this.phase = 'prep';
     this.phaseT = ROUND.prep;
     this.progress = 0;
+    this.newStages();
     this.results = [null, null]; // seconds taken to capture, or false
-    this.best = [0, 0];          // furthest capture progress in each round (tiebreak)
+    this.best = [0, 0];          // furthest the attackers got in each round (tiebreak; see siegeScore)
+    this.taken = [0, 0];         // outposts taken in each round
     this.time = 0;
     this.nextProj = 1;
     this.tickN = 0;
@@ -51,11 +64,19 @@ export class Game {
       const size = (room.settings && room.settings.size) || 6;
       this.tickets = [CQ.tickets(size), CQ.tickets(size)];
       this.ticketsStart = this.tickets[0];
+      this.bleed = bleedFor(size);
     }
     this.work = new Map();  // broken wall pieces being raised: id -> how far along (0..1)
     this.struck = new Map(); // piece id -> when it was last hit
     this.mended = new Set(); // pieces whose repair has moved on since the last snapshot
     this.bars = new Array(BAR.pool).fill(null); // barricades standing: { owner, at }
+  }
+
+  // Siege: each round opens on the outposts (stage 1); once both are taken it's the fort (stage 2).
+  newStages() {
+    this.stage = this.cq || !this.map.outposts ? 2 : 1;
+    this.posts = (this.cq ? [] : this.map.outposts || []).map(() => ({ p: 0, taken: false, cont: false }));
+    this.liveT = 0; this.otT = 0; this.otGrace = 0; this.overtime = false;
   }
 
   attackers() { return this.cq ? -1 : this.round === 0 ? 0 : 1; }
@@ -90,9 +111,9 @@ export class Game {
     if (this.cq) {
       if (P.bot) P.spawnAt = P.bot.spawnChoice();
       list = P.spawnAt >= 0 && this.phase === 'live' && this.canSpawnAt(P.team, P.spawnAt) ? this.map.spawns.flags[P.spawnAt] : this.map.spawns.base[P.team];
-    } else list = this.isAttacker(P) ? this.map.spawns.attack : this.map.spawns.defend;
-    const s = list[Math.floor(Math.random() * list.length)];
-    const j = this.cq && list !== this.map.spawns.base[P.team] ? 0.5 : 1.5;
+    } else list = this.siegeSpawns(P);
+    const s = this.roomiest(list);
+    const j = (this.cq && list !== this.map.spawns.base[P.team]) || list === this.map.spawns.forecourt ? 0.5 : 1.5;
     const x = s.x + (Math.random() - 0.5) * j, z = s.z + (Math.random() - 0.5) * j;
     P.st = newPlayerState(sp, x, this.world.ground(x, z) + 0.5, z, s.yaw);
     P.hp = SPECIES[sp].hp;
@@ -103,6 +124,41 @@ export class Game {
     P.spawnN = (P.spawnN || 0) + 1;
     if (P.bot) P.bot.onSpawn();
     this.events.push(['spawn', P.id]);
+  }
+
+  // Siege: everyone comes back at whichever of their side's grounds is nearest where they fell. While the outposts
+  // stand, the defenders' grounds are the berm under the gate (either side of it), where they start the round, and the
+  // garrisons of the outposts they still hold, unless it's being taken (more attackers than defenders in its ring); after,
+  // the muster ground behind the fort. The attackers' are the camp and the outposts they've taken (in stage 2 only the
+  // outposts, and a newcomer gets one by turns).
+  siegeSpawns(P) {
+    const sp = this.map.spawns, atk = this.isAttacker(P), field = this.stage === 1 && sp.forecourt.length > 0;
+    if (!atk && !field) return sp.defend;
+    if (!atk && !P.fell) return sp.forecourt;
+    const grounds = atk ? (this.stage === 1 ? [sp.attack] : []) : (this.berm ||= [sp.forecourt.filter((q) => q.x < 0), sp.forecourt.filter((q) => q.x > 0)]).slice();
+    this.posts.forEach((q, i) => {
+      const o = this.map.outposts[i];
+      if (atk ? q.taken : !q.taken && !this.beingTaken(o)) grounds.push(atk ? o.spawns : o.garrison);
+    });
+    if (!grounds.length) return sp.attack;
+    const f = P.fell;
+    if (!f) return grounds[this.stage === 1 ? 0 : P.id % grounds.length];
+    let best = grounds[0], bd = Infinity;
+    for (const g of grounds) for (const q of g) { const d = Math.hypot(q.x - f.x, q.z - f.z); if (d < bd) { bd = d; best = g; } }
+    return best;
+  }
+
+  // The spawn spot with the most room round it, so a crowd coming back at once doesn't land in a heap. Any spot clear of
+  // everyone by 3 m will do, picked at random among them.
+  roomiest(list) {
+    let best = list[0], bs = -1;
+    for (const s of list) {
+      let d = 9;
+      for (const Q of this.players.values()) if (Q.alive) { const e = (Q.st.x - s.x) ** 2 + (Q.st.z - s.z) ** 2; if (e < d) d = e; }
+      const score = d + Math.random() * 0.5;
+      if (score > bs) { bs = score; best = s; }
+    }
+    return best;
   }
 
   // ---- inputs ----
@@ -375,6 +431,7 @@ export class Game {
     const was = Q.st.down, left = was ? DOWN.time - Math.max(0, Q.downT) : 0;
     dropAll(Q.st);
     Q.alive = false; Q.hp = 0; Q.st.down = false; Q.st.h = BODY_H; Q.downT = Q.revive = Q.helper = 0;
+    Q.fell = cause === 'swap' || cause === 'change' ? null : { x: Q.st.x, z: Q.st.z };
     // The wait runs from when they were knocked down, but leaves time to choose what to come back as.
     Q.respawnT = was && cause !== 'swap' && cause !== 'change' ? Math.max(RESPAWN.pick, this.wait(Q) - left) : this.wait(Q);
     // Being knocked down has counted already. Changing places before the battle starts, or after it's over, isn't a defeat.
@@ -720,29 +777,82 @@ export class Game {
   // ---- rounds ----
   stepRound(dt) {
     if (this.cq) return this.stepConquest(dt);
-    if (this.phase === 'prep' && this.phaseT <= 0) { this.phase = 'live'; this.phaseT = ROUND.live; this.events.push(['phase', 'live']); }
+    if (this.phase === 'prep' && this.phaseT <= 0) { this.phase = 'live'; this.phaseT = this.stage === 1 ? SIEGE.stage1 : ROUND.live; this.events.push(['phase', 'live']); }
     else if (this.phase === 'live') {
-      const o = this.map.objective;
-      let att = 0, def = 0;
+      this.liveT += dt;
       const atkTeam = this.attackers();
-      const on = [];
-      for (const P of this.players.values()) {
-        if (!P.alive || P.st.down) continue;
-        if (Math.hypot(P.st.x - o.x, P.st.z - o.z) > o.r || Math.abs(P.st.y - o.y) > 2.5) continue;
-        if (P.team === atkTeam) { att++; on.push(P); } else def++;
+      // Are the attackers bringing a banner down right now? (Keeps the clock from running out under them.)
+      let onIt = false;
+      if (this.stage === 1) {
+        this.map.outposts.forEach((o, i) => {
+          const q = this.posts[i];
+          if (q.taken) return;
+          const { att, def, on } = this.inRing(o, atkTeam);
+          if (this.pull(q, 'p', att, def, on, dt)) onIt = true;
+          q.cont = att > 0 && def >= att;
+          if (q.p >= SIEGE.post) this.takePost(i);
+        });
+      } else {
+        const { att, def, on } = this.inRing(this.map.objective, atkTeam);
+        if (this.pull(this, 'progress', att, def, on, dt)) onIt = true;
+        this.contested = att > 0 && def >= att;
       }
-      if (att > 0 && def === 0) {
-        this.progress += dt * Math.min(2, 1 + 0.25 * (att - 1));
-        this.best[this.round] = Math.max(this.best[this.round], this.progress);
-        for (const P of on) P.stats.cap += dt;
-      } else if (att === 0) this.progress = Math.max(0, this.progress - dt * 0.2);
-      this.contested = att > 0 && def > 0;
-      if (this.progress >= ROUND.capture) this.endRound(ROUND.live - this.phaseT);
-      else if (this.phaseT <= 0) this.endRound(false);
+      this.best[this.round] = Math.max(this.best[this.round], siegeScore(this.posts, this.progress));
+      if (this.stage === 2 && this.progress >= ROUND.capture) this.endRound(this.liveT);
+      else if (this.phaseT <= 0) {
+        // Overtime: the clock holds at nothing while the attackers are bringing a banner down, until they've stopped a
+        // moment (held, or driven off) or it's run long enough.
+        this.phaseT = 0;
+        this.otGrace = onIt ? 1 : this.otGrace - dt;
+        this.overtime = this.otGrace > 0 && this.otT < SIEGE.overtime;
+        if (this.overtime) this.otT += dt;
+        else this.endRound(false);
+      }
     } else if (this.phase === 'end' && this.phaseT <= 0) {
       if (this.round === 0) this.startRound(1);
       else if (!this.over) { this.over = true; this.room.onMatchOver(this.winner()); }
     }
+  }
+
+  beingTaken(o) { const { att, def } = this.inRing(o, this.attackers()); return att > def; }
+
+  // Who's standing in a capture ring: attackers and defenders up on their feet, and the attackers among them.
+  inRing(o, atkTeam) {
+    let att = 0, def = 0;
+    const on = [];
+    for (const P of this.players.values()) {
+      if (!P.alive || P.st.down) continue;
+      if (Math.hypot(P.st.x - o.x, P.st.z - o.z) > o.r || Math.abs(P.st.y - o.y) > 2.5) continue;
+      if (P.team === atkTeam) { att++; on.push(P); } else def++;
+    }
+    return { att, def, on };
+  }
+
+  // Attackers who outnumber the defenders standing in a ring bring its banner down: at full speed (quicker the more of
+  // them) with no defender in it, slowed by the share of the ring the defenders hold. As many defenders as attackers
+  // hold it where it is; with no attacker in it, it creeps back up. Says whether it's coming down.
+  pull(obj, key, att, def, on, dt) {
+    if (att > def) {
+      obj[key] += dt * Math.min(2, 1 + 0.25 * (att - 1)) * (att - def) / (att + def);
+      for (const P of on) P.stats.cap += dt;
+      return true;
+    }
+    if (att === 0) obj[key] = Math.max(0, obj[key] - dt * 0.2);
+    return false;
+  }
+
+  // An outpost falls: it's the attackers' from now on. The first buys them more time; the second opens the fort.
+  takePost(i) {
+    const q = this.posts[i];
+    q.taken = true; q.p = SIEGE.post; q.cont = false;
+    this.events.push(['post', i]);
+    // (Taken in overtime, the clock starts again from what it's given.)
+    this.otT = 0; this.otGrace = 0; this.overtime = false;
+    if (this.posts.every((p) => p.taken)) {
+      this.stage = 2;
+      this.phaseT = SIEGE.stage2;
+      this.events.push(['stage', 2]);
+    } else this.phaseT = Math.max(0, this.phaseT) + SIEGE.bonus;
   }
 
   // ---- conquest ----
@@ -782,7 +892,7 @@ export class Game {
       if (f.own >= 0) held[f.own]++;
     });
     // Short of banners: that side's tickets drain away.
-    if (held[0] !== held[1]) { const lose = held[0] > held[1] ? 1 : 0; this.tickets[lose] = Math.max(0, this.tickets[lose] - CQ.bleed * Math.abs(held[0] - held[1]) * dt); }
+    if (held[0] !== held[1]) { const lose = held[0] > held[1] ? 1 : 0; this.tickets[lose] = Math.max(0, this.tickets[lose] - this.bleed * Math.abs(held[0] - held[1]) * dt); }
     // How the tickets went, every five seconds, for the results.
     if (!this.cqHist) this.cqHist = [];
     if (this.tickN % 150 === 0) this.cqHist.push([Math.round(CQ.time - this.phaseT), Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])]);
@@ -802,6 +912,8 @@ export class Game {
 
   endRound(took) {
     this.results[this.round] = took;
+    this.taken[this.round] = this.posts.filter((q) => q.taken).length;
+    this.overtime = false;
     this.phase = 'end';
     this.phaseT = this.round === 0 ? ROUND.end : ROUND.matchEnd;
     this.events.push(['round', this.round, took === false ? -1 : Math.round(took)]);
@@ -809,7 +921,9 @@ export class Game {
 
   startRound(r) {
     this.round = r;
-    this.phase = 'prep'; this.phaseT = ROUND.prep; this.progress = 0;
+    this.phase = 'prep'; this.phaseT = ROUND.prep; this.progress = 0; this.contested = false;
+    this.newStages();
+    for (const P of this.players.values()) P.fell = null;
     this.world.reset();
     // News of pieces from this last tick is about the world just put back: it mustn't reach anyone after the fresh start.
     this.events = this.events.filter((e) => !['bar', 'pb', 'pd', 'rb', 'mh', 'mw', 'stick'].includes(e[0]));
@@ -835,8 +949,10 @@ export class Game {
   // ---- network views ----
   initFor() {
     return { broken: this.brokenSince.slice(), damaged: this.damagedList(), bars: this.barList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase,
-      mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart };
+      mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart, stage: this.stage, posts: this.postView() };
   }
+  // Siege's outposts at a glance: how far each one's banner has come down, in hundredths, or -1 once taken.
+  postView() { return this.posts.map((q) => (q.taken ? -1 : Math.round((q.p / SIEGE.post) * 100))); }
   // Conquest at a glance: [tickets Russet, tickets Bluebell, then per banner: holder, pull (-100..100), in dispute, pulling side].
   cqView() {
     const out = [Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])];
@@ -874,7 +990,10 @@ export class Game {
     return {
       t: 's', tm: Math.round(this.time * 1000), p: ps, pr, ev,
       sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
-      g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0],
+      // Siege: round, attackers, phase, clock, banner pulled, banner in dispute, stage, outposts (see postView), which
+      // outposts are in dispute (a bit each), overtime.
+      g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0,
+        this.stage, this.postView(), this.posts.reduce((b, q, i) => b | (q.cont ? 1 << i : 0), 0), this.overtime ? 1 : 0],
       cq: this.cq ? this.cqView() : undefined,
       sb: this.tickN % 30 === 0 ? [...this.players.values()].map((P) => [P.id, P.stats.k, P.stats.d, Math.round(P.stats.wreck), Math.round(P.stats.cap), Math.round(P.stats.mend), P.stats.up]) : undefined,
     };

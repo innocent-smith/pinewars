@@ -209,11 +209,34 @@ export function buildMap() {
 
   // ---- Spawns and the objective ----
   const spawns = {
-    attack: [], defend: [],
+    attack: [], defend: [], forecourt: [],
   };
-  for (let i = 0; i < 10; i++) spawns.attack.push({ x: -7 + (i % 5) * 3.5, z: 50 + Math.floor(i / 5) * 4, yaw: Math.PI });
-  for (let i = 0; i < 10; i++) spawns.defend.push({ x: MUSTER.x - 5 + (i % 5) * 2.5, z: MUSTER.z + 1.5 - Math.floor(i / 5) * 3, yaw: 0 });
-  const objective = { x: 0, z: -21, r: 5.5, y: F };
+  // Twenty a side, so sixteen coming back at once each find a spot of their own. In the attackers' camp they stand
+  // in rows clear of the tents and the fire pit (drawn at 0, 56); on the muster ground's level terrace in four rows of five.
+  const ATTACK = [[-6, 46], [-3, 46], [0, 46], [3, 46], [6, 46], [-7, 50], [-3.5, 50], [0, 50], [3.5, 50], [7, 50],
+    [-7, 54], [-3.5, 54], [3.5, 54], [7, 54], [-6.5, 58.5], [-3, 58.5], [3, 58.5], [6.5, 58.5], [0, 61], [0, 42.5]];
+  for (const [x, z] of ATTACK) spawns.attack.push({ x, z, yaw: Math.PI });
+  for (let i = 0; i < 20; i++) spawns.defend.push({ x: MUSTER.x - 4.4 + (i % 5) * 2.2, z: MUSTER.z + 3 - Math.floor(i / 5) * 2.3, yaw: 0 });
+  // (A wider ring than for 8 a side, so a crowd of both sides fits in it.)
+  const objective = { x: 0, z: -21, r: 6.5, y: F };
+  // Before the banner can be taken, the attackers must take two outposts in the field: the woodcutters' Lodge on the
+  // west flank (its ring takes in the whole cabin, so it can be fought for inside) and the Well on the east. Each has a
+  // pole for its banner, a garrison on its fort side where defenders come back while it's theirs, and ground on the
+  // far side, away from the fort, where attackers come back once it's been taken.
+  const spots = (list, yaw) => list.map(([sx, sz]) => ({ x: sx, z: sz, yaw }));
+  // (The signal fire the attackers light when they take one burns between it and their ground.)
+  const post = (id, name, x, z, pole, fire, garrison, back) => ({ id, name, x, z, r: 6.5, y: gy(x, z), pole: { x: pole[0], z: pole[1], y: gy(...pole) },
+    fire: { x: fire[0], z: fire[1] }, garrison: spots(garrison, Math.PI), spawns: spots(back, 0) });
+  const outposts = [
+    post('lodge', 'the Lodge', -27.5, 14, [-25.4, 17.4], [-26.5, 23],
+      [[-35, 6.5], [-32.5, 6.5], [-30, 6.5], [-27.5, 6.5], [-25, 6.5], [-36, 4], [-33.5, 4], [-31, 4], [-28.5, 4], [-26, 4]],
+      [[-33, 26.5], [-30.5, 27], [-28, 26.5], [-25.5, 26.5], [-23, 26.5], [-32, 29.5], [-29.5, 29.5], [-27, 29.5], [-24.5, 29.5], [-22, 29.5]]),
+    post('well', 'the Well', 28, 16, [29.7, 17.6], [28, 21.5],
+      [[24, 7], [26.5, 7], [29, 7], [31.5, 7], [34, 7], [27, 4.5], [29.5, 4.5], [32, 4.5], [34.5, 4.5], [37, 4.5]],
+      [[23, 24.5], [25.5, 24.5], [28, 24.5], [30.5, 24.5], [33, 24.5], [24, 27.5], [26.5, 27.5], [29, 27.5], [31.5, 27.5], [34, 27.5]]),
+  ];
+  // The defenders march out from the berm under the south wall, either side of the gate, at the start of a round.
+  for (const z of [-4.8, -3.2]) for (const x of [-14.5, -12, -9.5, -7, -4.5, 4.5, 7, 9.5, 12, 14.5]) spawns.forecourt.push({ x, z, yaw: Math.PI });
 
   // The worn ground drawn on the map: the road from camp to gate, the yard, the sally path, the muster ground.
   const road = (x, z) => {
@@ -224,7 +247,7 @@ export function buildMap() {
     return 0;
   };
   return { id: 'pinehold', mode: 'siege', name: 'Pinehold', ground: groundHeight, grade: pineholdGrade, road, water: null,
-    pieces, trees, rocks, decor, spawns, objective, fort: FORT, bounds: BOUNDS,
+    pieces, trees, rocks, decor, spawns, objective, outposts, fort: FORT, bounds: BOUNDS,
     // Attackers wait inside this ring, marked out with ribbons, until the battle starts.
     pen: { x: 0, z: 54, r: 14 } };
 }

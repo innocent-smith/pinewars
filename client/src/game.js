@@ -110,6 +110,9 @@ export class ClientGame {
     this.r.resetSupports();
     this.r.checkSupports(true);
     this.r.setDefenders(1 - msg.attackers);
+    // Siege's stages as they stand: the outposts, then the fort (quietly: this is joining, or a new round).
+    this.stage = msg.stage ?? 2; this.lastPosts = null;
+    if (this.r.outposts) { this.r.outposts.setPosts(msg.posts || [], 0, msg.attackers); this.r.outposts.setStage(this.stage, true); }
     // The room code picks the weather, so everyone in a room sees the same sky.
     const code = this.roomCode || '';
     let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -151,6 +154,11 @@ export class ClientGame {
     this.g = s.g; this.gAt = now;
     if (s.cq) { this.cqv = s.cq; this.r.cq?.setFlags(s.cq); }
     if (prevG && prevG[0] !== s.g[0]) this.r.setDefenders(1 - s.g[1]);
+    if (this.r.outposts && s.g[7]) {
+      this.r.outposts.setPosts(s.g[7], s.g[8], s.g[1]);
+      // (Missed the moment the fort opened? Then just show it open.)
+      if (s.g[6] !== this.stage && !s.ev.some((e) => e[0] === 'stage')) { this.stage = s.g[6]; this.r.outposts.setStage(this.stage, true); }
+    }
     const mine = this.myTeam();
     this.fallen = s.p.filter((p) => (p[7] & 2049) === 2049 && p[11] === mine && p[0] !== this.me).map((p) => ({ id: p[0], x: p[1] / 100, y: p[2] / 100, z: p[3] / 100, left: p[15] / 100, help: p[16] / 100, by: p[17] }));
     this.meRow = players.get(this.me);
@@ -173,7 +181,8 @@ export class ClientGame {
       this.pending = []; this.tp = 0; this.setDown(!!me.down);
       // Face the fort (attackers) or the yard (defenders) on spawn; in Conquest, the middle of the field.
       const atk = this.g && this.myTeam() === this.g[1];
-      this.yaw = this.mode === 'conquest' ? Math.atan2(me.x, me.z) : atk ? 0 : Math.PI; this.pitch = 0;
+      const o = this.world.map.objective;
+      this.yaw = this.mode === 'conquest' ? Math.atan2(me.x, me.z) : atk ? (this.stage === 2 && o ? Math.atan2(me.x - o.x, me.z - o.z) : 0) : Math.PI; this.pitch = 0;
       this.prev = { x: me.x, y: me.y, z: me.z };
       this.smooth = { x: 0, y: 0, z: 0 };
       this.deathAt = null; this.deathLook = null;
@@ -598,9 +607,13 @@ export class ClientGame {
         if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t;
         play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
         if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
-        const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
+        const atk = this.myTeam() === this.g?.[1];
+        if (this.stage === 1) this.hud.banner(atk ? 'Take the Lodge and the Well!' : 'Hold the Lodge and the Well!', atk ? 'Then storm the fort.' : 'Then hold the fort.');
+        else this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
       } break;
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
+      case 'post': this.postFell(e[1]); break;
+      case 'stage': this.fortOpens(); break;
       case 'round': {
         if (this.mode === 'conquest') {
           const w = e[2], mine = this.myTeam();
@@ -646,6 +659,30 @@ export class ClientGame {
     // Whoever took it gives a cheer.
     if (own >= 0) this.roar((a) => a.team === own && Math.hypot(a.group.position.x - m.x, a.group.position.z - m.z) < m.r + 3, 0.05, 0.9);
     if (own === mine && this.zoneLast === i && this.pred) setTimeout(() => { if (this.active && this.pred) voice(this.pred.species, 'cry', null, this.me); }, 150);
+  }
+
+  // Siege: an outpost falls to the attackers. Its bell rings out a last time, its banner comes down and theirs goes up,
+  // and they light a fire beside it whose smoke can be seen across the field.
+  postFell(i) {
+    const o = this.world.map.outposts?.[i];
+    if (!o) return;
+    const atk = this.g?.[1] ?? 0, weTook = this.myTeam() === atk;
+    this.r.outposts?.take(i, atk);
+    play('alarm', [o.pole.x, o.pole.y + 6, o.pole.z], 1);
+    play('crackle', [o.fire.x, o.y + 0.5, o.fire.z], 1, 0.8);
+    if (weTook) { play('ready', null, 0.9); play('capTick', null, 0.7, 1.6); } else play('lose', null, 0.35);
+    this.roar((a) => a.team === atk && Math.hypot(a.group.position.x - o.x, a.group.position.z - o.z) < o.r + 6, 0.05, 0.9);
+    this.hud.postFell(i); this.hud.timeAdded();
+  }
+
+  // Both outposts taken: the fort's war horn and drums, the beacons on the gate towers, its ring drawn round the banner.
+  fortOpens() {
+    this.stage = 2;
+    this.r.outposts?.setStage(2, false);
+    play('horn', null, 1);
+    [0.8, 1.25, 1.7, 2.15, 2.4].forEach((d, k) => setTimeout(() => { if (this.active) play('drum', null, k >= 3 ? 0.8 : 0.55); }, d * 1000));
+    this.roar((a) => a.team === this.g?.[1], 0.4, 1.4);
+    this.hud.fortOpens(); this.hud.timeAdded();
   }
 
   // Something big going into the river: a ring of spray and a splash.
@@ -1088,6 +1125,22 @@ export class ClientGame {
     }
   }
 
+  // Siege's outposts, heard: the bell of one being pulled down rings out across the field every few seconds (so a
+  // defender at the other one knows which); close to one, its banner ticks as it comes down; a fight for it, an alarm.
+  postSounds(g) {
+    const now = performance.now(), P = this.pred, last = this.lastPosts || g[7];
+    this.world.map.outposts.forEach((o, i) => {
+      const v = g[7][i], was = last[i];
+      if (v < 0 || g[2] !== 'live') return;
+      const near = P && Math.hypot(P.x - o.x, P.z - o.z) < o.r + 4, cont = !!(g[8] & (1 << i));
+      if (v > was && now > (this.bellAt?.[i] || 0)) { (this.bellAt ||= [])[i] = now + 2400; play('alarm', [o.pole.x, o.pole.y + 6, o.pole.z], 0.9); }
+      if (near && Math.floor(v / 10) > Math.floor(was / 10)) play('capTick', null, 0.6, 1 + v / 100);
+      if (near && cont && !this.postCont?.[i]) play('contested', null, 0.7);
+      (this.postCont ||= [])[i] = cont;
+    });
+    this.lastPosts = g[7];
+  }
+
   updateHud() {
     const g = this.g;
     if (!g) return;
@@ -1113,16 +1166,19 @@ export class ClientGame {
       if (id >= 0) { const p = this.world.pieces[id], up = !!this.world.alive[id]; mend = { k: p.k, up, busy: this.pred.build >= 0, pct: up ? this.world.hp[id] / p.hp : this.r.pieces.work.get(id) || 0, blocked: !up && (this.r.pieces.work.get(id) || 0) >= 0.995 }; }
     }
     this.r.setCapture(prog / 20, g[1], !!g[5]);
+    if (this.r.outposts && g[7]) this.postSounds(g);
     // The banner coming down ticks, rising in pitch; a contest sounds an alarm.
     const step = Math.floor(prog);
     if (g[2] === 'live' && step > (this.lastCapStep ?? 0) && prog > 0.5) play('capTick', null, 0.6, 1 + prog / 20);
     this.lastCapStep = step;
     // War drums in the last half minute (in Conquest, also once either side is down to its last few tickets).
     const cqLow = this.mode === 'conquest' && this.cqv && Math.min(this.cqv[0], this.cqv[1]) <= 20;
-    if (g[2] === 'live' && phaseT > 0 && (phaseT < 30 || cqLow)) {
+    // (And on through overtime, fast.)
+    const ot = g[2] === 'live' && !!g[9];
+    if (g[2] === 'live' && (phaseT > 0 || ot) && (phaseT < 30 || cqLow || ot)) {
       const now = performance.now() / 1000;
       if (now >= (this.drumAt ?? 0)) {
-        const fast = phaseT < 10 || (cqLow && Math.min(this.cqv[0], this.cqv[1]) <= 8);
+        const fast = phaseT < 10 || ot || (cqLow && Math.min(this.cqv[0], this.cqv[1]) <= 8);
         this.drumN = (this.drumN ?? 0) + 1;
         play('drum', null, (this.drumN % (fast ? 2 : 4) === 1 ? 0.55 : 0.32) * (fast ? 1 : 0.8));
         this.drumAt = now + (fast ? 0.42 : 0.85);
@@ -1228,6 +1284,7 @@ export class ClientGame {
       cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred, bars: cq ? () => this.world.barsUp() : null,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
+      stage: this.mode === 'conquest' ? 0 : g[6] ?? 2, posts: g[7], postCont: g[8] ?? 0, overtime: !!g[9], postNames: this.world.map.outposts?.map((o) => o.name),
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,
       down: this.pred && this.pred.down && this.meRow && this.meRow.length > 15 ? { left: this.meRow[15] / 100, help: this.meRow[16] / 100, by: this.meRow[17] ? this.nameOf(this.meRow[17]) : '', quit: Math.max(0, this.pred.quitT) / DOWN.quit } : null,
     });

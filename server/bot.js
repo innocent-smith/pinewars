@@ -37,6 +37,12 @@ export class Bot {
     const P = this.P;
     this.hop = null;
     this.yaw = P.st.yaw; this.pitch = 0; this.path = null; this.goal = null; this.target = null; this.post = null;
+    // A defender back at an outpost's garrison looks after that outpost first.
+    const g = this.game;
+    if (!g.cq && g.stage === 1 && !g.isAttacker(P)) {
+      let bd = 14; this.postI = null;
+      g.map.outposts.forEach((o, i) => { const d = Math.hypot(o.x - P.st.x, o.z - P.st.z); if (!g.posts[i].taken && d < bd) { bd = d; this.postI = i; this.postAt = this.t + 3; } });
+    }
     this.lastX = P.st.x; this.lastZ = P.st.z; this.stuckT = 0; this.job = null;
     this.wall = null; this.wallT = 0; this.climbT = 0;
     this.known.clear(); this.alarm = null; this.seeing = false; this.tend = 0; this.watchAt = null;
@@ -84,8 +90,9 @@ export class Bot {
     const K = T && this.known.get(T.id);
     if (T && !K) T = null;
     // Once inside the walls, attackers go for the banner and only fight what's right on them.
-    const o = g.map.objective;
-    if (T && atk && !g.cq && st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16 && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
+    // (And while the outposts stand, attackers in the ring they're taking stay in it.)
+    const o = g.cq ? null : this.ring().o, inRing = o && (g.stage === 1 ? Math.hypot(st.x - o.x, st.z - o.z) < o.r - 0.5 : st.z < g.map.fort.z1 - 1 && Math.hypot(st.x - o.x, st.z - o.z) < 16);
+    if (T && atk && inRing && Math.hypot(K.x - st.x, K.z - st.z) > 3.5 && sp.weapon.kind === 'melee') T = null;
     // A foe it can't see right now is only where it was last seen.
     const V = T && this.seeing ? T : null;
     if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
@@ -145,7 +152,7 @@ export class Bot {
   // Who to go for, of those it has noticed.
   pickTarget(atk) {
     const g = this.game, P = this.P, st = P.st;
-    const o = g.map.objective;
+    const o = g.cq ? g.map.objective : this.ring().o;
     let best = null, bs = 1e9;
     for (const [id, K] of this.known) {
       const Q = g.players.get(id);
@@ -156,7 +163,7 @@ export class Bot {
       let score = d;
       // A foe on the ground is left be, unless it's right here, nobody else is about, and it's that sort of bot.
       if (Q.st.down) { if (K.spare || d > 3.4 || this.t - K.last > 1) continue; score += 40; }
-      if (!atk && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 2) score -= 12; // defenders mind the banner first
+      if (!atk && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 2) score -= 12; // defenders mind the banner (or the outpost) first
       if (atk && (Q.st.build >= 0 || Q.st.help)) score -= 6; // whoever's putting the wall, or a friend, back up
       if (this.target === id) score -= 3; // stick with a target
       if (this.t - K.last > 0.5) score += 8; // someone in view comes before someone who isn't
@@ -227,7 +234,7 @@ export class Bot {
     if (!bow && d > 9) { this.travel({ x, z }, cmd, dt, atk); return; }
     this.smashing = false;
     this.face(x, z, K.y + 1, dt, cmd);
-    if (!bow && d > 1.2 && (atk || z < this.game.map.fort.z1 + 8)) this.steer(x, z, cmd);
+    if (!bow && d > 1.2 && (atk || this.mayGo(x, z, 8))) this.steer(x, z, cmd);
     if (bow && st.draw > 0) cmd.b |= BTN.attack; // keep it drawn
   }
 
@@ -251,12 +258,12 @@ export class Bot {
 
   // A friend on the ground near by, and no foe on top of us: go and get them up (players first; one bot to a friend).
   helpUp(V, cmd, dt, atk) {
-    const g = this.game, P = this.P, st = P.st, o = g.cq ? (this.cqFlag != null ? g.map.flags[this.cqFlag] : { x: 1e6, z: 1e6, r: 0 }) : g.map.objective;
+    const g = this.game, P = this.P, st = P.st, ring = g.cq ? null : this.ring(), o = g.cq ? (this.cqFlag != null ? g.map.flags[this.cqFlag] : { x: 1e6, z: 1e6, r: 0 }) : ring.o;
     if (g.phase !== 'live' || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 5.5)) { this.tend = 0; return false; }
     if ((this.tendT -= dt) <= 0) {
       this.tendT = rnd(0.3, 0.6);
       let best = 0, bs = 1e9;
-      const F = g.map.fort, danger = !g.cq && (g.contested || g.progress > 1), onBanner = atk && Math.hypot(st.x - o.x, st.z - o.z) < o.r;
+      const F = g.map.fort, danger = !g.cq && ring.danger, onBanner = atk && Math.hypot(st.x - o.x, st.z - o.z) < o.r;
       for (const f of g.fallen[P.team]) {
         const Q = g.players.get(f.id);
         if (!Q || !Q.alive || !Q.st.down) continue;
@@ -265,7 +272,7 @@ export class Bot {
         if (Q.helper && Q.helper !== P.id) continue;
         // The banner comes first, and defenders don't stray outside the walls for another bot.
         if (!atk && danger && Math.hypot(f.x - o.x, f.z - o.z) > o.r - 0.5) continue;
-        if (!atk && Q.bot && d > 4 && !(f.x > F.x0 && f.x < F.x1 && f.z > F.z0 && f.z < F.z1)) continue;
+        if (!atk && Q.bot && d > 4 && g.stage !== 1 && !(f.x > F.x0 && f.x < F.x1 && f.z > F.z0 && f.z < F.z1)) continue;
         let taken = false;
         for (const R of g.players.values()) if (R.bot && R.bot !== this && R.alive && !R.st.down && R.bot.tend === f.id) { taken = true; break; }
         if (taken) continue;
@@ -298,7 +305,9 @@ export class Bot {
       this.watchT = rnd(1.4, 3.6);
       const holes = atk ? [] : g.brokenSince.filter((id) => g.world.pieces[id].wall && g.world.pieces[id].k !== 'door');
       const r = Math.random();
-      if (!atk && r < 0.3) this.watchAt = [rnd(-2, 2), F.z1];
+      // Guarding an outpost: mostly watch the way the attackers come.
+      if (!atk && !g.cq && g.stage === 1) { const o = this.ring().o; this.watchAt = r < 0.7 ? [o.x + rnd(-10, 10), o.z + rnd(10, 20)] : [st.x + rnd(-12, 12), st.z + rnd(-12, 12)]; }
+      else if (!atk && r < 0.3) this.watchAt = [rnd(-2, 2), F.z1];
       else if (!atk && r < 0.6 && holes.length) { const p = g.world.pieces[holes[Math.floor(Math.random() * holes.length)]]; this.watchAt = [p.x, p.z]; }
       else { const a = st.yaw + rnd(-3.1, 3.1); this.watchAt = [st.x - Math.sin(a) * 12, st.z - Math.cos(a) * 12]; }
     }
@@ -312,7 +321,8 @@ export class Bot {
     const g = this.game, st = this.P.st, F = g.map.fort, top = F.floor + 2.05;
     const onDeck = st.y > top - 0.4 && st.z > F.z1 - 2.3 && st.z < F.z1 && Math.abs(st.x) > 6;
     const o = g.map.objective;
-    let needed = g.contested || g.progress > 0.2;
+    // (Nobody goes up while the outposts stand: the defenders are all out in the field.)
+    let needed = g.stage === 1 || g.contested || g.progress > 0.2;
     // Anyone it knows to be closing on the banner brings it down (unless there are plenty at home already).
     if (!needed) { let foes = 0, mates = 0; for (const Q of g.players.values()) if (Q.alive && !Q.st.down) { if (Q.team !== this.P.team) { const K = this.knows(Q); if (K && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 5) foes++; } else if (Math.hypot(Q.st.x - o.x, Q.st.z - o.z) < o.r + 4) mates++; } needed = foes > mates; }
     if ((this.wallT -= dt) <= 0) {
@@ -363,7 +373,8 @@ export class Bot {
   // breach near them that attackers aren't coming through.
   mend(T, cmd, dt) {
     const g = this.game, P = this.P, st = P.st, w = g.world, F = g.map.fort;
-    const busy = SPECIES[st.species].weapon.kind === 'bow' || g.phase !== 'live' || (!g.cq && (g.contested || g.progress > 1)) || this.foeInside(16)
+    // (While the outposts stand, only those near the wall see to it, and not while their outpost is under attack.)
+    const busy = SPECIES[st.species].weapon.kind === 'bow' || g.phase !== 'live' || (!g.cq && (this.ring().danger || (g.stage === 1 && st.z > F.z1 + 10))) || this.foeInside(16)
       || (T && T.alive && Math.hypot(T.st.x - st.x, T.st.z - st.z) < 7);
     if (busy) { this.job = null; return false; }
     if (this.job != null && !this.needs(this.job)) { this.job = null; this.jobT = 0; }
@@ -437,16 +448,66 @@ export class Bot {
   goalFor(atk) {
     const g = this.game, o = g.map.objective;
     if (g.cq) return this.cqGoal();
+    if (g.stage === 1) {
+      const { o: q, danger, i } = this.ring(), k = this.rank();
+      // A spot of its own in the ring, clear of the cabin or the well in the middle.
+      if (atk || danger) { const a = k * 2.4 + i, rr = 3.8 + (k % 3) * 0.5; return { x: q.x + Math.cos(a) * rr, z: q.z + Math.sin(a) * rr }; }
+      // Quiet: defenders stand guard round it, mostly on the side the attackers come from (and some in it).
+      const a = ((k * 0.618) % 1 - 0.5) * 3.6, rr = 3 + (k % 4) * 1.7;
+      return { x: q.x + Math.sin(a) * rr, z: q.z + Math.cos(a) * rr };
+    }
     if (atk) return { x: o.x + Math.sin(this.id * 1.7) * 2, z: o.z + Math.cos(this.id * 1.3) * 2 };
     if (!this.post) {
-      const k = this.id % 7;
-      const posts = [[0, -12], [-4, -12.5], [4, -12.5], [-11, -14], [11, -14], [-3, -21], [3, -24]];
-      const [x, z] = posts[k];
+      // The gate first, then the yard, the flanks and the sally port, so a big side spreads round the whole fort.
+      const posts = [[0, -12], [-4, -12.5], [4, -12.5], [-11, -14], [11, -14], [-3, -21], [3, -24], [-14, -23], [14, -23], [9, -17], [-6, -29], [6, -29]];
+      const [x, z] = posts[this.id % posts.length];
       this.post = { x: x + rnd(-1, 1), z: z + rnd(-1, 1) };
     }
     // If the attackers are on the banner, everybody goes home.
     if (g.contested || g.progress > 1) return { x: o.x + this.homeX, z: o.z + this.homeZ };
     return this.post;
+  }
+
+  // ---- Siege's stages ----
+  // Its place among the bots and players on its side, for sharing them out.
+  rank() {
+    const P = this.P;
+    let k = 0;
+    for (const Q of this.game.players.values()) if (Q.team === P.team && Q.id < P.id) k++;
+    return k;
+  }
+
+  // Which outpost it's fighting over while they stand. Attackers split between them, then all go for whichever is left.
+  // Defenders guard one each, and three in four run to one that's being pulled down. Looked at again every few
+  // seconds, so nobody dithers between the two.
+  postFor() {
+    const g = this.game, open = [];
+    g.posts.forEach((q, i) => { if (!q.taken) open.push(i); });
+    if (open.length < 2) return open[0] ?? 0;
+    if (this.postI != null && this.t < this.postAt) return this.postI;
+    this.postAt = this.t + rnd(2.5, 4);
+    const k = this.rank();
+    if (!g.isAttacker(this.P)) {
+      const hot = open.filter((i) => g.posts[i].cont || g.posts[i].p > 0.6);
+      if (hot.length === 1 && k % 4 !== 0) return (this.postI = hot[0]);
+    }
+    return (this.postI = k % 2);
+  }
+
+  // The ring it's fighting over (an outpost, or the banner once they've fallen), and whether attackers are on it.
+  ring() {
+    const g = this.game;
+    if (g.stage === 1) { const i = this.postFor(), q = g.posts[i]; return { o: g.map.outposts[i], danger: q.cont || q.p > 0.6, i }; }
+    return { o: g.map.objective, danger: g.contested || g.progress > 1, i: -1 };
+  }
+
+  // How far a defender goes after a foe: not far outside the walls, or (while the outposts stand) from its outpost.
+  mayGo(x, z, extra) {
+    const g = this.game;
+    if (z < g.map.fort.z1 + extra) return true;
+    if (g.stage !== 1) return false;
+    const o = this.ring().o;
+    return Math.hypot(x - o.x, z - o.z) < o.r + extra + 4;
   }
 
   // ---- aiming ----
@@ -486,7 +547,8 @@ export class Bot {
     this.repathT -= dt;
     if ((goalMoved || this.repathT <= 0) && g.searches > 0) {
       g.searches--;
-      const wreck = sp.weapon.structure >= 2 ? 0.7 : sp.weapon.structure >= 1 ? 1.2 : 3;
+      // (Defenders go round, through the sally port, rather than break their own walls to get home.)
+      const wreck = !atk ? 200 : sp.weapon.structure >= 2 ? 0.7 : sp.weapon.structure >= 1 ? 1.2 : 3;
       this.path = nav.path(st.x, st.z, goal.x, goal.z, wreck, 9000, P.team);
       this.pathI = 1; this.repathT = rnd(1.4, 2.2); this.goal = goal;
     }
@@ -542,7 +604,7 @@ export class Bot {
     this.smashing = false;
     const dx = q.x - st.x, dz = q.z - st.z, d = Math.hypot(dx, dz);
     // Defenders don't chase far outside the walls.
-    if (!atk && q.z > g.map.fort.z1 + 10) { this.target = null; return this.travel(this.goalFor(false), cmd, dt, false); }
+    if (!atk && !this.mayGo(q.x, q.z, 10)) { this.target = null; return this.travel(this.goalFor(false), cmd, dt, false); }
 
     if (w.kind === 'bow') return this.fightBow(T, cmd, dt, d);
     if (w.kind === 'crossbow') return this.fightCrossbow(T, cmd, dt, d, atk);

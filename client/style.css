@@ -189,6 +189,28 @@ body:has(#results:not([hidden])) #lobby { visibility: hidden; }
 .capture { display: flex; align-items: center; gap: 8px; font-weight: 800; color: #fbf1d8; text-shadow: 0 0 4px var(--ink), 1px 1px 0 var(--ink); }
 .capture-bar { flex: 0 0 auto; width: 220px; height: 14px; background: rgba(251,241,216,.85); border: 2.5px solid var(--ink); border-radius: 8px 4px 9px 5px; overflow: hidden; }
 #hud-cap-text { white-space: nowrap; }
+/* Siege's outposts: a mark for each, an axe for the Lodge and a bucket for the Well, filling with the attackers' color
+   as its banner comes down. Once the fort opens they shrink beside the banner's bar, which grows in. */
+.posts { display: flex; gap: 6px; }
+.post { position: relative; flex: 0 0 auto; width: 30px; height: 30px; border: 2.5px solid var(--ink); border-radius: 50%; background: #efe3c3; overflow: hidden; box-shadow: 1px 2px 0 rgba(42,29,21,.4); transition: width .5s, height .5s; }
+.post i { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--k, 0) * 100%); background: var(--atk, var(--russet)); transition: height .2s; }
+.post svg { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.post svg .head { fill: #fbf1d8; }
+.post.taken { background: var(--atk, var(--russet)); }
+.post.taken svg { stroke: #fbf1d8; }
+.post.taken svg .head { fill: rgba(251,241,216,.3); }
+.post.cont { animation: cont .5s ease-in-out infinite alternate; }
+.post.just { animation: stamp .9s ease-out; }
+@keyframes stamp { 0% { transform: scale(1.8) rotate(-10deg); } 45% { transform: scale(.9) rotate(2deg); } 100% { transform: none; } }
+.capture.stage1 .capture-bar, .capture.stage1 #hud-cap-text { display: none; }
+.capture.fort .post { width: 20px; height: 20px; border-width: 2px; }
+.capture.fort .post svg { stroke-width: 2.6; }
+.capture.opening .capture-bar { animation: barin 1.3s ease-out; }
+@keyframes barin { from { width: 0; } }
+#hud-time.added { animation: added 1.4s ease-out; }
+@keyframes added { 0%, 55% { color: var(--gold); transform: scale(1.18); } }
+#hud-time.ot { color: #b0321c; animation: ot .55s ease-in-out infinite alternate; }
+@keyframes ot { to { transform: scale(1.12); } }
 #hud-gate { padding: 0 8px; border: 2px solid var(--ink); border-radius: 6px 9px 7px 8px; background: rgba(242,228,196,.92); color: var(--ink); text-shadow: none; font-size: 14px; line-height: 20px; white-space: nowrap; }
 #hud-gate.hurt { background: #f6c9a8; }
 #hud-gate.down { background: var(--russet); color: #fff6e6; }
@@ -355,6 +377,10 @@ body.lowhp #hurt { animation: lowhp 0.95s ease-in-out infinite; }
 #killfeed div { display: flex; align-items: center; gap: 4px; }
 #killfeed img { width: 26px; height: 26px; margin: -4px 0; }
 .board .pic { width: 26px; height: 26px; vertical-align: middle; margin: -6px 4px -6px 0; }
+.board.many td { padding: 1px 6px; font-size: 14px; line-height: 1.25; }
+.board.many tr.head td { padding-top: 6px; font-size: 18px; }
+.board.many .pic { width: 20px; height: 20px; margin: -4px 4px -4px 0; }
+.board.many .tagb { font-size: 9px; padding: 0 4px; border-width: 1px; vertical-align: 1px; }
 #dead-sub .by { width: 44px; height: 44px; vertical-align: middle; margin: -12px 6px -10px 0; }
 /* Wide screens: the title card sits to one side so the fly-over shows the fort. */
 @media (min-width: 1100px) and (min-height: 600px) {

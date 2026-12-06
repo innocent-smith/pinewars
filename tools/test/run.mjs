@@ -27,10 +27,13 @@ const T = [
   { name: 'matchend', file: 'tools/netsim/matchend.mjs', pass: /12 matches ended: 12 told the players, server would have crashed 0 times/ },
   { name: 'fuzz-siege', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'siege' }, pass: /finished[\s\S]*books balance\s*$/ },
   { name: 'fuzz-conquest', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'conquest' }, pass: /finished[\s\S]*books balance\s*$/ },
+  // Siege's stages: the outposts, then the fort, with hand-placed creatures.
+  { name: 'siege-stages', file: 'tools/test/siege-stages.mjs', noRoot: true, pass: allPass },
   // Conquest, played out by bots (seeded, so a failure replays the same way).
   { name: 'conquest-6v6', file: 'tools/test/conquest-sim.mjs', args: ['3', '6', '1'], noRoot: true, pass: allPass },
   { name: 'conquest-2v2', file: 'tools/test/conquest-sim.mjs', args: ['2', '2', '101'], noRoot: true, pass: allPass },
   { name: 'conquest-8v8', file: 'tools/test/conquest-sim.mjs', args: ['1', '8', '201'], noRoot: true, pass: allPass },
+  { name: 'conquest-16v16', file: 'tools/test/conquest-sim.mjs', args: ['1', '16', '301'], noRoot: true, pass: allPass },
 ];
 const want = process.argv.slice(2);
 const list = want.length ? T.filter((t) => want.some((w) => t.name.includes(w))) : T;

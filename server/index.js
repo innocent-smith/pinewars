@@ -6,7 +6,7 @@ import { join, normalize, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { Room, warm } from './room.js';
+import { Room, warm, SIZES, SIZE } from './room.js';
 import { loadDirect, directReady, closeDirect, sawWhoami, isHome, answer } from './direct.js';
 
 const PORT = +(process.env.PORT || 3008);
@@ -140,7 +140,7 @@ function onText(ws, data) {
           const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
           const room = rooms.get(code);
           if (!room) { tell({ t: 'err', code: 'noroom', msg: `There's no room with the code ${code || '(blank)'}. Check the code, or start your own.` }); return; }
-          if (room.clients.size >= 16) { tell({ t: 'err', code: 'full', msg: 'That room is full.' }); return; }
+          if (room.clients.size >= 2 * Math.max(...SIZES)) { tell({ t: 'err', code: 'full', msg: 'That room is full.' }); return; }
           room.join(c);
         } else {
           // Full up: a room being held open for nobody makes way.
@@ -148,7 +148,7 @@ function onText(ws, data) {
           if (rooms.size >= MAX_ROOMS) { tell({ t: 'err', code: 'busy', msg: 'The server is full right now. Try again in a few minutes.' }); return; }
           const room = new Room(makeCode(), (rm) => rooms.delete(rm.code));
           rooms.set(room.code, room);
-          if (m.mode === 'quick') { room.settings.size = 6; room.settings.bots = true; room.settings.mode = m.battle === 'conquest' ? 'conquest' : 'siege'; }
+          if (m.mode === 'quick') { room.settings.size = SIZE; room.settings.bots = true; room.settings.mode = m.battle === 'conquest' ? 'conquest' : 'siege'; }
           room.join(c, m.mode === 'quick' ? m.team : undefined);
           if (m.mode === 'quick') room.start(c);
         }
