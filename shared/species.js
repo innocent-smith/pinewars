@@ -109,7 +109,7 @@ export const SPECIES_IDS = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
 // Each beaver keeps `each` standing (the oldest goes when another is built); `pool` is how many a battle can hold.
 // `need`: sections that must find footing for it to go up at all. `rise`: how far above or below the beaver's feet
 // a section may stand.
-export const BAR = { segs: 5, len: 0.68, thick: 0.4, h: 1.8, dist: 1.75, wing: 0.42, hp: 320, each: 2, pool: 24, need: 3, rise: 1.0 };
+export const BAR = { segs: 5, len: 0.68, thick: 0.4, h: 1.8, dist: 1.75, wing: 0.42, hp: 320, each: 2, pool: 40, need: 3, rise: 1.0 };
 
 // Where each stick of the crossbow's bundle goes: offsets in yaw and pitch from the aim, the same on every machine for
 // shot number n (so a player's own page draws the spray the server judged). One goes straight; the rest spread round it.
