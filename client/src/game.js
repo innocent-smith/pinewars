@@ -281,10 +281,10 @@ export class ClientGame {
     const was = this.stride;
     if (on) this.stride += (Math.PI * Math.min(hs, top * 1.6) * dt) / STEP_LEN[sp];
     if (on && Math.floor(was / Math.PI) !== Math.floor(this.stride / Math.PI)) {
-      const sf = STEP_FEEL[sp] || STEP_FEEL.wolf;
-      play(this.r.stepSound(p.x, p.y, p.z), null, 0.5 * sf[0], sf[1] * (0.95 + Math.random() * 0.1));
+      const sf = STEP_FEEL[sp] || STEP_FEEL.wolf, heard = !(p.chargeT > 0); // (a charge's sound has its own feet)
+      if (heard) play(this.r.stepSound(p.x, p.y, p.z), null, 0.5 * sf[0], sf[1] * (0.95 + Math.random() * 0.1));
       this.printSide = -(this.printSide || 1); this.r.stepPrint(p.x, p.y, p.z, this.yaw, this.printSide, sp);
-      if ((sp === 'wolf' || sp === 'badger') && Math.random() < 0.5) play('jingle', null, 0.2, 0.92 + Math.random() * 0.16);
+      if (heard && (sp === 'wolf' || sp === 'badger') && Math.random() < 0.5) play('jingle', null, 0.2, 0.92 + Math.random() * 0.16);
     }
     // Starting, stopping and strafing: what you carry is a moment behind.
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), vf = -p.vx * sy - p.vz * cy, vs = p.vx * cy - p.vz * sy, k = Math.min(1, dt * 7);
@@ -508,7 +508,8 @@ export class ClientGame {
         const [, id, ab] = e;
         const pos = this.posOf(id);
         if (!pos) break;
-        if (ab !== 'howl') voice(this.speciesOf(id), 'cry', id === me ? null : pos, id);
+        // A call as the skill goes off: the battle cry, but a fox throws its smoke bomb with an effort's grunt.
+        if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' ? 'attack' : 'cry', id === me ? null : pos, id);
         this.r.abilityAvatar(id, ab);
         if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
         if (ab === 'dash' && id !== me) play('dash', pos);

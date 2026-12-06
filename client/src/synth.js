@@ -13,7 +13,7 @@ export function rng(seed) {
 const bell = (u, c, w) => Math.exp(-(((u - c) / w) ** 2));
 const lerp = (a, b, k) => a + (b - a) * k;
 
-class Sound {
+export class Sound {
   constructor(secs, seed) { this.n = Math.ceil(secs * SR); this.b = new Float32Array(this.n); this.r = rng(seed); }
   between(a, b) { return a + (b - a) * this.r(); }
   around(x, k) { return x * (1 + (this.r() * 2 - 1) * k); }

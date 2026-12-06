@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pine Wars Sound Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 12 34h10L8 52h48L42 34h10z' fill='%233f6b4a' stroke='%232a1d15' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='28' y='52' width='8' height='9' fill='%237a4f33' stroke='%232a1d15' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@600;800&family=Alegreya+Sans:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="/soundlab.css">
+</head>
+<body>
+<header class="top">
+  <h1>Pine Wars Sound Lab</h1>
+  <div id="making" class="making" hidden><span></span><i><b></b></i></div>
+  <label class="vol">Volume <input id="vol" type="range" min="0" max="1" step="0.01"></label>
+  <div class="meter" title="Output level (turns red at the limiter)"><i id="meter"></i></div>
+  <label class="btn" id="load" title="Each file goes to the sound its name names. Files that differ only by a number are variants; a name that goes on past the sound's (jingle_keys) is an option">Load a folder<input id="load-folder" type="file" webkitdirectory multiple hidden></label>
+  <button id="btn-notes" class="btn">Notes</button>
+</header>
+<nav id="side">
+  <ul id="nav"></ul>
+  <section id="listen"></section>
+</nav>
+<main id="main"></main>
+<dialog id="notes">
+  <form method="dialog" class="notes-card">
+    <h2>Sound notes</h2>
+    <textarea id="notes-text" readonly></textarea>
+    <div class="row"><button id="btn-copy" type="button" class="btn primary">Copy as Markdown</button><button class="btn">Close</button></div>
+  </form>
+</dialog>
+<script src="/soundlab.js"></script>
+</body>
+</html>

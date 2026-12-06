@@ -1,0 +1,510 @@
+{
+ "badger.attack": {
+  "gain": 1.755,
+  "files": [
+   "badger_attack_01.flac",
+   "badger_attack_02.flac",
+   "badger_attack_03.flac",
+   "badger_attack_04.flac"
+  ],
+  "option": "organic"
+ },
+ "badger.cry": {
+  "gain": 1.557,
+  "files": [
+   "badger_cry_01.flac",
+   "badger_cry_02.flac",
+   "badger_cry_03.flac",
+   "badger_cry_04.flac"
+  ],
+  "option": "organic"
+ },
+ "badger.die": {
+  "gain": 1.358,
+  "files": [
+   "badger_die_01.flac",
+   "badger_die_02.flac",
+   "badger_die_03.flac",
+   "badger_die_04.flac"
+  ],
+  "option": "organic"
+ },
+ "badger.hurt": {
+  "gain": 1.466,
+  "files": [
+   "badger_hurt_01.flac",
+   "badger_hurt_02.flac",
+   "badger_hurt_03.flac",
+   "badger_hurt_04.flac"
+  ],
+  "option": "organic"
+ },
+ "charge": {
+  "gain": 2.959,
+  "files": [
+   "charge_01.flac",
+   "charge_02.flac",
+   "charge_03.flac",
+   "charge_04.flac",
+   "charge_05.flac",
+   "charge_06.flac"
+  ],
+  "option": "steps"
+ },
+ "chop": {
+  "gain": 1.233,
+  "files": [
+   "chop_01.flac",
+   "chop_02.flac",
+   "chop_03.flac",
+   "chop_04.flac",
+   "chop_05.flac",
+   "chop_06.flac",
+   "chop_07.flac",
+   "chop_08.flac"
+  ],
+  "option": "debris"
+ },
+ "clang": {
+  "gain": 2.509,
+  "files": [
+   "clang_01.flac",
+   "clang_02.flac",
+   "clang_03.flac",
+   "clang_04.flac",
+   "clang_05.flac",
+   "clang_06.flac",
+   "clang_07.flac",
+   "clang_08.flac"
+  ],
+  "option": "clips"
+ },
+ "creak": {
+  "gain": 0.9829,
+  "files": [
+   "creak_01.flac",
+   "creak_02.flac",
+   "creak_03.flac",
+   "creak_04.flac",
+   "creak_05.flac",
+   "creak_06.flac",
+   "creak_07.flac",
+   "creak_08.flac"
+  ],
+  "option": "clips"
+ },
+ "fox.attack": {
+  "gain": 1.508,
+  "files": [
+   "fox_attack_01.flac",
+   "fox_attack_02.flac",
+   "fox_attack_03.flac",
+   "fox_attack_04.flac"
+  ],
+  "option": "organic"
+ },
+ "fox.cry": {
+  "gain": 1.564,
+  "files": [
+   "fox_cry_01.flac",
+   "fox_cry_02.flac",
+   "fox_cry_03.flac",
+   "fox_cry_04.flac"
+  ],
+  "option": "organic"
+ },
+ "fox.die": {
+  "gain": 1.565,
+  "files": [
+   "fox_die_01.flac",
+   "fox_die_02.flac",
+   "fox_die_03.flac",
+   "fox_die_04.flac"
+  ],
+  "option": "organic"
+ },
+ "fox.hurt": {
+  "gain": 1.663,
+  "files": [
+   "fox_hurt_01.flac",
+   "fox_hurt_02.flac",
+   "fox_hurt_03.flac",
+   "fox_hurt_04.flac"
+  ],
+  "option": "organic"
+ },
+ "guardBreak": {
+  "gain": 2.84,
+  "files": [
+   "guard_break_01.flac",
+   "guard_break_02.flac",
+   "guard_break_03.flac",
+   "guard_break_04.flac",
+   "guard_break_05.flac",
+   "guard_break_06.flac",
+   "guard_break_07.flac",
+   "guard_break_08.flac"
+  ],
+  "option": "clips"
+ },
+ "hare.attack": {
+  "gain": 1.649,
+  "files": [
+   "hare_attack_01.flac",
+   "hare_attack_02.flac",
+   "hare_attack_03.flac",
+   "hare_attack_04.flac"
+  ],
+  "option": "wild"
+ },
+ "hare.cry": {
+  "gain": 1.665,
+  "files": [
+   "hare_cry_01.flac",
+   "hare_cry_02.flac",
+   "hare_cry_03.flac",
+   "hare_cry_04.flac"
+  ],
+  "option": "organic"
+ },
+ "hare.die": {
+  "gain": 1.675,
+  "files": [
+   "hare_die_01.flac",
+   "hare_die_02.flac",
+   "hare_die_03.flac",
+   "hare_die_04.flac"
+  ],
+  "option": "organic"
+ },
+ "hare.hurt": {
+  "gain": 1.571,
+  "files": [
+   "hare_hurt_01.flac",
+   "hare_hurt_02.flac",
+   "hare_hurt_03.flac",
+   "hare_hurt_04.flac"
+  ],
+  "option": "organic"
+ },
+ "heavySwing": {
+  "gain": 0.9905,
+  "files": [
+   "heavy_swing_01.flac",
+   "heavy_swing_02.flac",
+   "heavy_swing_03.flac",
+   "heavy_swing_04.flac",
+   "heavy_swing_05.flac",
+   "heavy_swing_06.flac",
+   "heavy_swing_07.flac",
+   "heavy_swing_08.flac"
+  ],
+  "option": "clips"
+ },
+ "hit": {
+  "gain": 2.136,
+  "files": [
+   "hit_01.flac",
+   "hit_02.flac",
+   "hit_03.flac",
+   "hit_04.flac",
+   "hit_05.flac",
+   "hit_06.flac",
+   "hit_07.flac",
+   "hit_08.flac"
+  ],
+  "option": "clips"
+ },
+ "hitHeavy": {
+  "gain": 1.899,
+  "files": [
+   "hit_heavy_01.flac",
+   "hit_heavy_02.flac",
+   "hit_heavy_03.flac",
+   "hit_heavy_04.flac",
+   "hit_heavy_05.flac",
+   "hit_heavy_06.flac"
+  ],
+  "option": "clips"
+ },
+ "hitKnife": {
+  "gain": 1.506,
+  "files": [
+   "hit_knife_01.flac",
+   "hit_knife_02.flac",
+   "hit_knife_03.flac",
+   "hit_knife_04.flac",
+   "hit_knife_05.flac",
+   "hit_knife_06.flac",
+   "hit_knife_07.flac",
+   "hit_knife_08.flac"
+  ],
+  "option": "clips"
+ },
+ "hitPick": {
+  "gain": 2.229,
+  "files": [
+   "hit_pick_01.flac",
+   "hit_pick_02.flac",
+   "hit_pick_03.flac",
+   "hit_pick_04.flac",
+   "hit_pick_05.flac",
+   "hit_pick_06.flac",
+   "hit_pick_07.flac",
+   "hit_pick_08.flac"
+  ],
+  "option": "clips"
+ },
+ "howl": {
+  "gain": 1.181,
+  "files": [
+   "howl_01.flac",
+   "howl_02.flac",
+   "howl_03.flac",
+   "howl_04.flac"
+  ],
+  "option": "wild"
+ },
+ "jingle": {
+  "gain": 4.042,
+  "files": [
+   "jingle_01.flac",
+   "jingle_02.flac",
+   "jingle_03.flac",
+   "jingle_04.flac",
+   "jingle_05.flac",
+   "jingle_06.flac"
+  ],
+  "option": "keys_more"
+ },
+ "knock": {
+  "gain": 2.233,
+  "files": [
+   "knock_01.flac",
+   "knock_02.flac",
+   "knock_03.flac",
+   "knock_04.flac",
+   "knock_05.flac"
+  ]
+ },
+ "knockHeavy": {
+  "gain": 1.352,
+  "files": [
+   "knock_heavy_01.flac",
+   "knock_heavy_02.flac",
+   "knock_heavy_03.flac",
+   "knock_heavy_04.flac",
+   "knock_heavy_05.flac",
+   "knock_heavy_06.flac",
+   "knock_heavy_07.flac",
+   "knock_heavy_08.flac"
+  ],
+  "option": "clips"
+ },
+ "mole.attack": {
+  "gain": 1.532,
+  "files": [
+   "mole_attack_01.flac",
+   "mole_attack_02.flac",
+   "mole_attack_03.flac",
+   "mole_attack_04.flac"
+  ],
+  "option": "organic"
+ },
+ "mole.cry": {
+  "gain": 1.351,
+  "files": [
+   "mole_cry_01.flac",
+   "mole_cry_02.flac",
+   "mole_cry_03.flac",
+   "mole_cry_04.flac"
+  ],
+  "option": "organic"
+ },
+ "mole.die": {
+  "gain": 1.656,
+  "files": [
+   "mole_die_01.flac",
+   "mole_die_02.flac",
+   "mole_die_03.flac",
+   "mole_die_04.flac"
+  ],
+  "option": "organic"
+ },
+ "mole.hurt": {
+  "gain": 1.695,
+  "files": [
+   "mole_hurt_01.flac",
+   "mole_hurt_02.flac",
+   "mole_hurt_03.flac",
+   "mole_hurt_04.flac"
+  ],
+  "option": "organic"
+ },
+ "pickSwing": {
+  "gain": 1.839,
+  "files": [
+   "pick_swing_01.flac",
+   "pick_swing_02.flac",
+   "pick_swing_03.flac",
+   "pick_swing_04.flac",
+   "pick_swing_05.flac",
+   "pick_swing_06.flac",
+   "pick_swing_07.flac",
+   "pick_swing_08.flac"
+  ],
+  "option": "clips"
+ },
+ "step": {
+  "gain": 2.435,
+  "files": [
+   "step_01.flac",
+   "step_02.flac",
+   "step_03.flac",
+   "step_04.flac",
+   "step_05.flac",
+   "step_06.flac"
+  ]
+ },
+ "stepGrass": {
+  "gain": 2.662,
+  "files": [
+   "step_grass_01.flac",
+   "step_grass_02.flac",
+   "step_grass_03.flac",
+   "step_grass_04.flac",
+   "step_grass_05.flac",
+   "step_grass_06.flac"
+  ]
+ },
+ "stepWet": {
+  "gain": 2.664,
+  "files": [
+   "step_wet_01.flac",
+   "step_wet_02.flac",
+   "step_wet_03.flac",
+   "step_wet_04.flac",
+   "step_wet_05.flac"
+  ]
+ },
+ "stepWood": {
+  "gain": 2.125,
+  "files": [
+   "step_wood_01.flac",
+   "step_wood_02.flac",
+   "step_wood_03.flac",
+   "step_wood_04.flac",
+   "step_wood_05.flac"
+  ]
+ },
+ "swing": {
+  "gain": 1.766,
+  "files": [
+   "swing_01.flac",
+   "swing_02.flac",
+   "swing_03.flac",
+   "swing_04.flac",
+   "swing_05.flac",
+   "swing_06.flac",
+   "swing_07.flac",
+   "swing_08.flac"
+  ],
+  "option": "clips"
+ },
+ "swingLight": {
+  "gain": 1.741,
+  "files": [
+   "swing_light_01.flac",
+   "swing_light_02.flac",
+   "swing_light_03.flac",
+   "swing_light_04.flac",
+   "swing_light_05.flac",
+   "swing_light_06.flac",
+   "swing_light_07.flac",
+   "swing_light_08.flac"
+  ],
+  "option": "clips"
+ },
+ "thunk": {
+  "gain": 0.7087,
+  "files": [
+   "thunk_01.flac",
+   "thunk_02.flac",
+   "thunk_03.flac",
+   "thunk_04.flac",
+   "thunk_05.flac",
+   "thunk_06.flac",
+   "thunk_07.flac",
+   "thunk_08.flac"
+  ],
+  "option": "clips"
+ },
+ "ting": {
+  "gain": 1.897,
+  "files": [
+   "ting_01.flac",
+   "ting_02.flac",
+   "ting_03.flac",
+   "ting_04.flac",
+   "ting_05.flac",
+   "ting_06.flac",
+   "ting_07.flac",
+   "ting_08.flac"
+  ],
+  "option": "clips"
+ },
+ "tock": {
+  "gain": 1.703,
+  "files": [
+   "tock_01.flac",
+   "tock_02.flac",
+   "tock_03.flac",
+   "tock_04.flac",
+   "tock_05.flac",
+   "tock_06.flac",
+   "tock_07.flac",
+   "tock_08.flac"
+  ],
+  "option": "clips"
+ },
+ "wolf.attack": {
+  "gain": 1.632,
+  "files": [
+   "wolf_attack_01.flac",
+   "wolf_attack_02.flac",
+   "wolf_attack_03.flac",
+   "wolf_attack_04.flac"
+  ],
+  "option": "wild"
+ },
+ "wolf.cry": {
+  "gain": 1.334,
+  "files": [
+   "wolf_cry_01.flac",
+   "wolf_cry_02.flac",
+   "wolf_cry_03.flac",
+   "wolf_cry_04.flac"
+  ],
+  "option": "organic"
+ },
+ "wolf.die": {
+  "gain": 1.402,
+  "files": [
+   "wolf_die_01.flac",
+   "wolf_die_02.flac",
+   "wolf_die_03.flac",
+   "wolf_die_04.flac"
+  ],
+  "option": "organic"
+ },
+ "wolf.hurt": {
+  "gain": 1.447,
+  "files": [
+   "wolf_hurt_01.flac",
+   "wolf_hurt_02.flac",
+   "wolf_hurt_03.flac",
+   "wolf_hurt_04.flac"
+  ],
+  "option": "organic"
+ }
+}
