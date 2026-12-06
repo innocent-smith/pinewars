@@ -130,14 +130,14 @@ function kindGeometry(k, fine) {
         const y = 0.08 + rh * (r + 0.5), rad = Math.min(T * 0.42, rh * 0.52);
         // The bundle's core, then sticks round it, each its own length so the ends are ragged.
         parts.push(tint(new THREE.CylinderGeometry(rad * 0.78, rad * 0.82, L * 1.02, fine ? 8 : 6), () => '#4e3521', trs(0, y, 0, 0, 0, Math.PI / 2)));
-        const n = fine ? 9 : 6;
+        const n = fine ? 8 : 5;
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2 + r * 0.7, rr = rad * (0.55 + rnd() * 0.25), l = L * (0.92 + rnd() * 0.26), off = (rnd() - 0.5) * L * 0.12;
           const c = BARK[(i + r) % BARK.length], sr = rad * (0.2 + rnd() * 0.08);
-          parts.push(tint(new THREE.CylinderGeometry(sr, sr * 1.1, l, 5), (x, yy) => (Math.abs(yy) > l * 0.485 ? '#dcbc86' : c), trs(off, y + Math.sin(a) * rr, Math.cos(a) * rr * (T / (rad * 2.4)), 0, 0, Math.PI / 2 + (rnd() - 0.5) * 0.08)));
+          parts.push(tint(new THREE.CylinderGeometry(sr, sr * 1.1, l, 4), (x, yy) => (Math.abs(yy) > l * 0.485 ? '#dcbc86' : c), trs(off, y + Math.sin(a) * rr, Math.cos(a) * rr * (T / (rad * 2.4)), 0, 0, Math.PI / 2 + (rnd() - 0.5) * 0.08)));
         }
-        // Cord round it at each end.
-        for (const x of [-L * 0.3, L * 0.3]) parts.push(tint(new THREE.TorusGeometry(rad * 0.92, 0.012, 3, fine ? 10 : 6), () => '#d8c08a', trs(x, y, 0, 0, Math.PI / 2, 0)));
+        // Cord round it at each end (a band, not a ring: far fewer triangles for a thing this small).
+        for (const x of [-L * 0.3, L * 0.3]) parts.push(tint(new THREE.CylinderGeometry(rad * 0.95, rad * 0.95, 0.026, fine ? 8 : 6, 1, true), () => '#d8c08a', trs(x, y, 0, 0, 0, Math.PI / 2)));
       }
       // Stakes at each end, sharpened, standing proud of the top.
       for (const x of [-L * 0.47, L * 0.47]) {
@@ -147,7 +147,7 @@ function kindGeometry(k, fine) {
       // A few twigs sticking out at odd angles, so it reads as rough work.
       for (let i = 0; i < (fine ? 5 : 2); i++) {
         const y = 0.2 + rnd() * (H - 0.3), sd = rnd() < 0.5 ? -1 : 1, l = 0.2 + rnd() * 0.18;
-        parts.push(tint(new THREE.CylinderGeometry(0.008, 0.012, l, 4), () => BARK[i % BARK.length], trs((rnd() - 0.5) * L * 0.8, y, sd * (T * 0.45 + l * 0.3), sd * (0.9 + rnd() * 0.5), 0, (rnd() - 0.5) * 1.2)));
+        parts.push(tint(new THREE.CylinderGeometry(0.008, 0.012, l, 3), () => BARK[i % BARK.length], trs((rnd() - 0.5) * L * 0.8, y, sd * (T * 0.45 + l * 0.3), sd * (0.9 + rnd() * 0.5), 0, (rnd() - 0.5) * 1.2)));
       }
       const g = mergeGeometries(parts);
       g.applyMatrix4(new THREE.Matrix4().makeScale(1 / L, 1 / H, 1 / T));
@@ -257,6 +257,7 @@ export class PieceRenderer {
       this.batches.set(k, { mesh, line, dmg: dmgAttr });
     }
     this._m = m; this._c = c;
+    this.barCount(); // (none built yet)
     // Stumps for broken uprights (drawing only; they're too low to block anyone).
     const ups = world.pieces.filter((p) => STUMPS.has(p.k) && p.y < groundHeightAt(p) + 0.6);
     const sg = stumpGeometry();
