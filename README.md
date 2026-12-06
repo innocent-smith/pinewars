@@ -52,6 +52,22 @@ npm run lab       # builds with the lab, then serves; open http://localhost:3008
 
 The lab plays every sound in the game through the game's own mix, sorted by creature and by moment. Pick a moment and it loops on a stage with the game's own creatures and effects. Each sound fires on the frame where the game plays it, and its mark lights up on the timeline. Slow it to ½× or ¼× to check the sync, drop in your own file to compare it with the game's take at matched loudness (or load a whole folder: a file named for a sound, such as `step_grass_03.wav`, lands on that sound as one of its variants, and `jingle_keys_03.wav` as a variant of the option "keys", so you can switch between options on the stage), and copy your notes out as Markdown. A plain `npm run build` leaves the lab out, so it never ships.
 
+## Shipping
+
+Either of us puts work live, whenever it's ready, without waiting for the other:
+
+```bash
+tools/ship.sh            # ship GitHub's main as it is now
+tools/ship.sh <commit>   # ship main only up to <commit>, when newer work on main isn't ready to go
+tools/ship.sh --status   # what's live, who's playing, and what's on main that isn't live yet
+```
+
+Shipping moves the `live` branch on GitHub forward (never back, and only to commits on main), after showing what will go out and whose it is. The server checks `live` every two minutes. It deploys the new commit once GitHub's tests have passed on it and nobody is playing, so a deploy never cuts off a battle. Then it checks the new copy came up and goes back to the old one if it didn't (`deploy/auto-deploy.sh`). Anything on main that's going out goes out together, so if the other one's newest work on main isn't ready, ship up to the commit before it, or talk first. `/build.json` on the site names the commit that's live.
+
+`deploy.sh` still deploys straight from Jake's box when that's needed (GitHub down, say). The self-deploy never swaps what's up for something older.
+
+One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (and again after any change to `deploy/auto-deploy.sh` or its timer, since the server never updates its own copy). It logs to `/docker/pinewars/auto-deploy.log` in CT 105.
+
 ## What's where
 
 - `client/` the game page: rendering (Three.js), creatures, input, sound, menus
@@ -70,4 +86,5 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 - `npm test` runs the fast rule checks from `tools/netsim/` plus seeded bots-only Conquest battles
   (`tools/test/conquest-sim.mjs`) in about half a minute; `npm test -- conquest` runs only matching ones.
   GitHub Actions runs the build and `npm test` on every push (`.github/workflows/test.yml`)
-- `deploy.sh`, `Dockerfile`, `deploy/` how the live site is shipped (specific to Jake's server)
+- `tools/ship.sh`, `deploy/auto-deploy.sh`, `deploy.sh`, `Dockerfile`, `deploy/` how the live site is shipped
+  (see Shipping; the server side is specific to Jake's server)

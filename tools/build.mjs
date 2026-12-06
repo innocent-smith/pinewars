@@ -4,7 +4,9 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execSync } from 'node:child_process';
 const root = new URL('..', import.meta.url).pathname;
+const git = (args) => execSync('git ' + args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
 mkdirSync(root + 'dist', { recursive: true });
 const r = await build({
   entryPoints: [root + 'client/src/main.js'], bundle: true, minify: process.env.DEV !== '1', sourcemap: process.env.DEV === '1',
@@ -34,7 +36,11 @@ const html = readFileSync(root + 'client/index.html', 'utf8')
   .replace('src="/game.js"', `src="/game.js?v=${id}"`);
 if (!html.includes(`game.js?v=${id}`) || !html.includes(`style.css?v=${id}`)) throw new Error('build: asset URLs not stamped');
 writeFileSync(root + 'dist/index.html', html);
-writeFileSync(root + 'dist/build.json', JSON.stringify({ build: id, at: new Date().toISOString() }) + '\n');
+// The commit it's built from too, so anyone can see what's live at /build.json (tools/ship.sh --status). The server
+// deploying itself passes PW_COMMIT (it builds from an export, with no .git); "dirty" means changes not committed.
+let commit = process.env.PW_COMMIT || '', dirty = false;
+if (!commit) try { commit = git('rev-parse HEAD'); dirty = git('status --porcelain --untracked-files=no') !== ''; } catch {}
+writeFileSync(root + 'dist/build.json', JSON.stringify({ build: id, at: new Date().toISOString(), ...(commit && { commit }), ...(dirty && { dirty }) }) + '\n');
 const bytes = Object.values(r.metafile.outputs).reduce((n, o) => n + o.bytes, 0);
 console.log(`built dist/ ${id} (game.js ${(bytes / 1024).toFixed(0)} KB)`);
 // The sound lab (soundlab.html) is built only when asked for (LAB=1, `npm run lab`), so a deploy never carries it.
