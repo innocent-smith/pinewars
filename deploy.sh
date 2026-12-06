@@ -11,6 +11,15 @@ TARBALL=/tmp/pinewars-deploy.tar.gz
 
 cd "$(dirname "$0")"
 
+# Deploy only a copy that has everything on GitHub's main: one missing commits there would put an older game live
+# and take merged work off the site (a deploy built before pulling once left out a merged pull request).
+# SKIP_GITHUB_CHECK=1 goes ahead anyway.
+if [ "${SKIP_GITHUB_CHECK:-0}" != 1 ]; then
+  if ! git fetch -q origin main; then echo "Couldn't reach GitHub to check this copy is up to date; not deploying. SKIP_GITHUB_CHECK=1 to go ahead."; exit 3; fi
+  BEHIND=$(git rev-list --count HEAD..origin/main)
+  if [ "$BEHIND" -gt 0 ]; then echo "This copy is missing $BEHIND commit(s) that are on GitHub's main; not deploying. Pull them first (git pull), or SKIP_GITHUB_CHECK=1 to go ahead."; exit 3; fi
+fi
+
 # Never cut off a battle: a deploy restarts the server. FORCE=1 goes ahead anyway.
 PLAYING=$(ssh pve "pct exec $LXC -- curl -sf http://localhost:$PORT/health" 2>/dev/null | grep -o '"players":[0-9]*' | cut -d: -f2 || true)
 if [ "${PLAYING:-0}" -gt 0 ] && [ "${FORCE:-0}" != 1 ]; then echo "$PLAYING player(s) connected right now; not deploying. FORCE=1 to go ahead."; exit 2; fi
