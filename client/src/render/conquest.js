@@ -178,7 +178,7 @@ export function buildConquest(r, scene, map, worldMat) {
   {
     const blocks = [], RW = rng(66), flow = map.water.flow || -1;
     out.weirs = [];
-    for (const x0 of [60, -60]) {
+    for (const x0 of map.weirs || []) {
       const hw = R.halfW(x0) + 0.7;
       for (let v = -hw; v <= hw + 0.01; v += 0.64) {
         const z = R.zAt(x0, v), h = 0.7 + RW() * 0.06;
@@ -946,7 +946,7 @@ export function buildConquest(r, scene, map, worldMat) {
     for (let i = 0; i < 4000 && pads.length < (fine ? 160 : 70); i++) {
       const x = (RR() - 0.5) * 170, side = RR() < 0.5 ? -1 : 1, v = side * (R.halfW(x) - RR() * 1.6), z = R.zAt(x, v);
       const g = groundHeight(x, z);
-      if (g > L - 0.2 || Math.abs(x) < 20 || Math.abs(Math.abs(x) - 58) < 4) continue; // (none on the isle or in the weirs' white water)
+      if (g > L - 0.2 || Math.abs(x) < 20 || (map.weirs || []).some((w) => Math.abs(x - (w - Math.sign(w) * 2)) < 4)) continue; // (none on the isle or in the weirs' white water)
       if (map.bridges.some((b) => Math.abs(x - b.x) < b.w / 2 + 3 && z > b.z0 - 3 && z < b.z1 + 3)) continue;
       if (N(x * 0.2 + 40, z * 0.2) < 0.5) continue;
       pads.push([x, z, 0.35 + RR() * 0.35, RR() * 6.28, RR() < 0.18]);

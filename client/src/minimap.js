@@ -59,6 +59,12 @@ export class Minimap {
         x.stroke();
       }
     }
+    // The weirs: a white line of broken water across the river.
+    if (map.river) for (const wx of map.weirs || []) {
+      const hw = map.river.halfW(wx);
+      x.strokeStyle = '#f4efdc'; x.lineWidth = 2; x.setLineDash([2, 1.5]);
+      x.beginPath(); x.moveTo(px(wx), px(map.river.zAt(wx, -hw))); x.lineTo(px(wx), px(map.river.zAt(wx, hw))); x.stroke(); x.setLineDash([]);
+    }
     // The camps.
     for (const [t, pen] of (map.pens || []).entries()) {
       x.strokeStyle = TEAMS[t].main; x.lineWidth = 2; x.setLineDash([3, 2]);

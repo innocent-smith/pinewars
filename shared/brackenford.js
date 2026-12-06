@@ -474,5 +474,6 @@ export function buildBrackenford(KINDS) {
     flags, pens, spawns: { base, flags: flagSpawns }, bridges, caves, caveCells, mills, herons, sky: caves.flatMap((c) => c.sky),
     objective: null, fort: null, pen: null,
     river: { rz, riverV, zAt, halfW, isle: ISLE, bankTop: BANK_TOP },
+    weirs: [60, -60], // a line of stones across the river past each wooden bridge (drawn only: it's out in the deep)
   };
 }
