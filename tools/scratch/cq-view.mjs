@@ -60,6 +60,8 @@ const SPOTS = [
   ['e-isle', 0, -1.7, 3, 0, 1, -20],
   ['e-woodbr', -47, -1.7, 12, -47, 1, -20],
   ['e-dusk', 0, -1.7, 30, 0, 1, 0],
+  ['e-millin', -39.5, -1.6, 8.3, -38.5, 0.6, 4.3],
+  ['e-milldoor', -39, -1.7, 13, -39, 0.8, 6],
 ].filter((s) => !only || only.split(',').includes(s[0]));
 for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
   if (x == null) { await p.waitForTimeout(800); await shot(n); continue; }

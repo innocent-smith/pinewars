@@ -612,7 +612,59 @@ export function buildConquest(r, scene, map, worldMat) {
     const axLen = Math.abs(m.wall - m.z);
     const axle = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, axLen, 8), '#5d3f27', trs(m.x, m.y, (m.z + m.wall) / 2, Math.PI / 2, 0, 0)), worldMat, 0.002);
     scene.add(grp, axle);
-    out.wheels.push({ grp, m, splashT: 0 });
+    const W = { grp, m, splashT: 0 };
+    out.wheels.push(W);
+    // Inside the house: a plank floor, the pit wheel turning in its slot on the same axle, and the millstones on
+    // their frame under the grain hopper; sacks in the corner and a lantern from the roof. (In the house's own terms:
+    // lx along the river wall, lz in from it.)
+    {
+      const s2 = m.s, P = (lx, lz) => [m.x + s2 * lx, m.wall + s2 * lz], by = m.base, inside = [];
+      // Planks running in from the wall, one cut short round the pit wheel's slot.
+      for (let i = 0; i < 19; i++) {
+        const lx = -2.75 + i * 0.305, slot = Math.abs(lx) < 0.25, lz0 = slot ? 1.15 : 0.12, len = 4.78 - lz0, [x, z] = P(lx, lz0 + len / 2);
+        inside.push(painted(new THREE.BoxGeometry(0.29, 0.04, len), ['#8a6440', '#7d5a3a', '#94704a'][i % 3], trs(x, by + 0.02, z)));
+      }
+      // The frame (legs and top) and the two stones; the hopper above on its posts.
+      const [fx, fz] = P(1.6, 1.0);
+      for (const [ox, oz] of [[-0.7, -0.6], [0.7, -0.6], [-0.7, 0.6], [0.7, 0.6]]) inside.push(painted(new THREE.BoxGeometry(0.14, 0.8, 0.14), '#6d4a2c', trs(fx + ox, by + 0.4, fz + oz)));
+      inside.push(painted(new THREE.BoxGeometry(1.7, 0.12, 1.45), '#7a5232', trs(fx, by + 0.86, fz)));
+      inside.push(faceTint(new THREE.CylinderGeometry(0.62, 0.64, 0.16, 16).applyMatrix4(trs(fx, by + 1.0, fz)), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#aaa290', '#c2baa5', N(x * 5, z * 5)) : '#8f8875')));
+      for (const [ox, oz] of [[-0.55, -0.5], [0.55, -0.5], [-0.55, 0.5], [0.55, 0.5]]) inside.push(painted(new THREE.BoxGeometry(0.08, 1.1, 0.08), '#6d4a2c', trs(fx + ox, by + 1.45, fz + oz)));
+      const hop = new THREE.CylinderGeometry(0.48, 0.12, 0.5, 4, 1, true); hop.rotateY(Math.PI / 4);
+      inside.push(painted(hop, '#8a6440', trs(fx, by + 1.75, fz)));
+      // Sacks of grain and flour in the far corner.
+      for (const [lx, lz, h, tilt] of [[-2.3, 0.55, 0.6, 0.05], [-1.75, 0.5, 0.52, -0.15], [-2.3, 1.15, 0.48, 0.25], [-2.35, 4.3, 0.55, -0.1]]) {
+        const g = new THREE.SphereGeometry(0.28, 9, 7), pp = g.getAttribute('position');
+        for (let i = 0; i < pp.count; i++) { const y = pp.getY(i); pp.setY(i, y > 0 ? y * 1.35 : y * 0.7); pp.setX(i, pp.getX(i) * (1 - Math.max(0, y) * 0.5)); pp.setZ(i, pp.getZ(i) * (1 - Math.max(0, y) * 0.5)); }
+        g.computeVertexNormals();
+        const [x, z] = P(lx, lz);
+        inside.push(faceTint(g.applyMatrix4(trs(x, by + h * 0.42, z, tilt, lx * 3, 0)), (xx, yy) => mixHex('#e2d5b4', '#c9b98f', N(xx * 6, yy * 6))));
+      }
+      // A broom by the door, and a lantern hung from the ridge.
+      { const [x, z] = P(2.5, 4.55); inside.push(painted(new THREE.CylinderGeometry(0.025, 0.025, 1.3, 5), '#8a6440', trs(x, by + 0.75, z, 0.18 * s2, 0, 0.1))); inside.push(painted(new THREE.ConeGeometry(0.13, 0.32, 6), '#c9a85a', trs(x, by + 0.12, z - 0.12 * s2))); }
+      const [lx0, lz0] = P(0.4, 2.6);
+      inside.push(painted(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 4), '#3a2e26', trs(lx0, by + 2.25, lz0)));
+      inside.push(painted(new THREE.CylinderGeometry(0.1, 0.12, 0.22, 6), '#4a3c30', trs(lx0, by + 1.87, lz0)));
+      scene.add(outlined(mergeGeometries(inside.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+      const lamp = new THREE.Group(), flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false })), glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      flame.scale.setScalar(0.22); glow.scale.setScalar(2.6); lamp.add(flame, glow); lamp.position.set(lx0, by + 1.88, lz0);
+      lamp.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.6 };
+      scene.add(lamp); r.torches.push(lamp);
+      // The pit wheel: cogs round a spoked wheel, on the axle below the floor, its top half up through the slot.
+      const gp = [];
+      gp.push(painted(new THREE.TorusGeometry(0.72, 0.07, 5, 18), '#6d4a2c'));
+      for (let i = 0; i < 4; i++) gp.push(painted(new THREE.BoxGeometry(1.44, 0.08, 0.08), '#7a5232', trs(0, 0, 0, 0, 0, (i / 4) * Math.PI)));
+      for (let i = 0; i < 16; i++) { const a = (i / 16) * 6.283; gp.push(painted(new THREE.BoxGeometry(0.14, 0.1, 0.12), '#8a6440', trs(Math.cos(a) * 0.82, Math.sin(a) * 0.82, 0, 0, 0, a))); }
+      gp.push(painted(new THREE.CylinderGeometry(0.13, 0.13, 0.3, 8), '#5d3f27', trs(0, 0, 0, Math.PI / 2, 0, 0)));
+      const gear = new THREE.Group(); gear.add(outlined(mergeGeometries(gp.map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
+      const [gx, gz] = P(0, 0.55); gear.position.set(gx, m.y, gz);
+      // The upper stone turns (it's drawn apart from the frame for that).
+      const runner = outlined(faceTint(new THREE.CylinderGeometry(0.6, 0.6, 0.14, 16), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#b5ad99', '#cdc5af', N(x * 7 + 3, z * 7)) : '#948d7a')), worldMat, 0.002);
+      const eye = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), '#5f584c'), worldMat, 0.0015);
+      const rg = new THREE.Group(); rg.add(runner, eye); rg.position.set(fx, by + 1.16, fz);
+      scene.add(gear, rg);
+      W.gear = gear; W.runner = rg;
+    }
     // By the door on the yard side: a spare millstone leaning on the wall, and sacks of flour.
     {
       const s2 = m.s, door = m.wall + s2 * 5.25, by = m.base, dress = [];
@@ -1129,6 +1181,7 @@ export function buildConquest(r, scene, map, worldMat) {
     out.water.material.uniforms.uTime.value = t;
     for (const w of out.wheels) {
       w.grp.rotation.z -= dt * 0.55;
+      if (w.gear) { w.gear.rotation.z = w.grp.rotation.z; w.runner.rotation.y += dt * 1.4; }
       // Water thrown off the paddles.
       const c = r.camera.position, d = Math.hypot(c.x - w.m.x, c.z - w.m.z);
       if (d < 45 && (w.splashT -= dt) <= 0) {

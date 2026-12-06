@@ -1054,6 +1054,8 @@ export class Renderer {
         if (Math.abs(d.z - c.z) > 22) d.z = c.z + (Math.random() - 0.5) * 40;
         const tx = c.x - d.x, tz = c.z - d.z, near = Math.hypot(tx, tz);
         if (near < 1.3 || (this.covered && near < 3)) { this.rain.setMatrixAt(i, ZERO_M); return; }
+        // (None falling through a cave's roof.)
+        if (this.cq && this.cq.caveAt(d.x, d.z, d.y) > 0.25) { this.rain.setMatrixAt(i, ZERO_M); return; }
         const w = Math.min(1.5, 0.28 + near * 0.06), l = Math.min(1.15, 0.5 + near * 0.06);
         let rx = uy * tz, ry = -ux * tz, rz = -uy * tx; const rl = Math.hypot(rx, ry, rz) || 1; rx *= w / rl; ry *= w / rl; rz *= w / rl;
         e[0] = rx; e[1] = ry; e[2] = rz; e[4] = ux * l; e[5] = uy * l; e[6] = 0; e[8] = tx / near; e[9] = 0; e[10] = tz / near; e[12] = d.x; e[13] = d.y; e[14] = d.z;
