@@ -295,6 +295,9 @@ body.touch #toast { max-width: min(80vw, calc(100vw - 440px)); font-size: 18px; 
 #guard-aim i { display: block; height: 100%; background: var(--bluebell); }
 #guard-aim.out i { background: var(--russet); }
 #guard-aim.out { animation: gout .5s ease-out; }
+#guard-aim.rip { border-color: var(--gold); box-shadow: 0 0 0 2px var(--ink), 0 0 12px 3px var(--gold); animation: grip .18s ease-out; }
+#guard-aim.rip i { background: var(--gold); }
+@keyframes grip { 0% { transform: scale(1.35); } 100% { transform: none; } }
 @keyframes gout { 0% { transform: scale(1.5) rotate(-4deg); } 100% { transform: none; } }
 /* On the ground. */
 #down { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(460px, calc(100% - 32px)); padding: 6px 12px 7px; pointer-events: none; }

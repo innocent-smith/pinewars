@@ -1,6 +1,6 @@
 // One fixed simulation step for a player, from one input command. Pure and shared, so the client
 // can predict its own movement and attacks and the server can confirm them.
-import { SPECIES, BODY_H, EYE_H, GRAVITY, LUNGE, LEAP, MEND, GUARD, KICK, CHARGE, DOWN, swingDef } from './species.js';
+import { SPECIES, BODY_H, EYE_H, GRAVITY, LUNGE, LEAP, MEND, GUARD, KICK, CHARGE, DOWN, swingDef, nextStep } from './species.js';
 
 export const SIM_DT = 1 / 30;
 // The server sends timers rounded, so anything this close to a threshold counts as having reached it;
@@ -15,7 +15,8 @@ export function newPlayerState(species, x, y, z, yaw) {
     species, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, r: sp.radius, h: BODY_H,
     onGround: false, jumps: 0, prevBtn: 0, deck: false, // deck: last stood on something built (a bridge), not the ground
     swing: -1, swingN: 0, draw: 0, nockT: 0, blocking: false, // nockT: seconds until the next arrow is on the string
-    combo: 0, comboT: 0, queued: false, holdT: -1, ownHold: false, lungeC: -1, lungeK: 0, lungeT: 0, lungeV: 0,
+    combo: 0, comboT: 0, queued: false, foil: false, ripT: 0, holdT: -1, // foil: this swing was guarded, no chaining on; ripT: seconds left to riposte
+    ownHold: false, lungeC: -1, lungeK: 0, lungeT: 0, lungeV: 0,
     cd: 0, uses: sp.ability.uses || 1, dashT: 0, // cd: seconds till the skill (or its next use) is back; uses: how many are ready
     chargeT: 0, stunT: 0, buffT: 0,
     guard: sp.block ? sp.block.guard : 0, guardT: 0, guardOut: false, // what's left of the guard, seconds till it starts coming back, worn right down
@@ -28,7 +29,7 @@ export function newPlayerState(species, x, y, z, yaw) {
 
 // Fields the server sends back for its own player so the client can rewind and replay.
 export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'deck', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
-  'combo', 'comboT', 'queued', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
+  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
 
 // The fallen friend someone standing here could help up: the nearest within reach that they're facing, with
 // nothing solid between. fallen: [{ id, x, y, z }]. 0 if there's nobody.
@@ -56,7 +57,7 @@ function cool(p, sp, dt) {
 
 // Everything a creature was in the middle of, dropped.
 export function dropAll(p) {
-  p.swing = -1; p.queued = false; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
+  p.swing = -1; p.queued = false; p.foil = false; p.ripT = 0; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
   p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.build = -1; p.help = 0;
 }
 
@@ -64,7 +65,7 @@ export function dropAll(p) {
 //        pen { x, z, r } (attackers are held inside it until the battle starts), out { x, z, r } (kept out of it),
 //        defend (may mend walls),
 //        help (id of a fallen friend in reach, or 0) }
-// Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), shot (a crossbow loosed; swingN numbers it), nocked, ability, bar (where a barricade goes),
+// Returns events: { strike (1..3 combo step, 4 lunge, 5 riposte), lunge, fire (charge 0..1), shot (a crossbow loosed; swingN numbers it), nocked, ability, bar (where a barricade goes),
 //   noRoom (a barricade with nowhere to stand), jumped, landed, quit, kicked (begun), kick (lands), crash (pieces a charge ran into) }
 export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   const sp = SPECIES[p.species];
@@ -82,7 +83,7 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   const pressed = b & ~p.prevBtn;
   p.prevBtn = b;
   cool(p, sp, dt);
-  for (const k of ['dashT', 'chargeT', 'stunT', 'buffT', 'comboT', 'lungeT']) if (p[k] > 0) p[k] = tickDown(p[k], dt);
+  for (const k of ['dashT', 'chargeT', 'stunT', 'buffT', 'comboT', 'lungeT', 'ripT']) if (p[k] > 0) p[k] = tickDown(p[k], dt);
   const stunned = p.stunT > 0;
 
   // ---- attacks ----
@@ -115,7 +116,7 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
     if (!held) { p.holdT = -1; p.ownHold = false; }
     const free = !p.blocking && !stunned && p.chargeT <= 0;
     // ownHold: the press that began this swing is still down (a press during a swing only queues the next).
-    const start = (step) => { p.combo = step; p.swing = 0; p.swingN = (p.swingN + 1) % 256; p.queued = false; p.comboT = 0; p.ownHold = held; };
+    const start = (step) => { p.combo = step; p.swing = 0; p.swingN = (p.swingN + 1) % 256; p.queued = false; p.foil = false; p.comboT = 0; p.ownHold = held; };
     // Drawn back for a lunge: let go to throw yourself forward into a thrust.
     if (p.lungeC >= 0) {
       if (!free) p.lungeC = -1;
@@ -147,17 +148,22 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
           if (p.combo === 2) { p.lungeT = 0.14; p.lungeV = 5; }
         }
         p.swing = next;
-        // A press during a swing carries on into the next strike of the combo.
+        // A press during a swing carries on into the next strike of the combo, unless a guard stopped this one.
         if (pressed & BTN.attack) p.queued = true;
-        if (p.queued && p.combo < 2 && p.swing >= d.chain - EPS && free) start(p.combo + 1);
+        const nx = p.foil ? -1 : nextStep(p.combo);
+        if (p.queued && nx >= 0 && p.swing >= d.chain - EPS && free) start(nx);
         else if (p.swing >= d.windup + d.recover - EPS) {
           p.swing = -1;
-          if (p.queued && free) start(0);           // pressed during the heavy blow or the lunge: a fresh combo
-          else p.comboT = p.combo < 2 ? 0.3 : 0;    // a moment longer to keep the combo going
+          if (p.queued && free) start(0);           // pressed during the heavy blow, the lunge or a guarded one: a fresh combo
+          else p.comboT = nx >= 0 ? 0.3 : 0;        // a moment longer to keep the combo going
         }
       }
     }
-    if (p.swing < 0 && p.lungeC < 0 && (pressed & BTN.attack) && free) start(p.comboT > 0 && p.combo < 2 ? p.combo + 1 : 0);
+    if (p.swing < 0 && p.lungeC < 0 && (pressed & BTN.attack)) {
+      // Just guarded a blow: hit straight back, guard up or not.
+      if (p.ripT > 0 && !stunned && p.chargeT <= 0) { p.blocking = false; p.ripT = 0; start(4); }
+      else if (free) start(p.comboT > 0 && nextStep(p.combo) >= 0 ? nextStep(p.combo) : 0);
+    }
   } else if (w.kind === 'bow') {
     // A kick lowers the bow without loosing; held on, the draw starts over once it's done.
     const kicking = p.kickT >= 0;

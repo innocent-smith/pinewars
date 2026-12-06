@@ -130,6 +130,7 @@ export class Effects {
       krak: wordTexture('Krak!', '#e0a43c'), boom: wordTexture('BOOM!', '#e5602e'), thwack: wordTexture('Thwack!', '#f2d27a'),
       clang: wordTexture('Clang!', '#c9d3d8'), awoo: wordTexture('Awoooo!', '#cbd7ef'), thud: wordTexture('Thud', '#d8c29a'), oof: wordTexture('Oof!', '#f0b6a0'),
       splosh: wordTexture('Splosh!', '#bfe0ea'),
+      riposte: wordTexture('Riposte!', '#f6d36b'),
     };
     // Comic stars for hits, sparks for parries.
     this.starTex = [['#f6d36b', '#2a1d15'], ['#ffffff', '#5f6b72']].map(([fill, ink]) => canvasTex(64, 64, (x) => {

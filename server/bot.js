@@ -3,7 +3,7 @@
 // way; defenders hold posts inside the fort and engage whoever comes near. They know only what they could:
 // foes in front of them with nothing in between (noticed after a moment), where they last saw one, and which
 // way a blow came from.
-import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, swingDef } from '../shared/species.js';
+import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 import { RAM, along, ends, fromRam } from '../shared/ram.js';
 
@@ -20,7 +20,7 @@ export class Bot {
     this.path = null; this.pathI = 0; this.repathT = 0; this.goal = null;
     this.stuckT = 0; this.lastX = 0; this.lastZ = 0; this.unstickT = 0;
     this.strafe = 1; this.strafeT = 0;
-    this.blockUntil = 0; this.seenSwing = -1;
+    this.blockUntil = 0; this.seenSwing = -1; this.ripAt = 0; // ripAt: when to hit back after guarding a blow
     this.t = 0; this.post = null; this.foxDraw = 0.85; this.jumpT = 0;
     this.chainN = -1; this.chainWant = true; this.lungeUntil = 0; this.rerouteAt = 0;
     this.homeX = rnd(-2, 2); this.homeZ = rnd(-2, 2);
@@ -197,6 +197,12 @@ export class Bot {
   // Struck (or its guard was): it knows which way that came from, though not who or how far.
   onHurt(P, o, guarded) {
     const st = this.P.st;
+    // A blow held on the guard: hit straight back, a beat later, more often than not; otherwise keep the guard up
+    // a moment (a press while the chance to riposte lasts would riposte anyway).
+    if (guarded && o.melee && SPECIES[st.species].weapon.kind === 'melee') {
+      if (Math.random() < 0.55) this.ripAt = this.t + rnd(0.14, 0.32);
+      else { this.ripAt = 0; this.blockUntil = Math.max(this.blockUntil, this.t + RIPOSTE.window + 0.05); }
+    }
     if (!o.from || (P && P.team === this.P.team)) return;
     const [x, z] = o.from;
     if (this.angleTo(x, z) < SIGHT.half * 0.8 && (guarded || this.seeing)) return; // it's looking that way already
@@ -205,6 +211,15 @@ export class Bot {
     if (T && T.alive && T !== P && Math.hypot(T.st.x - st.x, T.st.z - st.z) < 3 && Math.random() < 0.5) return;
     const at = this.t + rnd(0.2, 0.4);
     this.alarm = { x, z, at, until: at + 1.5 };
+  }
+
+  // Its own blow was guarded: the combo is over. Half the time it gets its guard up as soon as the swing is done,
+  // ready for the answer.
+  onFoiled() {
+    const st = this.P.st, w = SPECIES[st.species].weapon;
+    if (w.kind !== 'melee' || Math.random() >= 0.5) return;
+    const d = swingDef(w, st.combo);
+    this.blockUntil = Math.max(this.blockUntil, this.t + Math.max(0, d.windup + d.recover - st.swing) + rnd(0.25, 0.45));
   }
 
   onDown() { this.alarm = null; this.target = null; this.seeing = false; this.known.clear(); this.downWait = rnd(3.5, 6.5); this.tend = 0; this.job = null; }
@@ -666,7 +681,13 @@ export class Bot {
       this.drawSeen = q.swingN;
       if (Math.random() < 0.45) this.blockUntil = this.t + rnd(0.7, 1.3);
     }
-    if (this.t < this.lungeUntil) { cmd.b |= BTN.attack; cmd.mz = Math.max(cmd.mz, 0.6); }
+    // Hitting back off the guard: a fresh press, guard still up.
+    if (this.ripAt && this.t >= this.ripAt) {
+      this.ripAt = 0;
+      if (st.ripT > 0 && !(st.prevBtn & BTN.attack) && off < 0.6) { cmd.b |= BTN.attack | (st.guardOut ? 0 : BTN.block); this.blockUntil = 0; return; }
+    }
+    if (this.ripAt && !st.guardOut) cmd.b |= BTN.block;
+    else if (this.t < this.lungeUntil) { cmd.b |= BTN.attack; cmd.mz = Math.max(cmd.mz, 0.6); }
     else if (this.t < this.blockUntil && !st.guardOut) cmd.b |= BTN.block;
     else if (d < range + 0.4 && off < 0.45) this.tap(cmd, st);
 

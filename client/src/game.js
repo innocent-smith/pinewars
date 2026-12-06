@@ -281,6 +281,7 @@ export class ClientGame {
     const base = SWING_SOUND[sp] || 'swing';
     if (kind === 3) { play(sp === 'badger' ? 'heavySwing' : base, pos, vol * 1.15, 0.78); play('heavySwing', pos, vol * 0.5, 1.2); }
     else if (kind === 4) { play(base, pos, vol, 0.9); play('dash', pos, vol * 0.6, 1.1); }
+    else if (kind === 5) { play(base, pos, vol, 1.18); play('dash', pos, vol * 0.4, 1.4); }
     else play(base, pos, vol, kind === 2 ? 1.08 : 1);
   }
 
@@ -406,7 +407,7 @@ export class ClientGame {
         break;
       }
       case 'hit': {
-        const [, att, tgt, dmg, blocked, head, heavy, worn, kicked] = e; // (a kick has its own sound and look, below)
+        const [, att, tgt, dmg, blocked, head, heavy, worn, kicked, rip] = e; // (a kick has its own sound and look, below)
         const pos = this.posOf(tgt);
         if (att !== me && !kicked) this.r.holdAvatar(att, blocked ? 0.07 : heavy || dmg > 40 ? 0.08 : 0.05);
         if (blocked) {
@@ -422,13 +423,19 @@ export class ClientGame {
             this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(0.5, 0.2, 90);
             this.r.viewmodel.jolt(this.r.t);
             this.hud.guardHit();
+            // Held a blow: the guard bar flashes gold while there's a moment to hit straight back.
+            if (!kicked && this.pred.ripT > 0) play('guardUp', null, 0.7, 1.6);
           } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word('clang', pos[0], pos[1] + 0.6, pos[2], 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], 5, true, 3.5); }
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
           if (pos) { fx.puff(pos[0], pos[1], pos[2], { size: 0.35, grow: 0.9, life: 0.5 }); fx.starBurst(pos[0], pos[1] + 0.4, pos[2], dmg > 40 ? 6 : 3); if (!kicked && (att === me || tgt === me || Math.random() < 0.35)) fx.word('thwack', pos[0], pos[1] + 0.7, pos[2], 0.6); } if (!kicked) { play(heavy ? 'hitHeavy' : HIT_SOUND[this.speciesOf(att)] || 'hit', pos); if (ARMOURED.has(this.speciesOf(tgt))) play('jingle', pos, 1.2, 0.85); } this.r.hurtAvatar(tgt, this.posOf(att)); if (this.speciesOf(att) === 'fox' && !kicked) this.r.arrowInto(tgt, this.posOf(att));
           if (this.speciesOf(att) === 'beaver') for (let i = dmg > 40 ? 3 : dmg > 15 ? 2 : 1; i > 0; i--) this.r.arrowInto(tgt, this.posOf(att), true);
           if (pos) { const ap = this.posOf(att); let dx = 0, dz = 0; if (ap) { const d = Math.hypot(pos[0] - ap[0], pos[2] - ap[2]) || 1; dx = (pos[0] - ap[0]) / d; dz = (pos[2] - ap[2]) / d; } fx.fur(pos[0], pos[1] + 0.2, pos[2], (LOOKS[this.speciesOf(tgt)] || LOOKS.wolf).fur, dmg > 40 ? 5 : 3, dx, dz); } if (tgt !== me && Math.random() < 0.75) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
+        // A riposte that lands: a word for it, and a bright ring to the blow.
+        if (rip && !blocked && pos) { fx.word('riposte', pos[0], pos[1] + 0.8, pos[2], 0.75); play('guardUp', pos, 0.8, 1.9); }
         if (att === me && tgt !== me) {
+          // My blow met a guard: a jolt back up the arm (and no combo after it).
+          if (blocked && !kicked && SPECIES[this.speciesOf(me)]?.weapon.kind === 'melee') { this.kickBy(0.02, (Math.random() - 0.5) * 0.02, -2); this.r.viewmodel.jolt(this.r.t); this.input.rumble(0.35, 0.2, 80); }
           this.hud.hitmarker(!!head, !!blocked); play(head ? 'headshot' : 'hitmark', null, 0.8);
           this.r.showHealth(tgt);
           if (!blocked) this.input.rumble(0.2, 0.6, dmg > 40 ? 120 : 60);
@@ -929,7 +936,8 @@ export class ClientGame {
         if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
         // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
         // The view goes with the blow a little.
-        if (ev.strike <= 3 && SPECIES[sp].weapon.kind === 'melee') this.kickYaw((ev.strike === 2 ? -1 : 1) * (ev.strike === 3 ? 0.03 : sp === 'hare' ? 0.006 : 0.013));
+        if (ev.strike !== 4 && SPECIES[sp].weapon.kind === 'melee') this.kickYaw((ev.strike === 2 ? -1 : 1) * (ev.strike === 3 ? 0.03 : sp === 'hare' ? 0.006 : 0.013));
+        if (ev.strike === 5) { this.kickBy(-0.012, 0, 3); this.input.rumble(0.3, 0.3, 60); }
         if (ev.strike === 3) { this.kickBy(0.02, 0, -2); this.input.rumble(0.25, 0.3, 60); }
         if (ev.strike === 4) { this.input.rumble(0.3, 0.4, 70); if (SPECIES[sp].weapon.leap) { this.leapSlam(); this.kickBy(0.035, 0, -3); } }
       }
@@ -1101,9 +1109,9 @@ export class ClientGame {
       this.roll = (this.roll || 0) + ((-strafe * 0.018) - (this.roll || 0)) * Math.min(1, dt * 6);
       let swingRoll = 0;
       const w = SPECIES[p.species].weapon;
-      if (w.kind === 'melee' && p.swing >= 0 && p.combo < 3) {
+      if (w.kind === 'melee' && p.swing >= 0 && p.combo !== 3) {
         // The view rolls with the blow: one way for the forehand, the other for the backhand, and
-        // further for the heavy sweep.
+        // further for the heavy sweep. (A riposte is a quick forehand.)
         const dir = p.combo === 1 ? -1 : 1, wu = swingDef(w, p.combo).windup, amt = p.combo === 2 ? 0.05 : 0.022;
         const u = p.swing < wu ? -0.4 * (p.swing / wu) : Math.max(0, 1 - (p.swing - wu) / (p.combo === 2 ? 0.4 : 0.25));
         swingRoll = dir * amt * u;
