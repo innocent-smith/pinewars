@@ -136,7 +136,7 @@ export class Renderer {
       // Free everything the old map owned. (Anything shared that's drawn again is simply sent to the GPU again.)
       this.scene.remove(this.mapRoot);
       const mats = new Set();
-      this.mapRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) mats.add(m); });
+      this.mapRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); for (const m of [].concat(o.material || [])) mats.add(m); });
       for (const m of mats) { for (const k of ['map', 'alphaMap']) if (m[k] && m[k].isTexture && m[k] !== this.glowTex && m[k] !== this.fx.fireTex) m[k].dispose(); m.dispose(); }
       this.cq = null;
     }

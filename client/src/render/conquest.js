@@ -769,9 +769,10 @@ export function buildConquest(r, scene, map, worldMat) {
     {
       const s2 = m.s, P = (lx, lz) => [m.x + s2 * lx, m.wall + s2 * lz], by = m.base, inside = [];
       // Planks running in from the wall, one cut short round the pit wheel's slot.
+      // (The pit wheel turns across the planks, in a slot cut through every one it crosses.)
       for (let i = 0; i < 19; i++) {
-        const lx = -2.75 + i * 0.305, slot = Math.abs(lx) < 0.25, lz0 = slot ? 1.15 : 0.12, len = 4.78 - lz0, [x, z] = P(lx, lz0 + len / 2);
-        inside.push(painted(new THREE.BoxGeometry(0.29, 0.04, len), ['#8a6440', '#7d5a3a', '#94704a'][i % 3], trs(x, by + 0.02, z)));
+        const lx = -2.75 + i * 0.305, slot = Math.abs(lx) < 1.0;
+        for (const [a0, a1] of slot ? [[0.12, 0.36], [0.76, 4.9]] : [[0.12, 4.9]]) { const [x, z] = P(lx, (a0 + a1) / 2); inside.push(painted(new THREE.BoxGeometry(0.29, 0.04, a1 - a0), ['#8a6440', '#7d5a3a', '#94704a'][i % 3], trs(x, by + 0.02, z))); }
       }
       // The frame (legs and top) and the two stones; the hopper above on its posts.
       const [fx, fz] = P(1.6, 1.0);
@@ -944,7 +945,9 @@ export function buildConquest(r, scene, map, worldMat) {
       const x = lx * s, z = lz * s, y = groundHeight(x, z);
       wood.push(painted(new THREE.CylinderGeometry(0.07, 0.09, 2.35, 6), MAT.woodDark, trs(x, y + 1.1, z, 0.03, 0, -0.02)));
       wood.push(painted(new THREE.ConeGeometry(0.1, 0.16, 6), '#5a4030', trs(x, y + 2.35, z)));
-      ids.forEach((id, k) => {
+      ids.forEach((id0, k) => {
+        // (Turned round, A is E and B is D.)
+        const id = s > 0 ? id0 : { A: 'E', B: 'D', C: 'C', D: 'B', E: 'A' }[id0];
         const f = map.flags.find((q) => q.id === id); if (!f) return;
         const yaw = Math.atan2(f.x - x, f.z - z) - Math.PI / 2, h = y + 2.0 - k * 0.32;
         // The board, pointed at its far end.
@@ -987,7 +990,7 @@ export function buildConquest(r, scene, map, worldMat) {
     for (let i = 0; i < 4000 && pads.length < (fine ? 160 : 70); i++) {
       const x = (RR() - 0.5) * 170, side = RR() < 0.5 ? -1 : 1, v = side * (R.halfW(x) - RR() * 1.6), z = R.zAt(x, v);
       const g = groundHeight(x, z);
-      if (g > L - 0.2 || Math.abs(x) < 20 || (map.weirs || []).some((w) => Math.abs(x - (w - Math.sign(w) * 2)) < 4)) continue; // (none on the isle or in the weirs' white water)
+      if (g > L - 0.2 || Math.abs(x) < 20 || (map.weirs || []).some((w) => Math.abs(x - (w + (map.water.flow || -1) * 2.5)) < 4.5)) continue; // (none on the isle or in the weirs' white water)
       if (map.bridges.some((b) => Math.abs(x - b.x) < b.w / 2 + 3 && z > b.z0 - 3 && z < b.z1 + 3)) continue;
       if (N(x * 0.2 + 40, z * 0.2) < 0.5) continue;
       pads.push([x, z, 0.35 + RR() * 0.35, RR() * 6.28, RR() < 0.18]);
@@ -1326,7 +1329,7 @@ export function buildConquest(r, scene, map, worldMat) {
         }
         D.flee -= dt;
         const fast = D.flee > 0, sp = fast ? 2.2 : 0.32;
-        let nx = D.x + D.dir * sp * dt, want = fast ? D.sd * (R.halfW(D.x) * 0.25) : D.sd * (R.halfW(D.x) - 1.4 + Math.sin(t * 0.13) * 0.5);
+        let nx = D.x + D.dir * sp * dt, want = fast ? -D.sd * (R.halfW(D.x) * 0.45) : D.sd * (R.halfW(D.x) - 1.4 + Math.sin(t * 0.13) * 0.5);
         if (!ok(nx + D.dir * 2, D.v)) { D.dir = -D.dir; nx = D.x; }
         D.v += (want - D.v) * Math.min(1, dt * (fast ? 0.9 : 0.3));
         if (!fast && D.flee < -20 && Math.random() < dt * 0.02) D.dir = -D.dir;

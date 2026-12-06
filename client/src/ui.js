@@ -118,7 +118,7 @@ export class UI {
     if (s.map) {
       this.minimap ||= new Minimap($('#minimap'));
       $('#minimap').hidden = false;
-      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, pick: s.out ? s.spawnAt ?? -1 : null }, performance.now());
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, pick: s.out ? this.spawnPick(s) : null }, performance.now());
     }
     for (const t of [0, 1]) {
       // Each ticket lost drops off the count, and the count flinches.
@@ -181,6 +181,12 @@ export class UI {
       el.classList.toggle('look', Math.hypot(m.x - cx, m.y - cy) < Math.min(110, innerWidth * 0.1));
       const sm = el.lastChild; if (sm.textContent !== d) sm.textContent = d;
     });
+  }
+
+  // Where you'll really come back: the banner you picked if it can still take you, else the camp (as the server does).
+  spawnPick(s) {
+    const i = s.spawnAt ?? -1, v = s.cq, me = s.myTeam;
+    return i >= 0 && v && v[2 + i * 4] === me && !v[4 + i * 4] && v[5 + i * 4] !== 1 - me ? i : -1;
   }
 
   // Knocked out in Conquest: come back at the camp or at one of our banners.

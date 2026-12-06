@@ -23,7 +23,19 @@ if (process.env.POSE) {
     const f = `tools/scratch/out/intro-${i}.png`; await p.screenshot({ path: f }); files.push(f);
   }
 }
-for (let i = 0; i < (process.env.POSE ? 0 : 6); i++) {
+if (process.env.SKIP) {
+  // Cut the fly-over short partway and measure how far the view moves each frame after (it should glide, not jump).
+  await p.waitForFunction(() => window.__pw.game.pred, null, { timeout: 60000 });
+  console.log('skip', await p.evaluate(async () => {
+    const g = window.__pw.game, c = window.__pw.renderer.camera.position, raf = () => new Promise((r) => requestAnimationFrame(r));
+    g.introCam = { t: 3, dur: 7.6 }; await raf(); await raf();
+    const start = c.clone(); g.introCam.skip = g.introCam.t;
+    let last = c.clone(), worst = 0, n = 0;
+    while (g.introCam && n < 80) { await raf(); worst = Math.max(worst, c.distanceTo(last)); last = c.clone(); n++; }
+    return `from ${start.toArray().map((v) => v.toFixed(0))} over ${n} frames, biggest step ${worst.toFixed(2)} m, total ${start.distanceTo(c).toFixed(1)} m`;
+  }));
+}
+for (let i = 0; i < (process.env.POSE || process.env.SKIP ? 0 : 6); i++) {
   const f = `tools/scratch/out/intro-${i}.png`; await p.screenshot({ path: f }); files.push(f);
   console.log(i, await p.evaluate(() => { const g = window.__pw.game, c = window.__pw.renderer.camera.position; return JSON.stringify({ intro: !!g.introCam, t: g.introCam ? g.introCam.t.toFixed(1) : null, cam: [c.x, c.y, c.z].map((v) => v.toFixed(0)), phase: g.g && g.g[2] }); }));
   await p.waitForTimeout(+(process.env.GAP || 1000));

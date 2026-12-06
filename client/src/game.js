@@ -92,6 +92,7 @@ export class ClientGame {
     this.mode = msg.mode || 'siege';
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
     this.endCamOff();
+    this.hud.cqLast = null; // (so a battle joined under way doesn't show its tickets 'dropping' from the last one's)
     // A Conquest battle just mustering: the view glides in over the valley while everyone gets ready.
     this.introCam = this.mode === 'conquest' && msg.phase === 'prep' && this.motion !== 0 ? { t: -0.3, dur: 7.6 } : null;
     if (this.introCam) { document.body.classList.add('endcam'); this.hud.banner('Brackenford', 'Five banners, three bridges, one river.', 5200); }
@@ -120,9 +121,9 @@ export class ClientGame {
     this.active = true;
   }
 
+  // (The haze it thinned isn't put back here: whatever comes next, the next battle or the title, sets its own weather,
+  // and putting back the battle's would fog the title.)
   endCamOff() {
-    const E = this.endCam;
-    if (E?.fog) { this.r.scene.fog.near = E.fog[0]; this.r.scene.fog.far = E.fog[1]; }
     this.endCam = null; document.body.classList.remove('endcam');
   }
   stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.endCamOff(); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
@@ -988,9 +989,10 @@ export class ClientGame {
     const I = this.introCam;
     // (Its clock runs by frames, not by the wall, so a stall as the scene first draws doesn't eat into it.)
     if (I) I.t += Math.min(dt, 1 / 24);
-    if (I && I.t > 0) {
+    if (I && I.skip != null && I.skip <= 0) { this.introCam = null; document.body.classList.remove('endcam'); }
+    else if (I && I.t > 0) {
       const t = I.t;
-      const end = I.skip != null ? Math.min(I.dur, Math.max(0, I.skip) + 0.8) : I.dur;
+      const end = I.skip != null ? Math.min(I.dur, I.skip + 0.8) : I.dur;
       if (t >= end) { this.introCam = null; document.body.classList.remove('endcam'); }
       else {
         if (!I.path) {
@@ -1000,12 +1002,18 @@ export class ClientGame {
         }
         cam.updateMatrixWorld();
         const me = cam.position.clone(), meLook = me.clone().addScaledVector(cam.getWorldDirection(new THREE.Vector3()), 10);
-        const u0 = Math.min(1, t / (I.dur - 1.4)), u = u0 * u0 * (3 - 2 * u0);
-        const k0 = Math.max(0, Math.min(1, (t - (end - 1.7)) / 1.7)), k = k0 * k0 * (3 - 2 * k0);
-        const p = I.path.getPointAt(u), l = I.look.getPointAt(u);
+        // Along the path; or, once cut short, from wherever the view was at that moment.
+        let p, l, k;
+        if (I.skip != null && I.from) { const k0 = Math.min(1, (t - I.skip) / 0.8); k = k0 * k0 * (3 - 2 * k0); p = I.from[0]; l = I.from[1]; }
+        else {
+          const u0 = Math.min(1, t / (I.dur - 1.4)), u = u0 * u0 * (3 - 2 * u0);
+          const k0 = Math.max(0, Math.min(1, (t - (end - 1.7)) / 1.7)); k = k0 * k0 * (3 - 2 * k0);
+          p = I.path.getPointAt(u).lerp(me, k); l = I.look.getPointAt(u).lerp(meLook, k);
+          I.from = [p.clone(), l.clone()]; k = 0;
+        }
         cam.position.set(lerp(p.x, me.x, k), lerp(p.y, me.y, k), lerp(p.z, me.z, k));
         cam.lookAt(lerp(l.x, meLook.x, k), lerp(l.y, meLook.y, k), lerp(l.z, meLook.z, k));
-        if (k >= 0.999) document.body.classList.remove('endcam');
+        if (k >= 0.999 || (!I.skip && t > end - 0.05)) document.body.classList.remove('endcam');
       }
     }
   }
