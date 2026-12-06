@@ -2,7 +2,7 @@
 // The id goes into the asset URLs (so browsers and Cloudflare can never mix versions) and into
 // dist/build.json (so the server can turn away a page from an older build).
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const root = new URL('..', import.meta.url).pathname;
 mkdirSync(root + 'dist', { recursive: true });
@@ -15,7 +15,19 @@ const r = await build({
 await build({ entryPoints: [root + 'client/src/synth-worker.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/synth.js', legalComments: 'none', logLevel: 'warning' });
 const css = readFileSync(root + 'client/style.css');
 writeFileSync(root + 'dist/style.css', css);
-const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(css).digest('hex').slice(0, 10);
+// The recorded sounds (client/sounds/, from tools/ship-sounds.mjs) in one file, with an index of where each take is.
+const SND = root + 'client/sounds/';
+let pack = Buffer.alloc(0);
+if (existsSync(SND + 'sounds.json')) {
+  const index = {}, bufs = []; let at = 0;
+  for (const [name, { gain, files }] of Object.entries(JSON.parse(readFileSync(SND + 'sounds.json', 'utf8')))) {
+    index[name] = { gain, parts: files.map((f) => { const b = readFileSync(SND + f); bufs.push(b); at += b.length; return [at - b.length, b.length]; }) };
+  }
+  pack = Buffer.concat(bufs);
+  writeFileSync(root + 'dist/sounds.bin', pack);
+  writeFileSync(root + 'dist/sounds.json', JSON.stringify(index));
+} else for (const f of ['sounds.bin', 'sounds.json']) rmSync(root + 'dist/' + f, { force: true });
+const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(css).update(pack).digest('hex').slice(0, 10);
 const html = readFileSync(root + 'client/index.html', 'utf8')
   .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pw-build" content="${id}">`)
   .replace('href="/style.css"', `href="/style.css?v=${id}"`)

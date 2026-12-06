@@ -1,9 +1,12 @@
-// The sound lab's picks, in the game. A lab build (`npm run lab`) plays, in place of the game's own takes, the option
+// The sound lab's picks, in the game. A lab build (`npm run lab`) plays, in place of the game's own takes (and the
+// recorded ones it ships: sound-files.js), the option
 // chosen for each sound in the lab (soundlab.html, same browser), as the lab plays it: brought to the loudness of the
 // game's own takes unless Match is off there, then its trim. A sound whose "In moments" is off in the lab stays the
 // game's own. The picks are read as the game loads, so reload it to hear new ones. tools/build.mjs leaves this out of
 // any other build, so a deploy never plays them.
 import { setOverride, takesOf, soundsMade } from './audio.js';
+import { scaled } from './sound-files.js';
+export { scaled };
 
 // The loudest 60 ms after a rough ear weighting (as tools/scratch/sound-cal.mjs measures them).
 export function loudness(b, sr) {
@@ -24,13 +27,6 @@ export function gainFor(raws, own, match, trim = 0) {
   let g = 1 / Math.max(1e-6, ...ds.map(peakOf));
   if (match && own.length) g = mean(own.map((b) => loudness(b.getChannelData(0), b.sampleRate))) / Math.max(1e-6, mean(ds.map((d, i) => loudness(d, raws[i].sampleRate))));
   return g * 10 ** (trim / 20);
-}
-export function scaled(raws, g) {
-  return raws.map((raw) => {
-    const out = new AudioBuffer({ length: raw.length, numberOfChannels: raw.numberOfChannels, sampleRate: raw.sampleRate });
-    for (let ch = 0; ch < raw.numberOfChannels; ch++) { const src = raw.getChannelData(ch), o = new Float32Array(src.length); for (let i = 0; i < src.length; i++) o[i] = src[i] * g; out.copyToChannel(o, ch); }
-    return out;
-  });
 }
 
 // What the lab has saved (nothing if it has never been opened in this browser: the lab makes its store, not the game).

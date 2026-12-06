@@ -1,5 +1,6 @@
-// Every sound is synthesised: no audio files to download. Most are made ready as the game loads (synth.js, in a worker)
-// and played from memory; the live versions below stand in for any that aren't there yet.
+// Every sound is synthesised, most made ready as the game loads (synth.js, in a worker) and played from memory, with
+// the live versions below standing in for any that aren't there yet. Some are then replaced by recorded takes
+// (sound-files.js), which come in a little later.
 // Mix: each sound -> (distance muffling) -> stereo pan -> effects bus -> master, with a little sent to a
 // generated reverb so the forest has some air. Ambience (wind, birds) and menu music have their own levels.
 let meterNode = null, muffleNode = null;

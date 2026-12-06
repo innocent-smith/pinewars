@@ -10,6 +10,7 @@ import { renderPortraits } from './portraits.js';
 import { TitleCast, TITLE_TOD } from './titlecast.js';
 import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
 import { paperCanvas } from './art/paint2d.js';
+import { useRecorded } from './sound-files.js';
 import { SPECIES, SPECIES_IDS } from '../../shared/species.js';
 
 const $ = (s) => document.querySelector(s);
@@ -92,8 +93,10 @@ if (inviteCode) {
 }
 ui.show('title');
 setTimeout(makeSounds, 400); // on a thread of their own, as the title screen settles
-// A lab build (`npm run lab`) plays the sound lab's picks in place of the game's own; no other build has this.
-if (__LAB__) import('./lab-picks.js').then((m) => m.usePicks()).catch(() => {});
+// The recorded sounds, in place of the synthesized ones as they come in; then, in a lab build (`npm run lab`) only,
+// the sound lab's picks over them.
+const recorded = new Promise((res) => setTimeout(res, 600)).then(useRecorded).catch(() => []);
+if (__LAB__) recorded.then(() => import('./lab-picks.js')).then((m) => m.usePicks()).catch(() => {});
 
 // ---------- connection ----------
 function connect(hello) {
