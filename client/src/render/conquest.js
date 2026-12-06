@@ -835,7 +835,8 @@ export function buildConquest(r, scene, map, worldMat) {
         kit.push(painted(new THREE.TorusGeometry(0.2, 0.025, 4, 12), '#3d3833', trs(pen.x, gy0 + 1.25, fz, Math.PI / 2, 0, 0)));
         for (let k = 0; k < 3; k++) {
           const a = (k / 3) * Math.PI * 2 + 1.55, lx = pen.x + Math.cos(a) * 1.9, lz = fz + Math.sin(a) * 1.9;
-          kit.push(painted(new THREE.CylinderGeometry(0.2, 0.22, 1.3, 8), k % 2 ? '#7a5232' : '#6d4a2c', trs(lx, groundHeight(lx, lz) + 0.17, lz, Math.PI / 2, 0, a, 1, 1, 1)));
+          // (Laid on its side, then turned to lie across the line to the fire.)
+          kit.push(painted(new THREE.CylinderGeometry(0.2, 0.22, 1.3, 8), k % 2 ? '#7a5232' : '#6d4a2c', trs(lx, groundHeight(lx, lz) + 0.19, lz, 0, -a - Math.PI / 2, Math.PI / 2)));
         }
         scene.add(outlined(mergeGeometries(kit.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
         (out.pots ||= []).push([pen.x, gy0 + 1.3, fz]);
