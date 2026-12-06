@@ -118,7 +118,7 @@ export class UI {
     if (s.map) {
       this.minimap ||= new Minimap($('#minimap'));
       $('#minimap').hidden = false;
-      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies }, performance.now());
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, pick: s.out ? s.spawnAt ?? -1 : null }, performance.now());
     }
     for (const t of [0, 1]) {
       // Each ticket lost drops off the count, and the count flinches.

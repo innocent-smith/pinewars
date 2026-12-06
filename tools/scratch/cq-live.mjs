@@ -48,6 +48,7 @@ s = await state();
 console.log('after hurt:', JSON.stringify(s.self));
 const spawnRow = await p.evaluate(() => [...document.querySelectorAll('#spawn-row button')].map((b) => `${b.textContent}${b.disabled ? '(no)' : ''}${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}`).join(' '));
 console.log('spawn choice:', spawnRow, 'shown', await p.evaluate(() => !document.querySelector('#dead-spawn').hidden));
+await p.screenshot({ path: `tools/scratch/out/cql-${tag}-dead0.png` });
 await p.keyboard.press('KeyE');
 await p.waitForTimeout(800);
 console.log('after E:', await p.evaluate(() => [...document.querySelectorAll('#spawn-row button')].map((b) => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}`).join(' ')), 'game.spawnAt', await p.evaluate(() => window.__pw.game.spawnAt));
