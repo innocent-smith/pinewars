@@ -567,6 +567,18 @@ export function buildConquest(r, scene, map, worldMat) {
         }
       }
       void open;
+      // A still pool on the floor under the hole in the roof, where the rain has come in, with a few stones round it.
+      for (const [sx, sz] of cave.sky) {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 6, 64, 64, 62);
+        g.addColorStop(0, '#2c4a52'); g.addColorStop(0.7, '#3d6168'); g.addColorStop(0.9, '#6f8f8a'); g.addColorStop(1, 'rgba(111,143,138,0)');
+        x.fillStyle = g; x.beginPath(); x.ellipse(64, 64, 62, 54, 0.3, 0, 7); x.fill();
+        x.strokeStyle = 'rgba(255,248,220,0.7)'; x.lineWidth = 3; x.beginPath(); x.arc(58, 60, 30, 3.6, 4.6); x.stroke();
+        x.strokeStyle = 'rgba(42,29,21,0.55)'; x.lineWidth = 2; x.beginPath(); x.ellipse(64, 64, 58, 50, 0.3, 0, 7); x.stroke();
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -2 }));
+        pool.rotation.x = -Math.PI / 2; pool.position.set(sx + 0.3, groundHeight(sx + 0.3, sz) + 0.02, sz + 0.2); scene.add(pool);
+      }
       // The shaft of light.
       for (const [sx, sz] of cave.sky) {
         const h = 5.6, shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, h, 14, 1, true), new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.42, fog: false, color: '#fff2c8' }));
@@ -808,6 +820,26 @@ export function buildConquest(r, scene, map, worldMat) {
       scene.add(tents.mesh, tents.line);
       const fz = pen.z + 2 * s;
       const { fire, spot, flames } = campFire(r, scene, pen.x, fz, worldMat);
+      // A pot on a tripod over the fire, and logs round it to sit on.
+      {
+        const gy0 = groundHeight(pen.x, fz), kit = [];
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * Math.PI * 2 + 0.5, fx0 = Math.cos(a) * 0.95, fz0 = Math.sin(a) * 0.95, len = Math.hypot(0.95, 1.75);
+          const g = new THREE.CylinderGeometry(0.035, 0.045, len, 5); g.translate(0, len / 2, 0);
+          g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-fx0, 1.75, -fz0).normalize()));
+          kit.push(painted(g, MAT.woodDark, trs(pen.x + fx0, gy0, fz + fz0)));
+        }
+        kit.push(painted(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 3), '#2a2420', trs(pen.x, gy0 + 1.48, fz)));
+        const pot = new THREE.SphereGeometry(0.26, 10, 7, 0, Math.PI * 2, Math.PI * 0.18, Math.PI * 0.82); pot.scale(1, 0.85, 1);
+        kit.push(painted(pot, '#2f2b28', trs(pen.x, gy0 + 1.05, fz)));
+        kit.push(painted(new THREE.TorusGeometry(0.2, 0.025, 4, 12), '#3d3833', trs(pen.x, gy0 + 1.25, fz, Math.PI / 2, 0, 0)));
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * Math.PI * 2 + 1.55, lx = pen.x + Math.cos(a) * 1.9, lz = fz + Math.sin(a) * 1.9;
+          kit.push(painted(new THREE.CylinderGeometry(0.2, 0.22, 1.3, 8), k % 2 ? '#7a5232' : '#6d4a2c', trs(lx, groundHeight(lx, lz) + 0.17, lz, Math.PI / 2, 0, a, 1, 1, 1)));
+        }
+        scene.add(outlined(mergeGeometries(kit.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+        (out.pots ||= []).push([pen.x, gy0 + 1.3, fz]);
+      }
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, color: '#ffb46a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
       glow.position.set(0, 0.6, 0); glow.scale.setScalar(6); fire.add(glow);
       r.camps.push({ spot, flames, glow });
@@ -1418,6 +1450,8 @@ export function buildConquest(r, scene, map, worldMat) {
       setRiver(Math.max(0, 1 - Math.max(0, edge) / 26) * (c.y > L - 0.5 ? 1 : 0.3));
     }
     out.water.material.uniforms.uTime.value = t;
+    // Steam off the camp pots.
+    for (const q of out.pots || []) if ((q[3] = (q[3] ?? 0) - dt) <= 0) { q[3] = 0.35 + Math.random() * 0.3; const c = r.camera.position; if (Math.hypot(c.x - q[0], c.z - q[2]) < 40) r.fx.puff(q[0] + (Math.random() - 0.5) * 0.15, q[1], q[2] + (Math.random() - 0.5) * 0.15, { vy: 0.5, vx: 0.15, vz: 0, size: 0.12, grow: 2.2, life: 1.6, drag: 0.5 }); }
     // The white water over the weirs: churning, spray, and its rush when you're near.
     if (out.weirFoam) {
       out.weirFoam[0].offset.set(t * 0.05, -t * 0.55); out.weirFoam[1].offset.set(-t * 0.03 + 0.37, -t * 0.32 + 0.5);
