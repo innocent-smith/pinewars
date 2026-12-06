@@ -179,7 +179,7 @@ export class ClientGame {
       // Come back at a banner: a swirl of leaves where you appear, and a bright note.
       if (this.mode === 'conquest') {
         const f = this.world.map.flags.find((q) => Math.hypot(q.x - me.x, q.z - me.z) < q.r + 3);
-        if (f) { fx.leafBurst(me.x, me.y + 1.2, me.z, 18); play('ribbon', null, 0.5, 1.2); }
+        if (f) { this.r.fx.leafBurst(me.x, me.y + 1.2, me.z, 18); play('ribbon', null, 0.5, 1.2); }
       }
       // The first Conquest battle on this device: a word on how it works.
       // (Joining a battle already under way, there's no opening title to wait for.)
@@ -793,7 +793,7 @@ export class ClientGame {
       if (ev.landed) {
         const W = this.world.map.water, P = this.pred;
         // (Into the shallows it's a splash.)
-        if (W && groundHeight(P.x, P.z) < W.level + 0.02 && P.y < W.level + 0.3) { play('splash', null, Math.min(0.8, 0.3 - wasVy * 0.04), 1.4); for (let i = 0; i < 6; i++) { const ang = (i / 6) * 6.28; fx.puff(P.x + Math.cos(ang) * 0.35, W.level + 0.08, P.z + Math.sin(ang) * 0.35, { size: 0.18, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.9, vz: Math.sin(ang) * 0.9, drag: 2.5 }); } }
+        if (W && groundHeight(P.x, P.z) < W.level + 0.02 && P.y < W.level + 0.3) { play('splash', null, Math.min(0.8, 0.3 - wasVy * 0.04), 1.4); for (let i = 0; i < 6; i++) { const ang = (i / 6) * 6.28; this.r.fx.puff(P.x + Math.cos(ang) * 0.35, W.level + 0.08, P.z + Math.sin(ang) * 0.35, { size: 0.18, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.9, vz: Math.sin(ang) * 0.9, drag: 2.5 }); } }
         else play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
       if (ev.jumped || ev.leapt) this.dip.v += 0.45;
       if (ev.ability) this.r.viewmodel.gesture(ev.ability, this.r.t);
