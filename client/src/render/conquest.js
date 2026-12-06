@@ -550,6 +550,28 @@ export function buildConquest(r, scene, map, worldMat) {
       scene.add(gr); r.torches.push(gr);
       return gr;
     };
+    // A lantern on a post beside each cave mouth, lit at dusk so the way in can be found.
+    for (const cave of map.caves) {
+      const C = map.pieces[cave.cells[0]].sx;
+      // (The hole over the chamber is no way in.)
+      const solid = new Set([...[...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }), ...cave.sky.map(([x, z]) => `${Math.round(x)},${Math.round(z)}`)]);
+      const mouths = [];
+      for (const id of cave.roofs) {
+        const p = map.pieces[id];
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!solid.has(`${Math.round(p.x + dx * C)},${Math.round(p.z + dz * C)}`)) mouths.push([p.x + dx * C * 0.5, p.z + dz * C * 0.5, dx, dz]);
+      }
+      // (A tunnel two cells wide has two mouth cells side by side: one lantern for the pair, at its outer edge.)
+      const groups = [];
+      for (const q of mouths) { const g = groups.find((G) => G[0][2] === q[2] && G[0][3] === q[3] && G.some((o) => Math.hypot(o[0] - q[0], o[1] - q[1]) < C * 1.6)); if (g) g.push(q); else groups.push([q]); }
+      for (const side of groups) {
+        if (side.length < 2) continue; // (a notch in a tunnel's side, not a mouth)
+        const [mx, mz, dx, dz] = side[0], sx = dz, sz = -dx;
+        const far = side.reduce((best, q) => ((q[0] - mx) * sx + (q[1] - mz) * sz > (best[0] - mx) * sx + (best[1] - mz) * sz ? q : best), side[0]);
+        const px = far[0] + dx * 1.3 + sx * 1.35, pz = far[1] + dz * 1.3 + sz * 1.35;
+        const g = lantern(px, pz, groundHeight(px, pz) - 0.05, Math.atan2(sz, -sx));
+        g.userData.always = false; g.visible = false;
+      }
+    }
     const capGeo = mergeGeometries([new THREE.SphereGeometry(0.09, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.1, 0), new THREE.CylinderGeometry(0.02, 0.025, 0.1, 5).translate(0, 0.05, 0)].map((q) => (q.index ? q.toNonIndexed() : q)));
     const caps = [];
     for (const cave of map.caves) {
@@ -1092,7 +1114,8 @@ export function buildConquest(r, scene, map, worldMat) {
       // Each cave's mouths: where its roofed tunnels look out on the open, and which way is out.
       for (const cave of map.caves) {
         const C = map.pieces[cave.cells[0]].sx;
-        const solid = new Set([...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }));
+        // (Not out through the hole over the chamber: that's straight up, into the rock round it.)
+        const solid = new Set([...[...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }), ...cave.sky.map(([x, z]) => `${Math.round(x)},${Math.round(z)}`)]);
         cave.mouths = [];
         for (const id of cave.roofs) {
           const p = map.pieces[id];
