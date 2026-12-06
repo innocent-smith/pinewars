@@ -12,7 +12,7 @@ p.on('pageerror', (e) => errs.push(e.message));
 await p.addInitScript(() => localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low' })));
 await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
 await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 90000 });
-await p.click('#btn-quick'); await p.click('.side[data-role="defend"]'); await p.click('#mu-pick .pick[data-sp="wolf"]'); await p.click('#btn-mu-go');
+await p.click('#btn-quick'); await p.click('.side[data-role="attack"]'); await p.click('#mu-pick .pick[data-sp="wolf"]'); await p.click('#btn-mu-go');
 await p.waitForFunction(() => window.__pw.game.active && window.__pw.game.pred, null, { timeout: 60000 });
 const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);
 await p.evaluate(() => { const P = window.__pw; window.__cmd = {}; P.input.sample = () => ({ mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false, ...window.__cmd }); });
@@ -20,7 +20,7 @@ await dev({ live: 1 }); await p.waitForTimeout(800);
 await dev({ away: 'all', x: 30, z: 45, y: 8 }); await p.waitForTimeout(1500);
 await p.evaluate(() => { const g = window.__pw.game; g.yaw = 0; g.pitch = -0.05; });
 await dev({ near: 'foe', sp: 'beaver', d: 7, yaw: Math.PI }); await p.waitForTimeout(800);
-console.log(await p.evaluate(() => { const g = window.__pw.game, me = g.pred; return [...window.__pw.renderer.avatars.values()].map((a) => [a.sp, a.team, a.group.position.x - me.x, a.group.position.z - me.z, a.group.visible].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join(' ')); }));
+console.log(await p.evaluate(() => { const g = window.__pw.game, me = g.pred; return [...g.snaps.at(-1).players.values()].map((r) => [r[0], r[9], r[11], r[1] / 100 - me.x, r[3] / 100 - me.z].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join(' ')); }));
 for (let i = 0; i < N; i++) { await dev({ hurt: -200 }); await p.screenshot({ path: `${S}/bvf-${i}.png` }); await p.waitForTimeout(500); }
 const ev = await p.evaluate(() => window.__pw.game.world.barsUp().length);
 console.log('barricades up:', ev, 'errors', errs.join(' | ') || 'none');

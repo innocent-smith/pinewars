@@ -1225,7 +1225,7 @@ export class ClientGame {
     }
     const meAt = this.pred ? { x: this.pred.x, z: this.pred.z, yaw: this.yaw } : this.deathAt ? { x: this.deathAt.x, z: this.deathAt.z, yaw: this.deathAt.yaw } : null;
     this.hud.update({
-      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred,
+      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred, bars: cq ? () => this.world.barsUp() : null,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,

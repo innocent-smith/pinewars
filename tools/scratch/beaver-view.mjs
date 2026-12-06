@@ -1,5 +1,5 @@
 // The Beaver in a real page on a local server: first person at rest, the spray, loading, the barricade going up and
-// what it looks like from the side. Screenshots to $OUT (default the session scratchpad). Arg: 'phone' for a touch view.
+// what it looks like from the side. Screenshots to $OUT (default the session scratchpad). MODE=conquest for Brackenford.
 import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
 import { spawn } from 'node:child_process';
 const PORT = +(process.env.PORT || 3071), S = process.env.OUT || '/tmp/claude-1000/-home-jake/baa1139a-63b3-4c2d-b3b0-4bc275fd12a0/scratchpad';
@@ -15,7 +15,7 @@ p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.tex
 await p.addInitScript((q) => localStorage.setItem('pw.settings', JSON.stringify({ quality: q })), process.env.Q || 'low');
 await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
 await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 90000 });
-await p.click('#btn-quick'); await p.click('.side[data-role="attack"]');
+await p.click('#btn-quick'); if (process.env.MODE) await p.click(`#mu-mode button[data-mode="${process.env.MODE}"]`); else await p.click('.side[data-role="attack"]');
 await p.click('#mu-pick .pick[data-sp="beaver"]'); await p.waitForTimeout(400);
 await p.screenshot({ path: `${S}/bvw-muster.png` });
 await p.click('#btn-mu-go');
@@ -23,7 +23,7 @@ await p.waitForFunction(() => window.__pw.game.active && window.__pw.game.pred, 
 const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);
 await p.evaluate(() => { const P = window.__pw; window.__cmd = {}; P.input.sample = () => ({ mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false, ...window.__cmd }); });
 await dev({ live: 1 }); await p.waitForTimeout(800);
-await dev({ away: 'all', x: 30, z: 45, y: 8 }); await p.waitForTimeout(1500);
+await dev({ away: 'all', x: +(process.env.X || 30), z: +(process.env.Z || 45), y: 8 }); await p.waitForTimeout(1500);
 await p.evaluate(() => { const g = window.__pw.game; g.yaw = 0; g.pitch = -0.04; });
 await p.waitForTimeout(1500);
 await p.screenshot({ path: `${S}/bvw-rest.png` });

@@ -1,6 +1,7 @@
 // Conquest's little paper map: the river and its bridges, the crags, buildings and woods, the banners in the colours
 // of whoever holds them, friends as dots and you as an arrow. Turned so your own camp is at the bottom.
 import { TEAMS, INK } from './art/palette.js';
+import { BAR } from '../../shared/species.js';
 
 const S = 220; // drawn size in pixels (shown smaller by CSS)
 
@@ -86,7 +87,7 @@ export class Minimap {
     }
   }
 
-  // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]] }. Redrawn a few times a second.
+  // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]], bars (() => barricades standing) }. Redrawn a few times a second.
   draw(s, now) {
     if (now - this.at < 110 && this.map === s.map) return;
     this.at = now;
@@ -113,6 +114,16 @@ export class Minimap {
       x.fillStyle = own >= 0 ? '#fbf1d8' : INK; x.font = '900 14px "Alegreya Sans", "Trebuchet MS", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillText(f.id, u, w + 0.5);
     });
+    // Barricades: a short brown stroke along each.
+    if (s.bars) for (const u of s.bars()) {
+      x.beginPath();
+      for (const g of u.segs) {
+        if (!g) continue;
+        const h = BAR.len * 0.5, [a, b] = px(g[0] - Math.cos(g[3]) * h, g[2] + Math.sin(g[3]) * h), [c, d] = px(g[0] + Math.cos(g[3]) * h, g[2] - Math.sin(g[3]) * h);
+        x.moveTo(a, b); x.lineTo(c, d);
+      }
+      x.lineCap = 'round'; x.strokeStyle = INK; x.lineWidth = 4.5; x.stroke(); x.strokeStyle = '#a0703f'; x.lineWidth = 2.5; x.stroke();
+    }
     // Friends.
     x.fillStyle = TEAMS[s.team].main; x.strokeStyle = INK; x.lineWidth = 1.2;
     for (const [ax, az] of s.allies || []) { const [u, w] = px(ax, az); x.beginPath(); x.arc(u, w, 3, 0, 7); x.fill(); x.stroke(); }
