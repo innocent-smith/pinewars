@@ -346,6 +346,17 @@ export class ClientGame {
       ways.push({ dx: lx / l, dy: ly / l, dz: lz / l, t: l, end, piece });
       if (end === 'wall' && (!near || t < near[3])) near = [ex, ey, ez, t];
     }
+    // Someone else's sticks going past close by: they whiz.
+    if (shooter !== this.me && this.pred && !this.pred.down) {
+      const hx = this.pred.x, hy = this.pred.y + EYE_H, hz = this.pred.z;
+      let best = null;
+      for (const wy of ways) {
+        const t = Math.max(0, Math.min(wy.t, (hx - from.x) * wy.dx + (hy - from.y) * wy.dy + (hz - from.z) * wy.dz));
+        const px = from.x + wy.dx * t, py = from.y + wy.dy * t, pz = from.z + wy.dz * t, d = Math.hypot(px - hx, py - hy, pz - hz);
+        if (d < 1.4 && d > 0.35 && (!best || d < best[3])) best = [px, py, pz, d, t];
+      }
+      if (best) setTimeout(() => play('whiz', best.slice(0, 3), 0.7, 1.25), (best[4] / 66) * 1000);
+    }
     this.r.fx.spray(from.x, from.y, from.z, ways);
     if (shooter !== this.me) this.r.fx.puff(from.x, from.y, from.z, { size: 0.22, grow: 1.6, life: 0.35, vy: 0.2 }); // (my own would fill the view)
     else this.r.fx.splinters(from.x + (from.x - x) * 1.5, from.y + (from.y - y) * 0.5, from.z + (from.z - z) * 1.5, '#8a6038', 3, 1.5, 0.04); // bark flying off the bundle
