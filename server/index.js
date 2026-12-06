@@ -1,6 +1,6 @@
 // Pine Wars server: serves the game page and runs private rooms over WebSockets.
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, readdir, mkdir, rename } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   // The server asking itself what the house looks like from outside (see direct.js).
+  if (url.pathname.startsWith('/lab/mine/') && process.env.PW_LAB === '1') { labMine(req, res, url.pathname.slice(10)); return; }
   if (url.pathname === '/whereami') { sawWhoami(url.searchParams.get('k'), req.headers['cf-connecting-ip']); res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return; }
   let path = url.pathname;
   // Invite links look like /r/CODE; they load the same page.
@@ -49,6 +50,35 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found');
   }
 });
+
+// The sound lab's recordings (only with PW_LAB=1, which `npm run lab` sets and a deploy never does). A call recorded
+// on a voice card is POSTed here and lands in sfx/mine/ as wolf_attack_mine_01.wav, numbered after what's there, so it
+// can be measured beside the synth; DELETE moves one into sfx/mine/.deleted/. Only from this machine, only WAVs, only
+// there, and only with the lab's own header (which a page on another site can't send here without asking first).
+const MINE = fileURLToPath(new URL('../sfx/mine/', import.meta.url));
+async function labMine(req, res, id) {
+  const done = (code, body = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) || req.headers['x-pw-lab'] !== '1') return done(403);
+  try {
+    if (req.method === 'POST' && /^[a-z0-9_]{1,40}$/.test(id)) {
+      const parts = []; let n = 0;
+      for await (const b of req) { if ((n += b.length) > 8e6) return done(413); parts.push(b); }
+      const wav = Buffer.concat(parts);
+      if (wav.toString('latin1', 0, 4) !== 'RIFF' || wav.toString('latin1', 8, 12) !== 'WAVE') return done(400);
+      await mkdir(MINE, { recursive: true });
+      const have = (await readdir(MINE)).map((f) => f.startsWith(id + '_mine_') && +(/^_mine_(\d+)\.wav$/.exec(f.slice(id.length))?.[1] || 0));
+      const file = `${id}_mine_${String(Math.max(0, ...have) + 1).padStart(2, '0')}.wav`;
+      await writeFile(MINE + file, wav, { flag: 'wx' });
+      return done(200, { file });
+    }
+    if (req.method === 'DELETE' && /^[a-z0-9_]{1,40}_mine_\d{1,3}\.wav$/.test(id)) {
+      await mkdir(MINE + '.deleted', { recursive: true });
+      await rename(MINE + id, `${MINE}.deleted/${Date.now()}_${id}`);
+      return done(200);
+    }
+    done(404);
+  } catch (e) { done(e.code === 'ENOENT' ? 404 : 500); }
+}
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 32 * 1024 });
 const keys = new Map(); // key -> client, for opening a second line

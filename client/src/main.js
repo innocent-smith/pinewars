@@ -81,6 +81,8 @@ if (inviteCode) {
 }
 ui.show('title');
 setTimeout(makeSounds, 400); // on a thread of their own, as the title screen settles
+// A lab build (`npm run lab`) plays the sound lab's picks in place of the game's own; no other build has this.
+if (__LAB__) import('./lab-picks.js').then((m) => m.usePicks()).catch(() => {});
 
 // ---------- connection ----------
 function connect(hello) {

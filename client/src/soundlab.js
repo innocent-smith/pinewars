@@ -7,11 +7,13 @@ import {
   setAmbienceMood, setRain, setRainCover, setWindGust, setMuffle, setRush, setListener, setOccluder, peak, setOverride, takesOf,
 } from './audio.js';
 import { SOUNDS } from './synth.js';
+import { mono, peakOf, gainFor, scaled } from './lab-picks.js';
 import { LEVEL } from './sound-levels.js';
 import { SPECIES } from '../../shared/species.js';
 import { renderPortraits } from './portraits.js';
-import { ELEMENTS, stepsOf, animOf, nameOf } from './lab-moments.js';
+import { ELEMENTS, SPECIES_LIST, stepsOf, animOf, nameOf } from './lab-moments.js';
 import { Stage } from './lab-stage.js';
+import { listen } from './lab-mic.js';
 
 const $ = (s) => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -48,6 +50,9 @@ const SECTIONS = [
 ];
 { const listed = new Set(SECTIONS.flatMap(([, l]) => l)), rest = Object.keys(SOUNDS).filter((n) => !listed.has(n)); if (rest.length) SECTIONS.push(['Other', rest]); }
 for (const [, l] of SECTIONS) for (let i = l.length - 1; i >= 0; i--) if (!SOUNDS[l[i]]) l.splice(i, 1);
+// The creatures' voices, by species, for the Voices page; each can be recorded into from the microphone.
+const voicesOf = (sp) => [...['attack', 'hurt', 'die', 'cry'].map((k) => `${sp}.${k}`), ...(sp === 'wolf' ? ['howl'] : [])].filter((n) => SOUNDS[n]);
+const VOICES = new Set(SPECIES_LIST.flatMap(voicesOf));
 
 // Where each sound turns up, for the "used in" links.
 const USED = new Map();
@@ -120,16 +125,6 @@ function playTake(name, k) {
 }
 
 // ---------- your own files, loudness-matched ----------
-// The loudest 60 ms after a rough ear weighting (as tools/scratch/sound-cal.mjs measures them).
-function loudness(b, sr) {
-  const k1 = 1 - Math.exp((-2 * Math.PI * 110) / sr), k2 = 1 - Math.exp((-2 * Math.PI * 1500) / sr), N = Math.round(0.06 * sr);
-  let hp = 0, lo = 0, acc = 0, best = 0; const w = new Float32Array(b.length);
-  for (let i = 0; i < b.length; i++) { hp += (b[i] - hp) * k1; const x = b[i] - hp; lo += (x - lo) * k2; w[i] = x + (x - lo) * 0.6; }
-  for (let i = 0; i < w.length; i++) { acc += w[i] * w[i]; if (i >= N) acc -= w[i - N] * w[i - N]; if (acc > best) best = acc; }
-  return Math.sqrt(best / N);
-}
-const mono = (buf) => { const o = new Float32Array(buf.length); for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) o[i] += d[i] / buf.numberOfChannels; } return o; };
-const peakOf = (d) => { let m = 0; for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i])); return m; };
 // Yours can be several files: the variants of one sound, which the game then picks between as it does its own takes.
 // And it can come in options (a few directions for one sound, to choose between): one is in use at a time.
 const cands = new Map(); // name -> { name, options: [{ label, files: [{ file, bytes }] }], opt, files, file (a label), trim, match, on, raws, bufs, pending }
@@ -147,6 +142,11 @@ async function addCandidate(name, opts, { pick = true } = {}) {
   opts = opts.map((o) => ({ label: o.label, files: o.files.filter(isAudio) })).filter((o) => o.files.length);
   if (!opts.length) return false;
   const c = { name, options: await Promise.all(opts.map(async (o) => ({ label: o.label, files: await readFiles(o.files) }))), opt: 0, trim: 0, match: true, on: true };
+  // The sound's other options stay (your recordings, other folders): a new one takes the place of one of the same name,
+  // and the first new one is the one you hear.
+  const old = cands.get(name)?.options || [], fresh = new Set(c.options.map((o) => o.label));
+  c.options = [...old.map((o) => (fresh.has(o.label) ? c.options.find((n) => n.label === o.label) : o)), ...c.options.filter((n) => !old.some((o) => o.label === n.label))];
+  c.opt = c.options.findIndex((o) => fresh.has(o.label));
   try { await openCandidate(c); } catch { alert(`Couldn't read ${opts.flatMap((o) => o.files.map((f) => f.name)).join(', ')} as audio.`); return false; }
   idb('readwrite', (st) => st.put(record(c))).catch(() => {});
   if (pick) cards.get(name)?.pick('y0'); else cards.get(name)?.update(true);
@@ -170,19 +170,10 @@ async function setOption(name, i) {
 // One gain for all of your variants, so the differences between them stay as they were made.
 function shape(name) {
   const c = cands.get(name); if (!c) return;
-  const ds = c.raws.map(mono), own = takesOf(name).filter(Boolean);
-  let g = 1 / Math.max(1e-6, ...ds.map(peakOf));
+  const own = takesOf(name).filter(Boolean);
   c.pending = c.match && !own.length;
-  if (c.match && own.length) {
-    const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-    g = mean(own.map((b) => loudness(b.getChannelData(0), b.sampleRate))) / Math.max(1e-6, mean(ds.map((d, i) => loudness(d, c.raws[i].sampleRate))));
-  }
-  g *= 10 ** (c.trim / 20);
-  c.bufs = c.raws.map((raw) => {
-    const out = new AudioBuffer({ length: raw.length, numberOfChannels: raw.numberOfChannels, sampleRate: raw.sampleRate });
-    for (let ch = 0; ch < raw.numberOfChannels; ch++) { const src = raw.getChannelData(ch), o = new Float32Array(src.length); for (let i = 0; i < src.length; i++) o[i] = src[i] * g; out.copyToChannel(o, ch); }
-    return out;
-  });
+  c.n = own.length; // (matched again as more of the game's takes are made: see poll)
+  c.bufs = scaled(c.raws, gainFor(c.raws, own, c.match, c.trim));
   setOverride(name, c.on ? c.bufs : null);
 }
 // A whole folder at once (a render from a sound tool): each file goes to the sound its name names, and files that
@@ -226,6 +217,47 @@ function dropCandidate(name) {
   cands.delete(name); setOverride(name, null);
   idb('readwrite', (st) => st.delete(name)).catch(() => {});
 }
+// Just the option in view, when there are others.
+async function dropOption(name) {
+  const c = cands.get(name); if (!c) return;
+  if (c.options.length < 2) { dropCandidate(name); return; }
+  c.options.splice(c.opt, 1); c.opt = 0;
+  await openCandidate(c); idb('readwrite', (st) => st.put(record(c))).catch(() => {});
+}
+
+// ---------- your own recordings ----------
+// A call recorded on a card becomes a take of that sound's option "mine". The lab's server (npm run lab) also writes
+// it into sfx/mine/ as wolf_attack_mine_01.wav and so on, numbered after what's there, to be measured beside the synth.
+const MINE = 'mine';
+const snake = (n) => n.replace(/\./g, '_').replace(/[A-Z]/g, (ch) => '_' + ch.toLowerCase());
+const LAB = { 'x-pw-lab': '1' };
+async function addRecording(name, data, sr) {
+  const blob = wavData(data, sr);
+  let file = null;
+  try { const r = await fetch(`/lab/mine/${snake(name)}`, { method: 'POST', headers: LAB, body: blob }); if (r.ok) file = (await r.json()).file; } catch {}
+  const c = cands.get(name) || { name, options: [], opt: 0, trim: 0, match: true, on: true };
+  let i = c.options.findIndex((o) => o.label === MINE);
+  if (i < 0) i = c.options.push({ label: MINE, files: [] }) - 1;
+  const fs = c.options[i].files, n = 1 + Math.max(0, ...fs.map((f) => +(/_(\d+)\.wav$/.exec(f.file)?.[1] || 0)));
+  fs.push({ file: file || `${snake(name)}_mine_${String(n).padStart(2, '0')}.wav`, bytes: await blob.arrayBuffer(), here: !file });
+  c.opt = i;
+  await openCandidate(c);
+  idb('readwrite', (st) => st.put(record(c))).catch(() => {});
+  return { file: fs.at(-1).file, saved: !!file, k: fs.length - 1 };
+}
+// Deleting one takes it out of sfx/mine/ too (into sfx/mine/.deleted/, in case).
+async function dropRecording(name, k) {
+  const c = cands.get(name), o = c?.options[c.opt];
+  if (!o || o.label !== MINE || !o.files[k]) return;
+  const [f] = o.files.splice(k, 1);
+  if (!f.here) fetch(`/lab/mine/${f.file}`, { method: 'DELETE', headers: LAB }).catch(() => {});
+  if (!o.files.length) {
+    c.options.splice(c.opt, 1); c.opt = 0;
+    if (!c.options.length) { dropCandidate(name); return; }
+  }
+  await openCandidate(c); idb('readwrite', (st) => st.put(record(c))).catch(() => {});
+}
+let mic = null, recCard = null; // the recording under way ({ card, stop, cancel }), and the card recorded on last (R records there again)
 idb('readonly', (st) => st.getAll()).then((all) => Promise.all((all || []).filter((c) => SOUNDS[c.name]).map((c) => openCandidate(c).catch(() => {})))).then(() => { for (const c of cards.values()) c.update(true); }).catch(() => {});
 
 // ---------- the page ----------
@@ -351,7 +383,8 @@ function show(id) {
   if (E.music) page.push(h('div', { class: 'ctl-row' }, range('Music volume', 0, 1, 0.01, 'musicVol', (x) => { if (!state.music) { state.music = true; applyAll(); syncChecks(); } setMusicVolume(x); })));
   const staged = E.cues?.some((c) => animOf(c, spOf(E))) && stagePanel();
   if (staged) page.push(staged);
-  if (E.cues) {
+  if (E.voices) for (const sp of SPECIES_LIST) page.push(h('header', { class: 'sp-head' }, h('img', { alt: '', src: portraits[sp] || BLANK, 'data-sp': sp }), h('h3', {}, SPECIES[sp].name)), h('div', { class: 'snds' }, voicesOf(sp).map(soundCard)));
+  else if (E.cues) {
     page.push(h('h3', { class: 'sec' }, 'Moments'), h('div', { class: 'cues' }, E.cues.map((c, i) => {
       const b = h('button', { class: 'cue', title: animOf(c, spOf(E)) ? 'Play on the stage (Space pauses)' : 'Play (Space plays it again)' }, i < 10 ? h('kbd', {}, (i + 1) % 10) : null, h('b', {}, c.name), c.when ? h('small', {}, c.when) : null,
         h('span', { class: 'chain' }, [...new Set(stepsOf(c, spOf(E)).map(nameOf).filter(Boolean))].join(' · ')));
@@ -371,14 +404,54 @@ function show(id) {
   requestAnimationFrame(() => { for (const c of cards.values()) c.update(true); });
 }
 
+// A voice card's Record row: listen, record one call, keep it as a take of "mine" (and in sfx/mine/), play it back.
+function recRow(card) {
+  const name = card.name;
+  const btn = h('button', { class: 'rec-b', title: 'Record one call from your microphone. It starts when you do and stops when you go quiet (Space stops it, Esc cancels, R records again).' }, 'Record');
+  const lvl = h('i', { class: 'lvl', hidden: true }, h('b'));
+  const say = h('span', { class: 'rec-s' });
+  const del = h('button', { class: 'rec-del', hidden: true, onclick: async () => { await dropRecording(name, +String(card.sel).slice(1) || 0); card.sel = cands.has(name) ? 'y0' : 0; say.textContent = ''; card.drawTakes(); card.redraw(); } }, 'Delete this take');
+  const row = h('div', { class: 'rec' }, btn, lvl, say, del);
+  const idle = () => { btn.textContent = 'Record'; btn.classList.remove('on'); lvl.hidden = true; };
+  btn.onclick = () => (mic?.card === card ? mic.stop() : card.record());
+  card.record = () => {
+    start(); quiet(); mic?.cancel();
+    recCard = card;
+    btn.textContent = 'Stop'; btn.classList.add('on'); lvl.hidden = false; say.textContent = 'Opening the microphone…'; say.title = '';
+    const m = listen({
+      onState: (st, secs) => { say.textContent = st === 'wait' ? 'Listening…' : `Recording ${secs.toFixed(1)} s`; },
+      onLevel: (r) => { lvl.firstChild.style.width = `${Math.max(0, Math.min(100, (20 * Math.log10(r + 1e-9) + 60) / 0.6))}%`; },
+    });
+    const me = { card, stop: m.stop, cancel: m.cancel };
+    mic = me;
+    m.done.then(async (got) => {
+      if (mic === me) mic = null;
+      idle();
+      if (!got) { say.textContent = m.why; return; }
+      const { file, saved, k } = await addRecording(name, got.data, got.sr);
+      card.drawTakes(); card.pick(`y${k}`);
+      say.textContent = saved ? `Saved ${file}` : 'Kept in this browser only: start the lab with npm run lab to save to sfx/mine';
+      say.title = saved ? `sfx/mine/${file}` : '';
+    }).catch((e) => {
+      if (mic === me) mic = null;
+      idle();
+      say.textContent = e?.name === 'NotAllowedError' ? 'This page isn’t allowed the microphone' : e?.name === 'NotFoundError' ? 'No microphone found' : `Couldn’t record: ${e?.message || e}`;
+    });
+  };
+  row.sync = () => { const c = cands.get(name); del.hidden = !(c && c.options[c.opt]?.label === MINE && isYours(card.sel)); };
+  return row;
+}
+
 // One sound: its takes (and yours), the waveform, where it's used, and what you think of it.
 function soundCard(name) {
   const card = { name, sel: 0, count: -1 };
   const el = h('article', { class: 'snd', id: `s-${name}` });
+  card.el = el;
   const canvas = h('canvas');
   const meta = h('span', { class: 'meta' });
   const takes = h('div', { class: 'row' });
   const cand = h('div');
+  const rec = VOICES.has(name) ? recRow(card) : null;
   const used = USED.get(name) || [];
   const note = notes[name] || {};
   const setNote = (patch) => { Object.assign(note, patch); if (!note.v && !note.t) delete notes[name]; else notes[name] = note; save(); drawVerdict(); countNotes(); };
@@ -387,12 +460,12 @@ function soundCard(name) {
   const text = h('input', { placeholder: 'Note', value: note.t || '', oninput: (e) => setNote({ t: e.target.value.trim() }) });
   const drawVerdict = () => { ok.setAttribute('aria-pressed', String(note.v === 'ok')); fix.setAttribute('aria-pressed', String(note.v === 'fix')); el.classList.toggle('ok', note.v === 'ok'); el.classList.toggle('fix', note.v === 'fix'); };
   drawVerdict();
-  el.append(
+  el.append(...[ // (DOM append writes a null out as the word)
     h('div', { class: 'hd' }, h('h3', {}, name), meta),
-    canvas, takes, cand,
+    canvas, takes, cand, rec,
     used.length ? h('div', { class: 'used' }, 'In', used.map(({ E, c }, i) => h('a', { href: `#${E.id}`, onclick: (e) => { if (E.id === state.el) { e.preventDefault(); c.btn?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } } }, `${E.id === state.el ? '' : E.name + ': '}${c.name}${i < used.length - 1 ? ',' : ''}`))) : null,
     h('div', { class: 'verdict' }, ok, fix, text),
-  );
+  ].filter(Boolean));
 
   // Drop a file on the card to try it in this sound's place.
   el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drop'); });
@@ -437,19 +510,23 @@ function soundCard(name) {
     const buf = isYours(card.sel) ? null : list[card.sel];
     if (buf) bs.push(h('button', { class: 'tk dl', title: `Download take ${card.sel + 1} as WAV`, onclick: () => download(`${name}-${card.sel + 1}.wav`, wav(buf)) }, '⤓'));
     takes.replaceChildren(...bs);
-    if (!c) { cand.className = ''; cand.replaceChildren(h('label', { class: 'try' }, 'Try your own file…', h('input', { type: 'file', accept: 'audio/*', multiple: true, onchange: (e) => { start(); addCandidate(name, e.target.files); } }))); return; }
+    if (!c) { rec?.sync(); cand.className = ''; cand.replaceChildren(h('label', { class: 'try' }, 'Try your own file…', h('input', { type: 'file', accept: 'audio/*', multiple: true, onchange: (e) => { start(); addCandidate(name, e.target.files); } }))); return; }
     const trimOut = h('output', {}, `${c.trim > 0 ? '+' : ''}${c.trim} dB`);
     const trim = h('input', { type: 'range', min: -12, max: 12, step: 1, value: c.trim, title: 'Trim', oninput: (e) => { c.trim = +e.target.value; trimOut.textContent = `${c.trim > 0 ? '+' : ''}${c.trim} dB`; }, onchange: () => { shape(name); idb('readwrite', (st) => st.put(record(c))).catch(() => {}); if (isYours(card.sel)) card.pick(card.sel); } });
     const flag = (label, key, title) => { const i = h('input', { type: 'checkbox', title }); i.checked = c[key]; i.onchange = () => { c[key] = i.checked; shape(name); idb('readwrite', (st) => st.put(record(c))).catch(() => {}); }; return h('label', { class: 'chk', title }, i, label); };
     cand.className = 'cand';
     // Options: one button each, and the file name goes (the buttons say which is in use).
     const pickOpt = async (i) => { start(); await setOption(name, i); drawTakes(); card.pick('y0'); };
+    const mine = c.options[c.opt].label === MINE;
     const head = c.options.length > 1
-      ? h('div', { class: 'opts', role: 'group', 'aria-label': 'Options' }, c.options.map((o, i) => h('button', { class: 'opt', 'aria-pressed': String(i === c.opt), title: labelOf(o.files), onclick: () => pickOpt(i) }, o.label || `Option ${i + 1}`)))
-      : h('span', { class: 'file', title: c.file }, c.file);
+      ? h('div', { class: 'opts', role: 'group', 'aria-label': 'Options' }, c.options.map((o, i) => h('button', { class: `opt${o.label === MINE ? ' mine' : ''}`, 'aria-pressed': String(i === c.opt), title: labelOf(o.files), onclick: () => pickOpt(i) }, o.label || `Option ${i + 1}`)))
+      : h('span', { class: 'file', title: c.file }, mine ? 'Your recordings' : c.file);
     cand.replaceChildren(head, flag('In moments', 'on', 'Use yours wherever the game plays this sound'), flag('Match', 'match', 'Match the loudness of the game’s own takes'), trim, trimOut,
-      h('button', { class: 'x', title: 'Remove yours', onclick: () => { dropCandidate(name); if (isYours(card.sel)) card.sel = 0; drawTakes(); draw(); } }, '×'));
+      // (recordings go one at a time, with Delete under the card)
+      ...(mine ? [] : [h('button', { class: 'x', title: c.options.length > 1 ? `Remove the option ${c.options[c.opt].label || c.opt + 1}` : 'Remove yours', onclick: async () => { await dropOption(name); if (isYours(card.sel)) card.sel = cands.has(name) ? 'y0' : 0; drawTakes(); draw(); } }, '×')]));
+    rec?.sync();
   }
+  card.drawTakes = () => drawTakes();
   // Called as takes arrive: redraw only when something's changed.
   card.update = (force) => {
     const n = takesOf(name).filter(Boolean).length + (cands.has(name) ? 100 : 0);
@@ -489,10 +566,11 @@ $('#btn-notes').onclick = () => { $('#notes-text').value = notesText(); $('#note
 $('#btn-copy').onclick = async () => { const b = $('#btn-copy'); try { await navigator.clipboard.writeText($('#notes-text').value); b.textContent = 'Copied'; } catch { $('#notes-text').select(); b.textContent = 'Press ⌘C'; } setTimeout(() => { b.textContent = 'Copy as Markdown'; }, 1500); };
 
 // ---------- WAV out ----------
-function wav(buf) {
-  const d = buf.getChannelData(0), n = d.length, v = new DataView(new ArrayBuffer(44 + n * 2)), w = (o, s0) => { for (let i = 0; i < s0.length; i++) v.setUint8(o + i, s0.charCodeAt(i)); };
+const wav = (buf) => wavData(buf.getChannelData(0), buf.sampleRate);
+function wavData(d, sr) {
+  const n = d.length, v = new DataView(new ArrayBuffer(44 + n * 2)), w = (o, s0) => { for (let i = 0; i < s0.length; i++) v.setUint8(o + i, s0.charCodeAt(i)); };
   w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
   for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-32768, Math.min(32767, Math.round(d[i] * 32000))), true);
   return new Blob([v], { type: 'audio/wav' });
 }
@@ -514,13 +592,15 @@ function poll() {
   bar.querySelector('span').textContent = `Making sounds: ${n} of ${total}`;
   bar.querySelector('b').style.width = `${(n / total) * 100}%`;
   for (const c of cards.values()) c.update();
-  for (const [name, c] of cands) if (c.pending && takesOf(name).some(Boolean)) shape(name);
+  for (const [name, c] of cands) if (c.match && takesOf(name).filter(Boolean).length > (c.n || 0)) shape(name);
   const done = Object.keys(SOUNDS).every((k) => takesOf(k).filter(Boolean).length >= wantTakes(k));
   if (!done && performance.now() - t0 < 180000) setTimeout(poll, 400);
 }
 
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (mic && (e.code === 'Space' || e.code === 'Escape')) { e.preventDefault(); e.code === 'Space' ? mic.stop() : mic.cancel(); return; }
+  if (e.code === 'KeyR' && recCard && document.contains(recCard.el)) { e.preventDefault(); recCard.record(); return; }
   if (e.code === 'Space') { e.preventDefault(); document.activeElement?.blur(); last?.(); return; }
   const k = /^Digit(\d)$/.exec(e.code);
   if (k) { const E = ELEMENTS.find((x) => x.id === state.el), c = E?.cues?.[(+k[1] + 9) % 10]; if (c) { e.preventDefault(); playCue(c, c.btn); } }
@@ -540,8 +620,8 @@ poll();
 // Portraits come from the real 3D models; draw them once the page is up.
 setTimeout(() => {
   portraits = renderPortraits(0, 128);
-  for (const img of document.querySelectorAll('#nav img, .el-head img')) {
-    const sp = img.closest('a')?.dataset.id || state.el;
+  for (const img of document.querySelectorAll('#nav img, .el-head img, .sp-head img')) {
+    const sp = img.dataset.sp || img.closest('a')?.dataset.id || state.el;
     if (portraits[sp]) img.src = portraits[sp];
   }
 }, 50);

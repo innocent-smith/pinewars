@@ -640,10 +640,10 @@ export class Renderer {
     // A footfall each time a foot comes down, for creatures close enough to hear.
     if (s.alive && !down && !s.air && (Math.floor(before / TAU) !== Math.floor(a.phase / TAU) || Math.floor(before / TAU + strideOff(a.sp)) !== Math.floor(a.phase / TAU + strideOff(a.sp))) && this.camera.position.distanceTo(a.group.position) < 16) {
       const st = STEP_FEEL[a.sp] || STEP_FEEL.wolf;
-      play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1));
+      if (!s.charging) play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1)); // (a charge's sound has its own feet)
       this.stepPrint(s.x, s.y, s.z, s.yaw, Math.floor(before / TAU) !== Math.floor(a.phase / TAU) ? 1 : -1, a.sp);
       if (going > 4.2 && this.weather !== 'drizzle') this.fx.dust(s.x - a.vx * 0.05, s.y, s.z - a.vz * 0.05, a.sp === 'badger' ? 0.3 : 0.2);
-      if ((a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
+      if (!s.charging && (a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
     }
     if (s.blocking && !a.wasBlocking && this.camera.position.distanceTo(a.group.position) < 12) play('guardUp', [s.x, s.y + 1, s.z], 0.8, a.sp === 'hare' ? 1.5 : a.sp === 'badger' ? 0.8 : 1);
     a.wasBlocking = s.blocking;

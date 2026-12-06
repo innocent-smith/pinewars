@@ -260,7 +260,7 @@ const STEADY = new Set(['ui', 'horn', 'heartbeat', 'contested', 'spawn', 'cheer'
 
 // ---------- the ready-made sounds ----------
 const bank = new Map(), lastTake = new Map();
-let maker = null, playing = 0;
+let maker = null, playing = 0, finished = false;
 // Start making them (on a phone, fewer takes of each).
 export function makeSounds() {
   if (maker || typeof Worker === 'undefined' || typeof AudioBuffer === 'undefined') return;
@@ -269,7 +269,7 @@ export function makeSounds() {
     maker = new Worker('/synth.js' + (build ? '?v=' + build.content : ''));
     maker.onmessage = (e) => {
       const { name, take, data, done } = e.data;
-      if (done) { maker.terminate(); return; }
+      if (done) { maker.terminate(); finished = true; return; }
       try { const b = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: SR }); b.copyToChannel(data, 0); if (!bank.has(name)) bank.set(name, []); bank.get(name)[take] = b; } catch {}
     };
     maker.onerror = () => {};
@@ -277,6 +277,7 @@ export function makeSounds() {
   } catch {}
 }
 export const made = () => bank.size;
+export const soundsMade = () => finished; // (every take of every sound)
 // Which to use while the proper one isn't made yet, or has no live version.
 const STAND_IN = { stepGrass: 'step', hitKnife: 'hit', hitPick: 'hit', tock: 'clang', ting: 'clang', chop: 'knock', knockHeavy: 'knock' };
 

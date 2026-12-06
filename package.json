@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "start": "node server/index.js",
-    "lab": "LAB=1 node tools/build.mjs && node server/index.js",
+    "lab": "LAB=1 node tools/build.mjs && PW_LAB=1 node server/index.js",
     "deploy": "./deploy.sh"
   },
   "dependencies": {

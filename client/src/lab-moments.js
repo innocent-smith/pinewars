@@ -147,7 +147,7 @@ function fox() {
       { len: 1.1, me: during(kickAt, kickAt + KICK.time + 0.1, (t) => ({ kickT: t })), foe: foe(hurt(kickLands), 'wolf', 1.35) }),
     cue('Running', null, runSteps('fox'), running('fox')),
     cue('Jump and land', null, [s('jump', 1, null, 0.15), s('land', landGain(SPECIES.fox.jump), null, 0.15 + airtime(SPECIES.fox.jump))], { len: 0.15 + airtime(SPECIES.fox.jump) + 0.6, me: hop(0.15, SPECIES.fox.jump) }),
-    cue('Smoke Bomb', 'Skill', [v('fox', 'cry', 0.1), s('smoke', 1, null, 0.28), fx((S) => S.smoke([0, 0, 0.9]), 0.28)], { len: 2.4, me: (u) => (u >= 0.1 ? { abil: 'smoke', abilT: u - 0.1 } : null) }),
+    cue('Smoke Bomb', 'Skill', [v('fox', 'attack', 0.1), s('smoke', 1, null, 0.28), fx((S) => S.smoke([0, 0, 0.9]), 0.28)], { len: 2.4, me: (u) => (u >= 0.1 ? { abil: 'smoke', abilT: u - 0.1 } : null) }),
     ...voices('fox'),
   ];
 }
@@ -300,6 +300,7 @@ export const ELEMENTS = [
   { id: 'signals', name: 'Battle signals', cues: signals() },
   { id: 'menus', name: 'Menus and music', music: true, cues: menus() },
   { gap: true },
+  { id: 'voices', name: 'Voices', voices: true },
   { id: 'all', name: 'All sounds' },
 ];
 for (const E of ELEMENTS) if (E.sp) { const S = SPECIES[E.sp]; E.name = S.name; E.meta = `${S.role} · ${S.weapon.name} · ${S.ability.name}`; }

@@ -9,6 +9,7 @@ mkdirSync(root + 'dist', { recursive: true });
 const r = await build({
   entryPoints: [root + 'client/src/main.js'], bundle: true, minify: process.env.DEV !== '1', sourcemap: process.env.DEV === '1',
   format: 'iife', target: 'es2020', outfile: root + 'dist/game.js', legalComments: 'none', metafile: true, logLevel: 'warning',
+  define: { __LAB__: String(process.env.LAB === '1') }, // the sound lab's picks, in a lab build only (client/src/lab-picks.js)
 });
 // The sounds are made by a worker of its own (client/src/synth-worker.js).
 await build({ entryPoints: [root + 'client/src/synth-worker.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/synth.js', legalComments: 'none', logLevel: 'warning' });
