@@ -1245,6 +1245,26 @@ export function buildConquest(r, scene, map, worldMat) {
       });
       out.duck = { state: 'none', x: 0, v: 0, dir: 1, sd: 1, flee: 0, t: 0 };
     }
+    // Hens in each mill yard: pecking about, and off in a flurry, clucking, when anyone runs through.
+    {
+      const P = (g, c, m) => (g = painted(g, c, m), g.index ? g.toNonIndexed() : g);
+      const henGeo = mergeGeometries([
+        P(new THREE.SphereGeometry(0.15, 8, 6), '#ffffff', trs(0, 0.25, 0, 0, 0, 0, 0.85, 0.8, 1.15)),
+        P(new THREE.ConeGeometry(0.09, 0.2, 5), '#ffffff', trs(0, 0.36, -0.16, -0.6, 0, 0)),
+        P(new THREE.SphereGeometry(0.075, 7, 5), '#ffffff', trs(0, 0.42, 0.13)),
+        P(new THREE.BoxGeometry(0.02, 0.06, 0.07), '#d8402c', trs(0, 0.5, 0.13)),
+        P(new THREE.ConeGeometry(0.022, 0.06, 4), '#e8b030', trs(0, 0.42, 0.22, Math.PI / 2, 0, 0)),
+        ...[-1, 1].map((sd) => P(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 4), '#e0a030', trs(sd * 0.05, 0.08, 0))),
+      ]);
+      const yards = map.flags.filter((f) => f.id === 'A' || f.id === 'E');
+      const n = yards.length * 4, im = outlinedInstanced(henGeo, worldMat, Math.max(1, n), 0.002);
+      im.mesh.frustumCulled = im.line.frustumCulled = false;
+      const cc = new THREE.Color();
+      out.hens = [];
+      yards.forEach((f, yi) => { for (let k = 0; k < 4; k++) { const i = yi * 4 + k, a = Math.random() * 6.28, d = 1.5 + Math.random() * 3; im.mesh.setColorAt(i, cc.set(['#fbf4e6', '#c98a4a', '#fbf4e6', '#8a5a36'][k])); out.hens.push({ cx: f.x, cz: f.z, x: f.x + Math.cos(a) * d, z: f.z + Math.sin(a) * d, yaw: a, tx: 0, tz: 0, t: Math.random() * 3, peck: 0, run: 0 }); } });
+      if (im.mesh.instanceColor) im.mesh.instanceColor.needsUpdate = true;
+      scene.add(im.mesh, im.line); out.henIM = im.mesh;
+    }
     // A ring of colour bursting out from a banner when it changes hands.
     out.pulses = [];
     out.pulse = (i, team) => {
@@ -1488,6 +1508,34 @@ export function buildConquest(r, scene, map, worldMat) {
           play('croak', [x, L + 0.1, z], 0.5 + Math.random() * 0.3, 0.85 + Math.random() * 0.35);
         }
       }
+    }
+    // The hens.
+    if (out.hens) {
+      out.hens.forEach((h, i) => {
+        if (Math.abs(h.cx - c.x) > 45 || Math.abs(h.cz - c.z) > 45) { out.henIM.setMatrixAt(i, ZERO); return; }
+        h.t -= dt;
+        let nearD = Math.hypot(h.x - c.x, h.z - c.z), from = c;
+        for (const a of r.avatars.values()) if (a.group.visible) { const d = Math.hypot(a.group.position.x - h.x, a.group.position.z - h.z); if (d < nearD) { nearD = d; from = a.group.position; } }
+        if (nearD < 2.6 && h.run <= 0) {
+          // Away from them, fast, with a hop or two.
+          const a = Math.atan2(h.x - from.x, h.z - from.z) + (Math.random() - 0.5) * 0.8;
+          h.tx = h.x + Math.sin(a) * 3.5; h.tz = h.z + Math.cos(a) * 3.5; h.run = 0.9;
+          if (Math.random() < 0.6) play('cluck', [h.x, groundHeight(h.x, h.z) + 0.4, h.z], 0.6, 1.1 + Math.random() * 0.3);
+        } else if (h.t <= 0 && h.run <= 0) {
+          // Wander a step or two, or stop to peck.
+          h.t = 1 + Math.random() * 3;
+          if (Math.random() < 0.55) { const a = Math.random() * 6.28, d = 1 + Math.random() * 4.5; h.tx = h.cx + Math.cos(a) * d; h.tz = h.cz + Math.sin(a) * d; } else { h.tx = h.x; h.tz = h.z; h.peck = 1.2; }
+        }
+        h.run -= dt; h.peck -= dt;
+        // (Back toward the yard if it has strayed.)
+        if (Math.hypot(h.tx - h.cx, h.tz - h.cz) > 7) { h.tx = h.cx + (h.tx - h.cx) * 0.5; h.tz = h.cz + (h.tz - h.cz) * 0.5; }
+        const dx = h.tx - h.x, dz = h.tz - h.z, d = Math.hypot(dx, dz), sp = h.run > 0 ? 4 : 0.7;
+        if (d > 0.05) { const st = Math.min(d, sp * dt); h.x += (dx / d) * st; h.z += (dz / d) * st; let dy = Math.atan2(dx, dz) - h.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); h.yaw += dy * Math.min(1, dt * 10); }
+        const moving = d > 0.05, hop = h.run > 0 ? Math.abs(Math.sin(t * 16 + i)) * 0.12 : moving ? Math.abs(Math.sin(t * 12 + i)) * 0.03 : 0;
+        const pk = h.peck > 0 ? Math.max(0, Math.sin(t * 9 + i)) * 0.6 : 0;
+        out.henIM.setMatrixAt(i, trs(h.x, groundHeight(h.x, h.z) + hop, h.z, pk, h.yaw, 0));
+      });
+      out.henIM.instanceMatrix.needsUpdate = true;
     }
     // The bats: is anyone in a cave that's been quiet a while? Then out they come, past them.
     if ((out.batT = (out.batT || 0) - dt) <= 0) {

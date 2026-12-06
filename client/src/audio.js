@@ -215,6 +215,7 @@ const SOUNDS = {
     tone(d, t + 0.2, 2.6, 46, 30, 'sine', 0.4, 0.4);
     for (let i = 0; i < 5; i++) noise(d, t + 0.4 + Math.random() * 2, 0.6 + Math.random() * 0.6, 260, 60, 0.8, 'lowpass', 0.25 + Math.random() * 0.2, 0.15);
   },
+  cluck(d, t, r) { for (const [k, f] of [[0, 620], [0.09, 760], [0.2, 540]]) { tone(d, t + k, 0.06, f * r, f * 0.8 * r, 'square', 0.05, 0.004); noise(d, t + k, 0.05, 1500 * r, 1100 * r, 4, 'bandpass', 0.12, 0.004); } },
   croak(d, t, r) { for (const k of [0, 0.1, 0.19]) { tone(d, t + k, 0.07, 230 * r, 170 * r, 'square', 0.035, 0.006); noise(d, t + k, 0.06, 820 * r, 560 * r, 6, 'bandpass', 0.14, 0.006); } },
   quack(d, t, r) { for (const k of [0, 0.15]) { tone(d, t + k, 0.11, 360 * r, 250 * r, 'sawtooth', 0.09, 0.008); noise(d, t + k, 0.1, 1150 * r, 900 * r, 4, 'bandpass', 0.22, 0.008); } },
   squeak(d, t, r) { for (let i = 0; i < 5; i++) { const k = t + i * 0.06 + Math.random() * 0.05; tone(d, k, 0.035, (3600 + Math.random() * 1400) * r, 2900 * r, 'sine', 0.07, 0.002); } },
