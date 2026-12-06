@@ -141,6 +141,8 @@ export class Input {
     if (dir >= 0 && this.stickDir !== dir) out.push(dir);
     this.stickDir = dir;
     this.padPrev = now;
+    // Steering the menus with a controller means you'll play with it: show its buttons from the first moment.
+    if (out.length) this.mode = 'pad';
     return out;
   }
 

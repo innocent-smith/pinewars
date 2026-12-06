@@ -483,5 +483,34 @@ body.touch .cq-zbar { width: 170px; }
 .map-preview b { font-family: var(--display); font-size: 22px; }
 .map-preview p { margin: 2px 0 0; font-size: 14px; color: var(--ink-soft); }
 @media (max-height: 520px) { .map-preview canvas { width: 72px; height: 72px; } .map-preview p { display: none; } }
+
+/* Phones on their side (Conquest checks, Dec 2026). */
+/* Short screens: the start-of-battle banner sits higher and smaller, and tips sit lower, so the two don't print over each other. */
+@media (max-height: 520px) {
+  #banner { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 74px); }
+  #banner h2 { font-size: clamp(32px, 6vw, 48px); }
+  #banner p { font-size: 15px; max-width: min(70vw, 520px); margin-left: auto; margin-right: auto; text-wrap: balance; }
+  #toast { bottom: 24%; font-size: 16px; }
+  /* Knocked out: the card fits the screen (it ran off the top), centred, with smaller pictures. */
+  #dead { bottom: auto; top: 50%; transform: translate(-50%, -50%); max-height: calc(100% - 16px); overflow-y: auto; padding: 6px 14px 8px; }
+  #dead h2 { font-size: 26px; margin: 0; }
+  #dead p { margin: 2px 0; }
+  .dead-pick { margin-top: 4px !important; }
+  .dead-species img { width: 40px; height: 40px; }
+  .dead-species button { padding: 2px 6px; font-size: 13px; }
+  #dead-spawn button { padding: 3px 8px 3px 4px; font-size: 14px; }
+}
+/* Knocked out on a touch screen: the fight buttons have nothing to do, and only hid the card. */
+body.touch.ko .tb.attack, body.touch.ko .tb.block, body.touch.ko .tb.ability, body.touch.ko .tb.build, body.touch.ko .tb.jump { display: none; }
+/* Touch: the feed keeps clear of the Jump button and shows only the newest two. */
+body.touch #killfeed { right: calc(var(--gutter-r) + 110px); }
+body.touch #killfeed div { font-size: 13px; padding: 1px 8px; }
+body.touch #killfeed div:not(:nth-last-child(-n+2)) { display: none; }
+/* (and steps aside while a banner is up) */
+@media (max-height: 520px) { body.touch #hud:has(#banner:not([hidden])) #killfeed { visibility: hidden; } }
+/* Conquest on touch: Menu moves down beside Switch, so it can't sit on the ticket count on narrower phones;
+   the feed starts under the "Taking A" bar. */
+body.touch.cq .tb.pause { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 44px); left: calc(var(--gutter-l) + 84px); }
+body.touch.cq #killfeed { top: calc(max(10px, env(safe-area-inset-top, 0px)) + 118px); }
 /* The view over the valley at the end of a Conquest battle: no aim, no hands. */
 body.endcam #crosshair, body.endcam #cq-zone, body.endcam #cq-marks, body.endcam #mend, body.endcam .hud-bottom { visibility: hidden; }
