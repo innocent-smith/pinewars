@@ -610,7 +610,7 @@ export class Renderer {
       tag.position.y = c.height + 0.45;
       group.add(tag);
       this.scene.add(group);
-      a = { id, sp, team, c, group, tag, swingAt: -1, lastSwingN: -1, deadAt: -1, name, phase: 0, lastT: this.t, air: false, landAt: -9, hurtAt: -9, relAt: -9, prevDraw: 0, trail: null };
+      a = { id, sp, team, c, group, tag, blob, swingAt: -1, lastSwingN: -1, deadAt: -1, name, phase: 0, lastT: this.t, air: false, landAt: -9, hurtAt: -9, relAt: -9, prevDraw: 0, trail: null };
       this.avatars.set(id, a);
     }
     return a;
@@ -623,7 +623,9 @@ export class Renderer {
     a.c.root.traverse((o) => { if (o.isMesh && !own.has(o) && o.geometry) o.geometry.dispose(); });
     if (a.c.meshes[0] && a.c.meshes[0].material && !a.c.meshes[0].material.uniforms) a.c.meshes[0].material.dispose();
     // What was drawn just for this one (its name, health bar and glow) goes with it; models are shared.
-    for (const o of [a.tag, a.hpBar, a.rally]) { const m = o && (o.material || o.sp?.material); if (m) { m.map?.dispose(); m.dispose(); } if (o && o === a.rally) o.geometry.dispose(); } } }
+    for (const o of [a.tag, a.hpBar, a.rally]) { const m = o && (o.material || o.sp?.material); if (m) { m.map?.dispose(); m.dispose(); } if (o && o === a.rally) o.geometry.dispose(); }
+    // Its shadow on the ground is its own too (the soft picture on it is shared).
+    if (a.blob) { a.blob.geometry.dispose(); a.blob.material.dispose(); } } }
 
   // fl: 0 normal, 1 red outline only, 2 white body and red outline.
   setFlash(a, fl) {
