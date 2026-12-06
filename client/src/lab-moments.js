@@ -253,6 +253,10 @@ const signals = () => {
 };
 
 const woods = () => [
+  cue('Wind', 'Always, swelling in gusts', [s('wind')]),
+  cue('Rain', 'Drizzle; the roof slider dulls it', [s('rain')]),
+  cue('River', 'Near the bank (slider: how near)', [s('river')]),
+  cue('Evening insects', 'At dusk, under the owl and frogs', [s('evening')]),
   cue('Robin', 'Daytime', [s('robin', 0.5)]),
   cue('Chickadee', 'Daytime, and in rain', [s('chickadee', 0.5)]),
   cue('Finch', 'Daytime', [s('finch', 0.5)]),
