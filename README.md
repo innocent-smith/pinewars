@@ -61,4 +61,7 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 - `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners); `client/src/minimap.js`
   the Conquest map in the corner
 - `tools/` build script, network and balance tests (`tools/netsim/`), and view/check scripts (`tools/scratch/`)
+- `npm test` runs the fast rule checks from `tools/netsim/` plus seeded bots-only Conquest battles
+  (`tools/test/conquest-sim.mjs`) in about half a minute; `npm test -- conquest` runs only matching ones.
+  GitHub Actions runs the build and `npm test` on every push (`.github/workflows/test.yml`)
 - `deploy.sh`, `Dockerfile`, `deploy/` how the live site is shipped (specific to Jake's server)
