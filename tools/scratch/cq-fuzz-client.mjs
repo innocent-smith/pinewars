@@ -1,6 +1,6 @@
 // Drive yourself round Brackenford for a while: random keys and clicks, dropped into the shallows, caves, bridges,
 // mills and the isle, knocked out and back at banners. Any page error, or the frames stopping, is a failure.
-// node tools/scratch/cq-fuzz-client.mjs [seconds]   (MODE=siege drives you round Pinehold instead)
+// node tools/scratch/cq-fuzz-client.mjs [seconds]   (MODE=siege drives you round Pinehold instead; SP=beaver plays that creature)
 import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
 import { spawn } from 'node:child_process';
 const SECS = +(process.argv[2] || 150), PORT = +(process.env.PORT || 3108), MODE = process.env.MODE || 'conquest', MAP = MODE === 'siege' ? 'pinehold' : 'brackenford';
@@ -14,7 +14,7 @@ const errs = []; p.on('pageerror', (e) => { if (!/Pointer Lock/.test(e.message))
 await p.addInitScript((m) => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low' })); localStorage.setItem('pw.battle', JSON.stringify(m)); }, MODE);
 await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
 await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
-await p.click('#btn-quick'); await p.click(`#mu-mode button[data-mode="${MODE}"]`); await p.click('#btn-mu-go');
+await p.click('#btn-quick'); await p.click(`#mu-mode button[data-mode="${MODE}"]`); if (process.env.SP) await p.click(`#mu-pick .pick[data-sp="${process.env.SP}"]`); await p.click('#btn-mu-go');
 await p.waitForFunction((id) => window.__pw.game.pred && window.__pw.world.map.id === id, MAP, { timeout: 120000 });
 await p.evaluate(() => { window.__fr = 0; const r = window.__pw.renderer, o = r.render.bind(r); r.render = (...a) => { window.__fr++; return o(...a); }; });
 const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);

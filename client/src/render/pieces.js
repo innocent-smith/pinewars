@@ -5,6 +5,7 @@ const groundHeightAt = (p) => groundHeight(p.x, p.z);
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { painted, trs, toonMaterial, outlinedInstanced } from '../art/toon.js';
 import { mixHex } from '../art/palette.js';
+import { BAR } from '../../../shared/species.js';
 
 const WOOD = '#9a6338', WOOD_L = '#c58c55', WOOD_D = '#6f4427', STRAW = '#dcb860', STONE = '#b4ad9c', IRON = '#5f666b';
 
@@ -117,6 +118,41 @@ function kindGeometry(k, fine) {
       }
       return mergeGeometries(parts);
     }
+    case 'sticks': {
+      // A section of a beaver's barricade: bundles of sticks laid one on another between sharpened stakes, bound with
+      // cord, a few loose ends poking out. Built in metres, then fitted into the unit box (each section is drawn turned
+      // to its own angle at its true size).
+      const L = BAR.len, H = BAR.h, T = BAR.thick, parts = [];
+      let q = 7; const rnd = () => ((q = (q * 16807) % 2147483647) / 2147483647);
+      const BARK = ['#7a5232', '#6b472b', '#8a6038', '#5f3f26', '#80583a'];
+      const rows = 5, rh = (H - 0.12) / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = 0.08 + rh * (r + 0.5), rad = Math.min(T * 0.42, rh * 0.52);
+        // The bundle's core, then sticks round it, each its own length so the ends are ragged.
+        parts.push(tint(new THREE.CylinderGeometry(rad * 0.78, rad * 0.82, L * 1.02, fine ? 8 : 6), () => '#4e3521', trs(0, y, 0, 0, 0, Math.PI / 2)));
+        const n = fine ? 8 : 5;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + r * 0.7, rr = rad * (0.55 + rnd() * 0.25), l = L * (0.92 + rnd() * 0.26), off = (rnd() - 0.5) * L * 0.12;
+          const c = BARK[(i + r) % BARK.length], sr = rad * (0.2 + rnd() * 0.08);
+          parts.push(tint(new THREE.CylinderGeometry(sr, sr * 1.1, l, 4), (x, yy) => (Math.abs(yy) > l * 0.485 ? '#dcbc86' : c), trs(off, y + Math.sin(a) * rr, Math.cos(a) * rr * (T / (rad * 2.4)), 0, 0, Math.PI / 2 + (rnd() - 0.5) * 0.08)));
+        }
+        // Cord round it at each end (a band, not a ring: far fewer triangles for a thing this small).
+        for (const x of [-L * 0.3, L * 0.3]) parts.push(tint(new THREE.CylinderGeometry(rad * 0.95, rad * 0.95, 0.026, fine ? 8 : 6, 1, true), () => '#d8c08a', trs(x, y, 0, 0, 0, Math.PI / 2)));
+      }
+      // Stakes at each end, sharpened, standing proud of the top.
+      for (const x of [-L * 0.47, L * 0.47]) {
+        parts.push(tint(new THREE.CylinderGeometry(0.035, 0.042, H + 0.04, 6), (xx, yy) => mixHex('#6f4a2c', '#3e2a1a', Math.max(0, -yy / H)), trs(x, (H + 0.04) / 2, 0)));
+        parts.push(tint(new THREE.ConeGeometry(0.035, 0.13, 6), () => '#d9b47e', trs(x, H + 0.1, 0)));
+      }
+      // A few twigs sticking out at odd angles, so it reads as rough work.
+      for (let i = 0; i < (fine ? 5 : 2); i++) {
+        const y = 0.2 + rnd() * (H - 0.3), sd = rnd() < 0.5 ? -1 : 1, l = 0.2 + rnd() * 0.18;
+        parts.push(tint(new THREE.CylinderGeometry(0.008, 0.012, l, 3), () => BARK[i % BARK.length], trs((rnd() - 0.5) * L * 0.8, y, sd * (T * 0.45 + l * 0.3), sd * (0.9 + rnd() * 0.5), 0, (rnd() - 0.5) * 1.2)));
+      }
+      const g = mergeGeometries(parts);
+      g.applyMatrix4(new THREE.Matrix4().makeScale(1 / L, 1 / H, 1 / T));
+      return g;
+    }
     case 'logpile': {
       const parts = [];
       for (const [y, z, i] of [[0.18, -0.25, 0], [0.18, 0.25, 1], [0.5, 0, 2]]) {
@@ -153,9 +189,14 @@ function kindGeometry(k, fine) {
 
 // Some kinds draw a little differently from their collision box.
 // Uprights that sag as they weaken, so you can see what's about to go.
-const LEANS = new Set(['log', 'post', 'stakes', 'panel']);
+const LEANS = new Set(['log', 'post', 'stakes', 'panel', 'sticks']);
 function instanceMatrix(p, out, dmg = 0) {
   let sx = p.sx, sy = p.sy, sz = p.sz;
+  // A barricade section is drawn at its true size, turned to its own angle (its box is the upright one round that).
+  if (p.k === 'sticks') {
+    const h = ((p.id * 2654435761) >>> 0) / 4294967296, lean = dmg * dmg * 0.12;
+    return out.copy(trs(p.x, p.y, p.z, 0, p.ry, 0, BAR.len, p.sy, BAR.thick)).multiply(trs(0, 0, 0, Math.cos(h * 6.283) * lean, 0, Math.sin(h * 6.283) * lean));
+  }
   if (p.k === 'roof' || p.k === 'thatch') { sx *= 1.15; sz *= 1.15; }
   let rx = 0, rz = 0;
   if (dmg > 0 && LEANS.has(p.k)) {
@@ -178,7 +219,7 @@ function stumpGeometry() {
 const STUMPS = new Set(['log', 'post', 'stakes', 'door']);
 // How a broken piece leaves: uprights topple like felled trees, small things burst, the rest drop and tilt.
 const TOPPLE = new Set(['log', 'post', 'stakes', 'panel', 'door', 'rail', 'pillar']);
-const SHATTER = new Set(['crate', 'barrel', 'hay', 'stone', 'logpile', 'ruin']);
+const SHATTER = new Set(['crate', 'barrel', 'hay', 'stone', 'logpile', 'ruin', 'sticks']);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export class PieceRenderer {
@@ -189,6 +230,7 @@ export class PieceRenderer {
     this.shake = new Map();
     this.falling = new Map();
     this.work = new Map(); // broken walls being raised: id -> 0..1
+    this.rising = new Map(); // barricade sections just built: id -> seconds since
     this.onLand = null; // (x, y, z, size) when a falling piece hits the ground
     const mat = toonMaterial({ vertexColors: true, cracks: true, wet: true });
     const byKind = new Map();
@@ -215,6 +257,7 @@ export class PieceRenderer {
       this.batches.set(k, { mesh, line, dmg: dmgAttr });
     }
     this._m = m; this._c = c;
+    this.barCount(); // (none built yet)
     // Stumps for broken uprights (drawing only; they're too low to block anyone).
     const ups = world.pieces.filter((p) => STUMPS.has(p.k) && p.y < groundHeightAt(p) + 0.6);
     const sg = stumpGeometry();
@@ -233,10 +276,20 @@ export class PieceRenderer {
     for (let i = 0; i < this.world.pieces.length; i++) this.refresh(i);
   }
 
+  // Only as many barricade slots are drawn as are in use (each would cost its whole shape, even shrunk to nothing).
+  barCount() {
+    const b = this.batches.get('sticks');
+    if (!b) return;
+    let n = 0;
+    for (let id = this.world.slot0; id < this.world.pieces.length; id++) if (this.world.alive[id] || this.falling.has(id) || this.rising.has(id)) n = Math.max(n, this.where[id][1] + 1);
+    b.mesh.count = b.line.count = n;
+  }
+
   refresh(id) {
     if (!this.where[id]) return;
     const [k, i] = this.where[id];
     const b = this.batches.get(k), { mesh } = b;
+    if (k === 'sticks') this.barDirty = true;
     const p = this.world.pieces[id];
     const dmg = 1 - this.world.hp[id] / p.hp;
     // Straw doesn't crack; everything else shows its damage as spreading ink cracks.
@@ -264,6 +317,9 @@ export class PieceRenderer {
   }
 
   hit(id) { if (!this.where[id]) return; this.shake.set(id, 0.25); this.refresh(id); }
+
+  // A barricade section just built: it springs up out of the ground.
+  rise(id, delay = 0) { if (this.where[id]) { this.rising.set(id, -delay); this.falling.delete(id); this.refresh(id); } }
 
   // How far along a broken wall is in being raised (0..1).
   setWork(id, k) { if (k > 0) this.work.set(id, k); else this.work.delete(id); this.refresh(id); }
@@ -295,6 +351,17 @@ export class PieceRenderer {
   }
 
   update(dt) {
+    if (this.barDirty || this.rising.size) { this.barDirty = false; this.barCount(); }
+    for (const [id, t0] of this.rising) {
+      const t = t0 + dt, p = this.world.pieces[id];
+      if (t >= 0.42 || !this.world.alive[id]) { this.rising.delete(id); this.refresh(id); continue; }
+      this.rising.set(id, t);
+      const [k, i] = this.where[id], { mesh } = this.batches.get(k);
+      // Out of the ground, past its height a little, and settling back.
+      const u = Math.max(0, t) / 0.42, h = u <= 0 ? 0.02 : 1 - Math.exp(-u * 7) * Math.cos(u * 11);
+      mesh.setMatrixAt(i, trs(p.x, p.y - (1 - Math.min(1, h)) * 0.15, p.z, 0, p.ry || 0, Math.sin(u * 13) * 0.04 * (1 - u), BAR.len * (0.9 + 0.1 * Math.min(1, h)), p.sy * Math.max(0.02, h), BAR.thick));
+      mesh.instanceMatrix.needsUpdate = true;
+    }
     for (const [id, f] of this.falling) {
       const p = this.world.pieces[id];
       const [k, i] = this.where[id];
@@ -318,6 +385,7 @@ export class PieceRenderer {
       const sc = 1 - g * g;
       let sx = p.sx, sy = p.sy, sz = p.sz;
       if (p.k === 'roof' || p.k === 'thatch') { sx *= 1.15; sz *= 1.15; }
+      if (p.k === 'sticks') { sx = BAR.len; sz = BAR.thick; } // (drawn at its own angle)
       if (f.shatter) { sx *= 1 + g * 0.4; sz *= 1 + g * 0.4; sy *= sc; } else { sx *= sc; sy *= sc; sz *= sc; }
       if (f.float) {
         // Down in the water it rides the current, bobbing and slowly turning, and sinks away at the last.
@@ -329,7 +397,7 @@ export class PieceRenderer {
         continue;
       }
       const slide = f.drop > 0.5 ? f.t * 0.9 : 0;
-      mesh.setMatrixAt(i, trs(p.x + f.dx * slide, p.y + f.y - g * 0.3, p.z + f.dz * slide, a * f.dz, f.spin * u, -a * f.dx, sx, sy, sz));
+      mesh.setMatrixAt(i, trs(p.x + f.dx * slide, p.y + f.y - g * 0.3, p.z + f.dz * slide, a * f.dz, (p.k === 'sticks' ? p.ry : 0) + f.spin * u, -a * f.dx, sx, sy, sz));
       mesh.instanceMatrix.needsUpdate = true;
     }
     for (const [id, t] of this.shake) {

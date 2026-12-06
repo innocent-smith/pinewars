@@ -12,6 +12,7 @@ const T = [
   // The rules, one creature or skill at a time.
   { name: 'bow', file: 'tools/netsim/bow-test.mjs', pass: allPass },
   { name: 'kick', file: 'tools/netsim/kick-test.mjs', pass: allPass },
+  { name: 'beaver', file: 'tools/netsim/beaver-test.mjs', pass: allPass },
   { name: 'dash', file: 'tools/netsim/dash-test.mjs', pass: allPass },
   { name: 'guard', file: 'tools/netsim/guard-test.mjs', pass: allPass },
   { name: 'down', file: 'tools/netsim/down-test.mjs', pass: allPass },

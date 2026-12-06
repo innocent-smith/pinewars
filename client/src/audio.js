@@ -158,6 +158,10 @@ const SOUNDS = {
   crumble(d, t) { noise(d, t, 0.8, 1600, 300, 0.8, 'lowpass', 0.7, 0.03); for (let i = 0; i < 8; i++) noise(d, t + Math.random() * 0.7, 0.04, 3500, 2000, 4, 'bandpass', 0.18); },
   rustleBreak(d, t) { noise(d, t, 0.6, 4000, 1200, 0.6, 'highpass', 0.5, 0.05); noise(d, t + 0.1, 0.5, 2500, 800, 0.7, 'bandpass', 0.3, 0.05); },
   twang(d, t, r) { pluck(d, t, 92 * r, 0.5, 0.55, 2200); noise(d, t, 0.14, 3200, 1400, 3, 'bandpass', 0.25); },
+  xbow(d, t, r) { pluck(d, t, 70 * r, 0.3, 0.5, 1800); tone(d, t, 0.1, 260 * r, 120, 'triangle', 0.6); noise(d, t, 0.12, 3000, 1200, 2, 'bandpass', 0.35); },
+  crank(d, t, r) { for (let i = 0; i < 4; i++) tone(d, t + i * 0.07, 0.03, 2000 * r, 1500, 'triangle', 0.15); tone(d, t + 0.37, 0.05, 1300 * r, 900, 'triangle', 0.25); },
+  sticksIn(d, t, r) { for (let i = 0; i < 4; i++) tone(d, t + i * 0.015, 0.06, 420 * r, 200, 'triangle', 0.3); },
+  barricade(d, t, r) { tone(d, t, 0.25, 130 * r, 50, 'sine', 0.9); noise(d, t, 0.5, 2500, 900, 1, 'bandpass', 0.4); },
   // Timber under strain: a low sawtooth growl through a woody resonance, wavering in pitch.
   groan(d, t, r) {
     const o = ctx.createOscillator(); o.type = 'sawtooth';
@@ -626,6 +630,7 @@ const VOICES = {
   hare: { f0: 640, f1: 1300, f2: 2700, rough: 0, breath: 0.15 },
   fox: { f0: 430, f1: 950, f2: 2100, rough: 0, breath: 0.2 },
   mole: { f0: 230, f1: 700, f2: 1500, rough: 14, breath: 0.6 },
+  beaver: { f0: 290, f1: 820, f2: 1750, rough: 8, breath: 0.45 },
 };
 // kind: 'attack' (an effort grunt), 'hurt' (a yelp), 'die' (a long falling cry), 'cry' (a battle cry)
 const SHAPES = {

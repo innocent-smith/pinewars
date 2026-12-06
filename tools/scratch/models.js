@@ -1,6 +1,6 @@
 // Model sheet: every species from four angles, rendered with the game's own look.
 import * as THREE from 'three';
-import { makeCreature, animateCreature } from '../../client/src/art/motion.js';
+import { makeCreature, animateCreature, setFine } from '../../client/src/art/motion.js';
 import { initToon, tickToon } from '../../client/src/art/toon.js';
 import { SPECIES_IDS, SPECIES, swingDef } from '../../shared/species.js';
 const team = +(new URLSearchParams(location.search).get('team') || 0);
@@ -22,6 +22,7 @@ const cam = new THREE.PerspectiveCamera(30, CW / CH, 0.1, 30);
 r.setScissorTest(true);
 LIST.forEach((sp, row) => {
   const c = makeCreature(sp, team);
+  if (new URLSearchParams(location.search).get('coarse')) setFine(c, false);
   scene.add(c.root);
   const st = { t: 0.35, phase: 0, speed: pose === 'walk' ? 4 : 0, swingT: -1, swingN: 0, windup: 0.2, recover: 0.5, draw: 0, relT: -1, blocking: false, stunned: false, charging: false, deadT: -1, pitch: 0, air: pose === 'air', landT: 9, hurtT: 9 };
   if (pose === 'strikeA' || pose === 'strikeB') { st.swingT = 0.2; st.swingN = pose === 'strikeB' ? 1 : 0; st.combo = pose === 'strikeB' ? 1 : 0; if (sp === 'fox') st.draw = 1; }
@@ -43,7 +44,10 @@ LIST.forEach((sp, row) => {
   if (/^nock/.test(pose)) { st.nocking = true; st.nockU = +pose.slice(4) / 100; st.relT = st.nockU * 1.3; }
   if (pose === 'windA') { st.swingT = 0.12; if (sp === 'fox') st.draw = 0.4; }
   if (pose === 'walk') st.phase = 1.2;
-  if (pose === 'throw') { st.abil = { wolf: 'howl', mole: 'keg', fox: 'smoke', hare: 'dash', badger: 'charge' }[sp]; st.abilT = sp === 'wolf' ? 0.5 : sp === 'mole' ? 0.2 : 0.2; }
+  if (pose === 'fire') st.relT = 0.04;
+  if (/^habit/.test(pose)) { st.fidget = 'own'; st.fidgetT = +pose.slice(5) / 100; }
+  if (pose === 'guard') st.blocking = true;
+  if (pose === 'throw') { st.abil = { wolf: 'howl', mole: 'keg', fox: 'smoke', hare: 'dash', badger: 'charge', beaver: 'barricade' }[sp]; st.abilT = sp === 'wolf' ? 0.5 : sp === 'mole' ? 0.2 : 0.2; }
   if (pose === 'hurt') st.hurtT = 0.05;
   if (pose === 'blink') st.t = 0.065;
   if (pose === 'flick') st.t = 5.375;

@@ -26,7 +26,7 @@ const flashMat = () => FLASH_MAT || (FLASH_MAT = toonMaterial({ color: '#fff6e8'
 const FLASH_INK = '#c22f1d';
 const TAU = Math.PI * 2;
 const SHADE = 38; // how far the sun's shadows reach, in metres, each way
-export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3] };
+export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3], beaver: [1.2, 0.85] };
 import { rng } from '../art/rng.js';
 import { buildConquest } from './conquest.js';
 
@@ -679,6 +679,7 @@ export class Renderer {
     const sp = SPECIES[a.sp], w = sp.weapon;
     if (s.swingN !== a.lastSwingN) {
       if (a.lastSwingN !== -1 && w.kind === 'melee') { a.swingAt = this.t; if (s.enemy) a.glintAt = this.t + (s.combo === 3 ? 0 : 0.04); }
+      if (a.lastSwingN !== -1 && w.kind === 'crossbow') a.relAt = this.t; // a crossbow's shot: the kick
       a.lastSwingN = s.swingN;
     }
     const sd = w.kind === 'melee' ? swingDef(w, s.combo | 0) : { windup: 0.2, recover: 0.4 };
@@ -933,17 +934,19 @@ export class Renderer {
   }
 
   // An arrow that found its mark stays in them a while.
-  arrowInto(id, from) {
+  // (twig: one of a beaver's sticks rather than an arrow: shorter, further out, more scattered.)
+  arrowInto(id, from, twig = false) {
     const a = this.avatars.get(id), body = a && a.c.parts.body;
     if (!body || !from || !a.group.visible) return;
     const p = a.group.position, d = new THREE.Vector3(p.x - from[0], (p.y + 0.8 - from[1]) * 0.6, p.z - from[2]).normalize();
-    const m = new THREE.Mesh(this.fx.arrowMesh.geometry, this.fx.arrowMat);
+    const m = new THREE.Mesh((twig ? this.fx.twigMesh : this.fx.arrowMesh).geometry, this.fx.arrowMat);
     body.updateWorldMatrix(true, false);
-    const r = new THREE.Vector3((Math.random() - 0.5) * 0.22, (a.c.height || 1.4) * (0.48 + Math.random() * 0.16), (Math.random() - 0.5) * 0.22);
-    const at = body.worldToLocal(r.add(p).addScaledVector(d, -0.38));
+    const sp = twig ? 0.34 : 0.22;
+    const r = new THREE.Vector3((Math.random() - 0.5) * sp, (a.c.height || 1.4) * (0.42 + Math.random() * (twig ? 0.3 : 0.16)), (Math.random() - 0.5) * sp);
+    const at = body.worldToLocal(r.add(p).addScaledVector(d, twig ? -0.36 : -0.38));
     d.add(new THREE.Vector3((Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2)).normalize();
     const q = body.getWorldQuaternion(new THREE.Quaternion()).invert();
-    m.position.copy(at); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.applyQuaternion(q)); m.scale.setScalar(0.72);
+    m.position.copy(at); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.applyQuaternion(q)); m.scale.setScalar(twig ? 0.9 : 0.72);
     body.add(m);
     (a.stuckIn || (a.stuckIn = [])).push({ m, t: this.t });
     if (a.stuckIn.length > 4) { const o = a.stuckIn.shift(); o.m.removeFromParent(); }

@@ -256,6 +256,18 @@ export class Effects {
     });
     this.stuck = []; // { m: Matrix4, t }
     this.flying = new Map(); // projectile id -> { x,y,z,vx,vy,vz,kind }
+    // Sticks from a beaver's crossbow: in flight (drawn stretched along their way, so they streak), and stuck in
+    // whatever they met.
+    const twigGeo = mergeGeometries([
+      painted(new THREE.CylinderGeometry(0.012, 0.015, 0.34, 5), '#7a5232', trs(0, 0, 0, Math.PI / 2, 0, 0)),
+      painted(new THREE.CylinderGeometry(0.0125, 0.0125, 0.014, 5), '#e2c48e', trs(0, 0, 0.17, Math.PI / 2, 0, 0)),
+      painted(new THREE.CylinderGeometry(0.008, 0.006, 0.08, 4), '#6b472b', trs(0.012, 0, 0.02, Math.PI / 2, 0.5, 0)),
+    ]);
+    const tw = outlinedInstanced(twigGeo, this.arrowMat, 160, 0.0015);
+    scene.add(tw.mesh, tw.line);
+    this.twigMesh = tw.mesh;
+    for (let i = 0; i < 160; i++) tw.mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    this.twigs = []; this.twigsStuck = [];
 
     // ---- kegs ----
     const kegGeo = mergeGeometries([
@@ -542,6 +554,7 @@ export class Effects {
   // Arrows stuck in a piece that just broke fall out with the splinters.
   unstick(pieceIds) {
     const gone = new Set(pieceIds);
+    this.twigsStuck = this.twigsStuck.filter((s) => !gone.has(s.piece));
     this.stuck = this.stuck.filter((s) => {
       if (!gone.has(s.piece)) return true;
       const p = new THREE.Vector3().setFromMatrixPosition(s.m);
@@ -549,7 +562,15 @@ export class Effects {
       return false;
     });
   }
-  clearStuck() { this.stuck.length = 0; }
+  clearStuck() { this.stuck.length = 0; this.twigs.length = 0; this.twigsStuck.length = 0; }
+
+  // A crossbow's bundle let go from (x, y, z): one stick along each way given ({ dx, dy, dz, t, end, piece }), as far as
+  // t, where `end` says what stops it: 'wall' or 'ground' it sticks in, 'body' it's gone into a creature, 'none' it
+  // has flown its range and tumbles down.
+  spray(x, y, z, ways) {
+    for (const w of ways) this.twigs.push({ ox: x, oy: y, oz: z, ...w, v: 62 + Math.random() * 12, gone: 0, falling: false, spin: Math.random() * 6 });
+    if (this.twigs.length > 100) this.twigs.splice(0, this.twigs.length - 100);
+  }
 
   stickArrow(x, y, z, yaw, pitch, piece = -1) {
     const m = new THREE.Matrix4();
@@ -830,6 +851,60 @@ export class Effects {
     this.streaks.instanceMatrix.needsUpdate = true;
     for (let i = ai; i < am.count; i++) am.setMatrixAt(i, m.makeScale(0, 0, 0));
     am.instanceMatrix.needsUpdate = true;
+
+    // Crossbow sticks.
+    {
+      const tm = this.twigMesh, M = this._m;
+      let ti = 0;
+      for (let i = this.twigs.length - 1; i >= 0; i--) {
+        const f = this.twigs[i];
+        let stretch = 1;
+        if (!f.falling) {
+          const step = Math.min(f.v * dt, f.t - f.gone);
+          f.gone += step; stretch = Math.max(1, Math.min(4, (f.v * dt) / 0.3));
+          f.x = f.ox + f.dx * f.gone; f.y = f.oy + f.dy * f.gone; f.z = f.oz + f.dz * f.gone;
+          f.yaw = Math.atan2(f.dx, f.dz); f.pit = Math.asin(Math.max(-1, Math.min(1, f.dy)));
+          if (f.gone >= f.t - 1e-4) {
+            if (f.end === 'none') { f.falling = true; f.vx = f.dx * f.v * 0.12; f.vy = f.dy * f.v * 0.12; f.vz = f.dz * f.v * 0.12; }
+            else {
+              if (f.end === 'wall' || f.end === 'ground') {
+                // In, a little way, at a slant for the ground.
+                this._e.set(-f.pit, f.yaw, f.spin, 'YXZ'); this._q.setFromEuler(this._e);
+                const m = new THREE.Matrix4().compose(this._v.set(f.x - f.dx * 0.1, f.y - f.dy * 0.1, f.z - f.dz * 0.1), this._q, this._s.set(1, 1, 1));
+                this.twigsStuck.push({ m, t: f.end === 'wall' ? 14 : 7, piece: f.piece ?? -1, q: 0 });
+                if (this.twigsStuck.length > 90) this.twigsStuck.shift();
+                if (Math.random() < 0.35) this.splinters(f.x, f.y, f.z, f.end === 'wall' ? '#b07a46' : '#8a7a5c', 1, 1.6, 0.06);
+              }
+              this.twigs.splice(i, 1); continue;
+            }
+          }
+        } else {
+          f.vy -= 18 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt; f.pit -= dt * 6; f.spin += dt * 9;
+          const g = groundHeight(f.x, f.z);
+          if (f.y <= g + 0.02) {
+            this._e.set(0.06, f.yaw + f.spin, 0, 'YXZ'); this._q.setFromEuler(this._e);
+            this.twigsStuck.push({ m: new THREE.Matrix4().compose(this._v.set(f.x, g + 0.015, f.z), this._q, this._s.set(1, 1, 1)), t: 4, piece: -1, q: 1 });
+            this.twigs.splice(i, 1); continue;
+          }
+        }
+        if (ti >= tm.count) continue;
+        this._e.set(-f.pit, f.yaw, f.spin + (f.falling ? 0 : f.gone * 3), 'YXZ'); this._q.setFromEuler(this._e);
+        tm.setMatrixAt(ti++, M.compose(this._v.set(f.x - f.dx * 0.17 * (stretch - 1), f.y - f.dy * 0.17 * (stretch - 1), f.z - f.dz * 0.17 * (stretch - 1)), this._q, this._s.set(1, 1, stretch)));
+      }
+      for (let i = this.twigsStuck.length - 1; i >= 0; i--) {
+        const s = this.twigsStuck[i];
+        s.t -= dt;
+        if (s.t <= 0) { this.twigsStuck.splice(i, 1); continue; }
+        if (ti >= tm.count) continue;
+        // Newly in, it quivers; at the last it shrinks away.
+        s.q += dt;
+        const w = s.q < 0.5 ? Math.sin(s.q * 70) * Math.exp(-s.q * 8) * 0.12 : 0, k = Math.min(1, s.t / 0.4);
+        const R = this._twR || (this._twR = new THREE.Matrix4());
+        tm.setMatrixAt(ti++, M.copy(s.m).multiply(R.makeRotationX(w).scale(this._s.set(k, k, k))));
+      }
+      for (let i = ti; i < tm.count; i++) tm.setMatrixAt(i, M.makeScale(0, 0, 0));
+      tm.instanceMatrix.needsUpdate = true;
+    }
 
     // Kegs.
     const kegList = [...this.flying.entries()].filter(([, f]) => f.kind === 1);

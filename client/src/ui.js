@@ -10,7 +10,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
-const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
 const TEAM_COL = ['#c0502c', '#3d6d9b'];
 
 export class UI {
@@ -118,7 +118,7 @@ export class UI {
     if (s.map) {
       this.minimap ||= new Minimap($('#minimap'));
       $('#minimap').hidden = false;
-      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, pick: s.out ? this.spawnPick(s) : null }, performance.now());
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, bars: s.bars, pick: s.out ? this.spawnPick(s) : null }, performance.now());
     }
     for (const t of [0, 1]) {
       // Each ticket lost drops off the count, and the count flinches.
@@ -361,8 +361,8 @@ export class UI {
     if (!this.told.has(sp)) {
       this.told.add(sp);
       const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
-      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
-      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, sp === 'fox' ? 5200 : 4200), 1500);
+      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, beaver: `${press === 'click' ? 'Click' : press} to loose a spray of sticks: deadly up close, weak far off. ${this.mode === 'touch' ? 'Skill' : this.mode === 'pad' ? 'X' : 'E'} throws up a barricade in front of you.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
+      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, sp === 'fox' || sp === 'beaver' ? 5200 : 4200), 1500);
     }
   }
 
@@ -596,12 +596,13 @@ export class UI {
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });
       // The bow: whether there's an arrow on the string, and a bar that fills while the next is fetched.
-      const bow = w.kind === 'bow';
+      // (The crossbow's the same, with a bundle of sticks.)
+      const bow = w.kind === 'bow' || w.kind === 'crossbow';
       set('#hud-quiver', 'qshow', bow, (e, v) => { e.hidden = !v; });
       if (bow) {
         const busy = p.nockT > 0;
         set('#hud-q-fill', 'qf', busy ? Math.round((1 - p.nockT / w.nock) * 50) : 0, (e, v) => { e.style.width = v * 2 + '%'; });
-        set('#hud-q-label', 'ql', busy ? 'Reloading' : 'Arrow ready', (e, v) => { e.textContent = v; e.parentElement.classList.toggle('busy', busy); });
+        set('#hud-q-label', 'ql', busy ? 'Reloading' : w.kind === 'bow' ? 'Arrow ready' : 'Sticks loaded', (e, v) => { e.textContent = v; e.parentElement.classList.toggle('busy', busy); });
       }
     }
   }

@@ -38,6 +38,16 @@ export const SPECIES = {
     block: { guard: 105, slow: 0.5 },
     ability: { id: 'keg', name: 'Powder Keg', cd: 11, desc: 'Throw a lit keg. It blasts walls and anyone standing near.' },
   },
+  beaver: {
+    name: 'Beaver', role: 'Builder', blurb: 'A crossbow that sprays a bundle of sticks: deadly up close. Throws up barricades.',
+    hp: 115, speed: 4.75, jump: 6.2, radius: 0.45,
+    // One bundle at a time: a pull of the trigger looses `sticks` of them in a cone `spread` radians wide (either
+    // side), each doing `dmg` out to `full` metres and less beyond, down to `far` of it at `range`, where they drop.
+    // nock: seconds to crank the string back and drop in the next bundle.
+    weapon: { kind: 'crossbow', name: 'Stick crossbow', sticks: 8, dmg: 8, spread: 0.085, full: 4, range: 15, far: 0.25, head: 1.25, nock: 1.35, structure: 0.6 },
+    block: { guard: 110, slow: 0.5 },
+    ability: { id: 'barricade', name: 'Barricade', cd: 14, desc: 'Throw up a wall of woven sticks in front of you. It stops arrows and anyone trying to get by until the other side smashes it. Two can stand at once.' },
+  },
 };
 // Melee combos: quick presses chain three strikes. Each step scales the weapon's own timing and
 // reach; the third is a heavy sweep with a step into it. `chain` is how far into the recovery the
@@ -91,7 +101,33 @@ export const DOWN = { time: 12, hp: 40, speed: 1.35, fall: 0.8, grace: 0.7, quit
 // How a bot sees: within `half` radians of where it's facing, and nothing in between.
 export const SIGHT = { half: 1.05 };
 
-export const SPECIES_IDS = ['wolf', 'badger', 'hare', 'fox', 'mole'];
+export const SPECIES_IDS = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
+
+// The beaver's barricade: `segs` woven sections side by side across where it's facing, each `len` long and `thick`
+// through, `h` tall, standing `dist` from the beaver; the two at the ends turned back by `wing` radians. It shares one
+// pool of `hp` across its sections, so any blow counts against the whole of it, and it all comes down together.
+// Each beaver keeps `each` standing (the oldest goes when another is built); `pool` is how many a battle can hold.
+// `need`: sections that must find footing for it to go up at all. `rise`: how far above or below the beaver's feet
+// a section may stand.
+export const BAR = { segs: 5, len: 0.68, thick: 0.4, h: 1.8, dist: 1.75, wing: 0.42, hp: 320, each: 2, pool: 24, need: 3, rise: 1.0 };
+
+// Where each stick of the crossbow's bundle goes: offsets in yaw and pitch from the aim, the same on every machine for
+// shot number n (so a player's own page draws the spray the server judged). One goes straight; the rest spread round it.
+export function sprayOf(n, w) {
+  let s = ((n + 1) * 2654435761) >>> 0;
+  const rnd = () => ((s = (Math.imul(s ^ (s >>> 15), 2246822507) + 0x9e3779b9) >>> 0) / 4294967296);
+  const out = [[0, 0]], k = w.sticks - 1, turn = rnd() * Math.PI * 2;
+  for (let i = 0; i < k; i++) {
+    const a = turn + (i / k) * Math.PI * 2 + (rnd() - 0.5) * 0.6, r = w.spread * (0.45 + 0.55 * Math.sqrt(rnd()));
+    out.push([Math.cos(a) * r, Math.sin(a) * r * 0.8]);
+  }
+  return out;
+}
+// What one stick does at distance d.
+export function stickDmg(w, d) {
+  if (d <= w.full) return w.dmg;
+  return w.dmg * Math.max(w.far, 1 - ((d - w.full) / (w.range - w.full)) * (1 - w.far));
+}
 
 export const BODY_H = 1.55;   // collision height
 export const EYE_H = 1.32;    // camera height above the feet

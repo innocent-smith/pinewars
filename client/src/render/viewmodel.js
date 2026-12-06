@@ -106,6 +106,19 @@ const FP = {
     },
     l: { rest: K(V(-0.3, -0.38, -0.52), V(0, 1, 0)), block: K(V(-0.2, -0.3, -0.5), V(0.4, 1, 0)) },
   },
+  // The crossbow sits low to the right of the middle, pointing where you look, stock up (the fourth vector is the
+  // weapon's own up); the left paw holds the fore-end ahead of the right (haft, negative: in front). Guarding, it's
+  // lifted across the face. Loading, its nose dips while the left paw goes over the shoulder for a bundle (`fetch`)
+  // and brings it down into the groove (`drop`).
+  beaver: {
+    r: {
+      rest: [V(0.15, -0.27, -0.42), V(0.015, 0.03, -1).normalize(), 1, V(0, 1, 0.03)],
+      block: [V(0.1, -0.15, -0.4), V(-1, 0.1, -0.18).normalize(), 1, V(0, 1, 0.1)],
+      load: [V(0.08, -0.24, -0.42), V(-0.26, 0.16, -0.95).normalize(), 1, V(-0.5, 0.86, 0.05)],
+    },
+    l: { rest: K(V(-0.24, -0.36, -0.5), V(0.1, 1, -0.2)), fetch: K(V(0.42, 0.12, 0.08), V(0, 1, 0.3)), drop: K(V(0.1, -0.17, -0.44), V(0.35, 0.4, -0.85)) },
+    haft: -0.26,
+  },
   fox: {
     // Both paws stay on the bow. The left holds it out in front, under the arrow, upright with the top
     // tipped a little to the right; the right holds the string and the arrow's tail, to the right of
@@ -139,6 +152,8 @@ const GEST = {
   dash: { time: 0.42, keys: [[0.07, K(V(0.42, -0.27, -0.52), V(0.86, 0.42, 0.3), 1), K(V(-0.42, -0.27, -0.52), V(-0.86, 0.42, 0.3), 1)], [0.2, K(V(0.46, -0.31, -0.5), V(0.9, 0.3, 0.35), 1), K(V(-0.46, -0.31, -0.5), V(-0.9, 0.3, 0.35), 1)]] },
   keg: { time: 0.6, keys: [[0.07, K(V(0.36, -0.4, -0.5), V(0.1, 0.9, -0.3)), K(V(-0.2, 0.08, -0.48), V(0, 1, 0.4))], [0.17, K(V(0.4, -0.44, -0.46), V(0.15, 0.9, -0.2)), K(V(0.0, -0.14, -0.84), V(0.3, 0.6, -0.6))], [0.3, K(V(0.38, -0.42, -0.48), V(0.1, 0.9, -0.3)), K(V(0.06, -0.42, -0.68), V(0.6, 0.3, -0.6))]] },
   smoke: { time: 0.5, keys: [[0.08, K(V(0.24, 0.05, -0.5), UP.clone()), null], [0.18, K(V(0.14, -0.5, -0.66), UP.clone()), null], [0.3, K(V(0.16, -0.56, -0.6), UP.clone()), null]] },
+  // A barricade: the crossbow swung down out of the way and the free paw shoving the bundles up out of the ground ahead.
+  barricade: { time: 0.75, keys: [[0.1, [V(0.2, -0.38, -0.36), V(0.05, -0.62, -0.78).normalize(), 1, V(0, 0.78, -0.62)], K(V(-0.12, -0.3, -0.5), V(0.1, 1, -0.3))], [0.22, [V(0.22, -0.4, -0.34), V(0.05, -0.65, -0.76).normalize(), 1, V(0, 0.76, -0.65)], K(V(-0.04, -0.44, -0.72), V(0, -0.2, -1))], [0.42, [V(0.21, -0.39, -0.36), V(0.05, -0.62, -0.78).normalize(), 1, V(0, 0.78, -0.62)], K(V(-0.05, -0.4, -0.7), V(0, -0.1, -1))]] },
 };
 // Getting a friend up: the weapon's put away, the right paw reaches down to them and hauls, over and over, and the left
 // keeps out of the way (or, with nothing in it, hauls too).
@@ -160,7 +175,7 @@ function moveHand(a, b, t, arc) {
   const u = 1 - t;
   return a.clone().multiplyScalar(u * u).addScaledVector(ctrl, 2 * u * t).addScaledVector(b, t * t);
 }
-function blendKey(a, b, t, arc = false) { return [moveHand(a[0], b[0], t, arc), slerpDir(a[1], b[1], t), (a[2] || 0) + ((b[2] || 0) - (a[2] || 0)) * t]; }
+function blendKey(a, b, t, arc = false) { const o = [moveHand(a[0], b[0], t, arc), slerpDir(a[1], b[1], t), (a[2] || 0) + ((b[2] || 0) - (a[2] || 0)) * t]; if (a[3] || b[3]) o.push(slerpDir(a[3] || UP, b[3] || UP, t)); return o; }
 // The axle each blow turns on, from the path of the weapon's head (`len` metres up the haft) through the strike, so the
 // head can be turned to land face first (a sword, edge first); at rest it's held side-on (`turn`), to read as what it is,
 // but for the maul, which is held as for its first blow (A) so it needn't turn in the paws as that starts (maul-rest.mjs).
@@ -192,7 +207,7 @@ export class Viewmodel {
     if (this.cur) { this.scene.remove(this.cur.group); this.cur.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     this.blockK = 0; this.chargeK = 0; this.joltAt = -9; this.lastT = undefined;
     this.roll = null; this.lastR = this.lastL = this.swingFrom = this.lungeFrom = null; this.lastSwingN = undefined;
-    const ws = { wolf: 0.78, badger: 0.72, hare: 0.9, fox: 0.6, mole: 0.8 }[sp];
+    const ws = { wolf: 0.78, badger: 0.72, hare: 0.9, fox: 0.6, mole: 0.8, beaver: 0.68 }[sp];
     const R = buildArm(sp, team, -1, { lenScale: 2.2, weaponScale: ws, wrist: sp !== 'fox', girth: sp === 'fox' ? 0.8 : 1, fingers: sp === 'fox' });
     // The archer's bow arm reaches across the view, so it's drawn slimmer.
     const L = buildArm(sp, team, 1, { lenScale: 2.2, weaponScale: ws, girth: sp === 'fox' ? 0.72 : 1, wrist: sp === 'hare' || sp === 'badger', fingers: sp === 'fox' });
@@ -203,6 +218,9 @@ export class Viewmodel {
     this.cur.leg = SPECIES[sp].kick ? buildLeg(sp, team) : null; // the archer's kicking leg
     if (this.cur.leg) { this.cur.leg.visible = false; group.add(this.cur.leg); }
     this.cur.mallet.visible = false; group.add(this.cur.mallet); this.buildK = 0;
+    const bl = R.group.userData.blade;
+    this.cur.xb = bl && bl.getObjectByName('bolt') ? { bolt: bl.getObjectByName('bolt'), strD: bl.getObjectByName('strD'), strS: bl.getObjectByName('strS'), carry: L.group.getObjectByName('carry'), nose: bl.userData.nose } : null;
+    this.shootAt = -9;
     this.trail.clear();
   }
 
@@ -220,7 +238,11 @@ export class Viewmodel {
     const wpn = arm.userData.weapon;
     if (wpn) {
       const k = pose[2] || 0;
-      if (k > 0.001) {
+      if (pose[3]) {
+        // Its own up given too (a crossbow, stock on top): turned to exactly that.
+        const Zw = pose[1].clone().normalize(), Yw = pose[3].clone().addScaledVector(Zw, -pose[3].dot(Zw)).normalize(), Xw = new THREE.Vector3().crossVectors(Yw, Zw);
+        wpn.quaternion.copy(arm.quaternion).invert().multiply(_q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(Xw, Yw, Zw)));
+      } else if (k > 0.001) {
         _q.copy(arm.quaternion).invert();
         const local = pose[1].clone().applyQuaternion(_q).normalize();
         wpn.quaternion.setFromUnitVectors(_Z, slerpDir(_Z, local, k));
@@ -245,6 +267,11 @@ export class Viewmodel {
 
   // A blow landing on you jars both paws (k: how hard; side: which way it came from, -1 left .. 1 right).
   flinch(t, k = 1, side = 0) { this.flinchAt = t; this.flinchK = k; this.flinchS = side; }
+
+  // The crossbow loosed: it kicks back and up.
+  shoot(t) { this.shootAt = t; }
+  // Where the crossbow's nose is, in camera space (null without one): the sticks leave from here.
+  noseAt() { const c = this.cur; if (!c || !c.xb) return null; c.armR.updateMatrixWorld(true); return c.armR.userData.blade.localToWorld(c.xb.nose.clone()); }
 
   // A skill used.
   gesture(kind, t) { if (GEST[kind]) { this.gest = kind; this.gestAt = t; this.gestR = this.lastR; this.gestL = this.lastL; } }
@@ -334,6 +361,24 @@ export class Viewmodel {
       if (F.l.L) l = blendKey(this.lungeFrom[1], this.readyAt(F.l.L.ready, full), k);
       if (full >= 1) { const j = V(Math.sin(t * 43) * 0.004, Math.cos(t * 37) * 0.004, 0); r = [r[0].clone().add(j), r[1], r[2]]; if (F.l.L) l = [l[0].clone().sub(j), l[1], l[2]]; }
     } else this.lungeFrom = null;
+    // The crossbow: kicked back and up as it looses; to load, its nose dips while the left paw leaves the fore-end, goes up
+    // over the shoulder for a bundle, and brings it down into the groove. Which loose parts show goes with it.
+    let loadOff = 0;
+    if (c.xb) {
+      const xb = c.xb, ks = t - this.shootAt, kick = ks >= 0 && ks < 0.35 ? Math.min(1, ks / 0.025) * Math.exp(-ks * 9) : 0;
+      if (kick > 0) r = [r[0].clone().add(V(0.01 * kick, 0.035 * kick, 0.1 * kick)), r[1].clone().applyAxisAngle(RIGHT, 0.32 * kick), r[2], r[3]];
+      let loaded = p.nockT <= 0, drawn = p.nockT <= 0, carry = false;
+      if (p.nockT > 0) {
+        const u = 1 - p.nockT / w.nock;
+        const dip = easeInOut(Math.min(1, u / 0.16)) * (1 - easeInOut(Math.max(0, Math.min(1, (u - 0.8) / 0.2))));
+        r = blendKey(r, F.r.load, dip);
+        loadOff = easeInOut(Math.max(0, Math.min(1, (u - 0.1) / 0.12))) * (1 - easeInOut(Math.max(0, Math.min(1, (u - 0.7) / 0.14))));
+        const up = easeInOut(Math.max(0, Math.min(1, (u - 0.12) / 0.2))), down = easeInOut(Math.max(0, Math.min(1, (u - 0.36) / 0.26)));
+        l = down > 0 ? blendKey(F.l.fetch, F.l.drop, down, true) : blendKey(F.l.rest, F.l.fetch, up, true);
+        loaded = u >= 0.66; drawn = u >= 0.2; carry = u > 0.34 && u < 0.66;
+      }
+      xb.bolt.visible = loaded && !(kick > 0 && ks < 0.05); xb.strD.visible = drawn; xb.strS.visible = !drawn; if (xb.carry) xb.carry.visible = carry;
+    }
     this.lastR = r; this.lastL = l;
     // Raising and lowering the guard (and bracing for a charge) eases rather than snaps.
     const dt = Math.min(0.1, Math.max(0, t - (this.lastT ?? t))); this.lastT = t;
@@ -347,7 +392,7 @@ export class Viewmodel {
     if (jt < 0.22) {
       const j = Math.sin((jt / 0.22) * Math.PI) * (1 - jt / 0.22) * 1.6;
       const shove = V(0, 0.03 * j, 0.09 * j);
-      if (F.l.block) l = [l[0].clone().add(shove), l[1], l[2]]; else r = [r[0].clone().add(shove), r[1], r[2]];
+      if (F.l.block) l = [l[0].clone().add(shove), l[1], l[2], l[3]]; else r = [r[0].clone().add(shove), r[1], r[2], r[3]];
     }
     // End of a round: a won round raises the weapon high and shakes it; a lost one lowers your arms.
     this.cheerK = ease(this.cheerK || 0, !!this.cheer, 3);
@@ -355,7 +400,8 @@ export class Viewmodel {
     if (chk > 0 && this.cheer > 0) {
       r = blendKey(r, K(V(0.3, 0.1 + Math.sin(t * 7) * 0.035, -0.58), V(-0.15, 1, -0.25)), chk);
     }
-    { const g = this.gest && this.gestureAt(t, p.swing >= 0 || p.blocking || p.lungeC >= 0 || p.build >= 0 || p.stunT > 0, [r, l]); if (g) { r = blendKey(r, g[0], g[2]); l = blendKey(l, g[1], g[2]); } }
+    let gestOff = 0; // (a gesture that takes the left paw off the crossbow)
+    { const g = this.gest && this.gestureAt(t, p.swing >= 0 || p.blocking || p.lungeC >= 0 || p.build >= 0 || p.stunT > 0, [r, l]); if (g && this.gest === 'barricade') gestOff = g[2] * Math.min(1, (t - this.gestAt) / 0.08) * Math.min(1, (GEST.barricade.time - (t - this.gestAt)) / 0.2); if (g) { r = blendKey(r, g[0], g[2]); l = blendKey(l, g[1], g[2]); } }
     // (The helping eases in and out; a pull every second or so, slow back and quick to reach again.)
     this.helpK = ease(this.helpK || 0, !!p.help, 6);
     if (this.helpK > 0) {
@@ -372,7 +418,10 @@ export class Viewmodel {
       if (u > 1) { this.idleFrom = t; this.idleNext = 8 + ((t * 13) % 7); }
       else if (u > 0) {
         const e = easeInOut(u), env = Math.sin(u * Math.PI), V0 = r[1].clone().normalize();
-        if (c.sp === 'badger' || c.sp === 'mole') { // hefted, and let settle
+        if (c.xb) { // turned on its side for a look along it, and back
+          const q = Math.sin(u * Math.PI) * 0.55;
+          r = [r[0].clone().add(V(-0.015 * env, 0.03 * env, 0.02 * env)), r[1], r[2], (r[3] || UP).clone().applyAxisAngle(r[1].clone().normalize(), q)];
+        } else if (c.sp === 'badger' || c.sp === 'mole') { // hefted, and let settle
           r = [r[0].clone().add(V(0, 0.06 * Math.sin(u * Math.PI * 2) * env, 0.02 * env)), V0.applyAxisAngle(FWD, 0.35 * Math.sin(u * Math.PI * 2) * env), r[2]];
         } else { // twirled once round
           const q = -e * Math.PI * 2;
@@ -381,8 +430,8 @@ export class Viewmodel {
         }
       }
     }
-    if (jar) { r = [r[0], r[1].clone().applyAxisAngle(FWD, (0.25 + this.flinchS * 0.2) * jar), r[2]]; l = [l[0], l[1].clone().applyAxisAngle(FWD, (-0.25 + this.flinchS * 0.2) * jar), l[2]]; }
-    const rr = [r[0].clone().add(bob).add(this.pumpR), rock(r[1], 1), r[2]], ll = [l[0].clone().add(bob).sub(V(0, bob.y * 1.6, 0)).add(this.pumpL), rock(l[1], -1), l[2]];
+    if (jar) { const a = (0.25 + this.flinchS * 0.2) * jar; r = [r[0], r[1].clone().applyAxisAngle(FWD, a), r[2], r[3] && r[3].clone().applyAxisAngle(FWD, a)]; l = [l[0], l[1].clone().applyAxisAngle(FWD, (-0.25 + this.flinchS * 0.2) * jar), l[2], l[3]]; }
+    const rr = [r[0].clone().add(bob).add(this.pumpR), rock(r[1], 1), r[2], r[3] && rock(r[3], 1)], ll = [l[0].clone().add(bob).sub(V(0, bob.y * 1.6, 0)).add(this.pumpL), rock(l[1], -1), l[2]];
     if (chk > 0 && this.cheer < 0) { rr[0].y -= 0.22 * chk; ll[0].y -= 0.22 * chk; }
     if (p.stunT > 0) { rr[0].y += Math.sin(t * 15) * 0.03; ll[0].y += Math.cos(t * 15) * 0.03; }
     this.place(c.armR, shR, rr, c.reach);
@@ -398,7 +447,7 @@ export class Viewmodel {
       wp.getWorldQuaternion(_q);
       c.armR.updateMatrixWorld(true);
       const dir = V(0, 0, 1).applyQuaternion(wp.getWorldQuaternion(_q)), hold = [rr[0].clone().addScaledVector(dir, -F.haft), dir.clone(), 1];
-      const off = Math.max(mk, easeInOut(this.helpK)); this.place(c.armL, shL, off > 0 ? blendKey(hold, ll, off) : hold, c.reach);
+      const off = Math.max(mk, easeInOut(this.helpK), loadOff, gestOff); this.place(c.armL, shL, off > 0 ? blendKey(hold, ll, off) : hold, c.reach);
     } else this.place(c.armL, shL, ll, c.reach);
     this.holdMallet(mk, rr);
 

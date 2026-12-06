@@ -1,28 +1,30 @@
 // The match as seen from one player: predicts your own movement, interpolates everyone else,
 // and turns server events into sounds, effects and HUD feedback.
 import * as THREE from 'three';
-import { World } from '../../shared/physics.js';
+import { World, rayCyl } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
-import { SPECIES, SPECIES_IDS, EYE_H, DOWN, swingDef } from '../../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, swingDef, sprayOf } from '../../shared/species.js';
 import { play, setListener, voice, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
 import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
 import { STEP_FEEL } from './render/renderer.js';
 // How far a step carries each of them, and how the view goes with it: up and down, side to side, and tipping.
-const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35 };
-const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006] };
+const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35, beaver: 1.45 };
+const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006], beaver: [0.026, 0.026, 0.008] };
 import { LOOKS } from './art/palette.js';
 
 const SWING_SOUND = { wolf: 'swing', badger: 'heavySwing', hare: 'swingLight', mole: 'pickSwing' };
 const HIT_SOUND = { badger: 'hitHeavy', fox: 'hitArrow', hare: 'hitKnife', mole: 'hitPick' };
 // What each weapon sounds like on a timber wall, and on each kind of guard.
 const WALL_SOUND = { wolf: 'chop', hare: 'chop', badger: 'knockHeavy', mole: 'knock' };
-const GUARD_SOUND = { wolf: 'clang', badger: 'tock', hare: 'ting', mole: 'tock' };
+const GUARD_SOUND = { wolf: 'clang', badger: 'tock', hare: 'ting', mole: 'tock', beaver: 'tock' };
 const ARMOURED = new Set(['wolf', 'badger']);
-const GUARD_PITCH = { wolf: 1, badger: 0.8, hare: 1.5, mole: 0.95 };
+const GUARD_PITCH = { wolf: 1, badger: 0.8, hare: 1.5, mole: 0.95, beaver: 1.05 };
 const MAT_HIT = { stone: 'stoneHit', straw: 'strawHit', wood: 'knock' };
+// A barricade section as the server sends it ([x, y, z] in centimetres, its turn in thousandths), or 0 for one left out.
+const barSeg = (s) => (s ? { x: s[0] / 100, y: s[1] / 100, z: s[2] / 100, ry: s[3] / 1000 } : null);
 const MAT_BREAK = { stone: 'crumble', straw: 'rustleBreak', wood: 'crack' };
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -101,6 +103,8 @@ export class ClientGame {
     w.reset();
     for (const id of msg.broken || []) { w.alive[id] = 0; w.hp[id] = 0; }
     for (const [id, hp] of msg.damaged || []) w.hp[id] = hp;
+    // Barricades standing: where each section is, and what's left of the whole.
+    for (const [b, hp, ...segs] of msg.bars || []) { w.placeBar(b, segs.map(barSeg)); for (const id of w.barIds(b)) if (w.alive[id]) w.hp[id] = hp; }
     this.r.pieces.syncAll(msg.work || []);
     this.r.ribbons.reset(msg.attackers, msg.phase !== 'prep');
     this.r.resetSupports();
@@ -325,12 +329,68 @@ export class ClientGame {
   }
   nameOf(id) { const r = this.roster.get(id); return r ? r.name : 'Someone'; }
 
+  // A crossbow's bundle let go from the eye at (x, y, z), shot number n: each stick goes the way the server judged it,
+  // drawn from `from` (the crossbow's nose) to where it meets a wall, the ground or someone, or drops at its range.
+  spraySticks(x, y, z, yaw, pitch, n, shooter, from) {
+    // (Sticks pass friends by, as on the server: only the other side's bodies stop them.)
+    const w = SPECIES.beaver.weapon, ways = [], bodies = [], row = this.snaps.at(-1)?.players.get(shooter), side = shooter === this.me ? this.myTeam() : row ? row[11] : -1;
+    for (const [id, a] of this.r.avatars) if (id !== shooter && a.group.visible && a.team !== side) bodies.push(a.group.position);
+    if (shooter !== this.me && this.pred && !this.pred.down && this.myTeam() !== side) bodies.push({ x: this.pred.x, y: this.pred.y, z: this.pred.z });
+    let near = null;
+    for (const [oy, op] of sprayOf(n, w)) {
+      const yw = yaw + oy, pt = Math.max(-1.5, Math.min(1.5, pitch + op)), cp = Math.cos(pt);
+      const dx = -Math.sin(yw) * cp, dy = Math.sin(pt), dz = -Math.cos(yw) * cp;
+      const hit = this.world.raycast(x, y, z, dx, dy, dz, w.range, { arrow: true });
+      let t = hit ? hit.t : w.range, end = hit ? (hit.kind === 'terrain' ? 'ground' : 'wall') : 'none', piece = hit && hit.kind === 'piece' ? hit.id : -1;
+      for (const b of bodies) { const tt = rayCyl(x, y, z, dx, dy, dz, b.x, b.z, 0.46, b.y, b.y + 1.65); if (tt !== null && tt < t) { t = tt; end = 'body'; piece = -1; } }
+      const ex = x + dx * t, ey = y + dy * t, ez = z + dz * t, lx = ex - from.x, ly = ey - from.y, lz = ez - from.z, l = Math.hypot(lx, ly, lz) || 1;
+      ways.push({ dx: lx / l, dy: ly / l, dz: lz / l, t: l, end, piece });
+      if (end === 'wall' && (!near || t < near[3])) near = [ex, ey, ez, t];
+    }
+    // Someone else's sticks going past close by: they whiz.
+    if (shooter !== this.me && this.pred && !this.pred.down) {
+      const hx = this.pred.x, hy = this.pred.y + EYE_H, hz = this.pred.z;
+      let best = null;
+      for (const wy of ways) {
+        const t = Math.max(0, Math.min(wy.t, (hx - from.x) * wy.dx + (hy - from.y) * wy.dy + (hz - from.z) * wy.dz));
+        const px = from.x + wy.dx * t, py = from.y + wy.dy * t, pz = from.z + wy.dz * t, d = Math.hypot(px - hx, py - hy, pz - hz);
+        if (d < 1.4 && d > 0.35 && (!best || d < best[3])) best = [px, py, pz, d, t];
+      }
+      if (best) setTimeout(() => play('whiz', best.slice(0, 3), 0.7, 1.25), (best[4] / 66) * 1000);
+    }
+    this.r.fx.spray(from.x, from.y, from.z, ways);
+    if (shooter !== this.me) this.r.fx.puff(from.x, from.y, from.z, { size: 0.22, grow: 1.6, life: 0.35, vy: 0.2 }); // (my own would fill the view)
+    else this.r.fx.splinters(from.x + (from.x - x) * 1.5, from.y + (from.y - y) * 0.5, from.z + (from.z - z) * 1.5, '#8a6038', 3, 1.5, 0.04); // bark flying off the bundle
+    if (near) setTimeout(() => play('sticksIn', near.slice(0, 3), 0.8), (near[3] / 66) * 1000);
+  }
+  // The crossbow's loose: a deep twang, the stock's clack, and the bundle spraying out.
+  xbowSound(pos) { play('xbow', pos, 1); }
+
   event(e) {
     const fx = this.r.fx;
     const me = this.me;
     switch (e[0]) {
       case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
       case 'fire': if (e[1] !== me) play('twang', this.posOf(e[1])); break;
+      case 'shot': { // a beaver's crossbow (my own was drawn as I pulled the trigger)
+        if (e[1] === me) break;
+        const x = e[2] / 100, y = e[3] / 100, z = e[4] / 100, yaw = e[5] / 1000, pitch = e[6] / 1000;
+        const cp = Math.cos(pitch), fx2 = -Math.sin(yaw) * cp, fz2 = -Math.cos(yaw) * cp;
+        this.spraySticks(x, y, z, yaw, pitch, e[7], e[1], { x: x + fx2 * 0.55, y: y - 0.32 + Math.sin(pitch) * 0.55, z: z + fz2 * 0.55 });
+        this.xbowSound([x, y, z]);
+        break;
+      }
+      case 'bar': { // a barricade going up
+        const [, b, owner, ...segs] = e, S = segs.map(barSeg);
+        this.world.placeBar(b, S);
+        this.world.barIds(b).forEach((id, k) => this.r.pieces.rise(id, Math.abs(k - (BAR.segs - 1) / 2) * 0.05));
+        let mid = null;
+        for (const s of S) if (s) { mid = mid || s; fx.puff(s.x, s.y + 0.15, s.z, { size: 0.55, grow: 1.7, life: 0.75, vy: 0.3 }); fx.splinters(s.x, s.y + 0.6, s.z, '#7a5232', 2, 2.5, 0.12); }
+        if (S[(BAR.segs - 1) / 2]) mid = S[(BAR.segs - 1) / 2];
+        if (mid) play('barricade', [mid.x, mid.y + 0.8, mid.z], 1.1);
+        if (owner === me) { this.input.rumble(0.3, 0.45, 120); fx.shake(0.12); }
+        break;
+      }
       case 'hit': {
         const [, att, tgt, dmg, blocked, head, heavy, worn, kicked] = e; // (a kick has its own sound and look, below)
         const pos = this.posOf(tgt);
@@ -352,6 +412,7 @@ export class ClientGame {
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
           if (pos) { fx.puff(pos[0], pos[1], pos[2], { size: 0.35, grow: 0.9, life: 0.5 }); fx.starBurst(pos[0], pos[1] + 0.4, pos[2], dmg > 40 ? 6 : 3); if (!kicked && (att === me || tgt === me || Math.random() < 0.35)) fx.word('thwack', pos[0], pos[1] + 0.7, pos[2], 0.6); } if (!kicked) { play(heavy ? 'hitHeavy' : HIT_SOUND[this.speciesOf(att)] || 'hit', pos); if (ARMOURED.has(this.speciesOf(tgt))) play('jingle', pos, 1.2, 0.85); } this.r.hurtAvatar(tgt, this.posOf(att)); if (this.speciesOf(att) === 'fox' && !kicked) this.r.arrowInto(tgt, this.posOf(att));
+          if (this.speciesOf(att) === 'beaver') for (let i = dmg > 40 ? 3 : dmg > 15 ? 2 : 1; i > 0; i--) this.r.arrowInto(tgt, this.posOf(att), true);
           if (pos) { const ap = this.posOf(att); let dx = 0, dz = 0; if (ap) { const d = Math.hypot(pos[0] - ap[0], pos[2] - ap[2]) || 1; dx = (pos[0] - ap[0]) / d; dz = (pos[2] - ap[2]) / d; } fx.fur(pos[0], pos[1] + 0.2, pos[2], (LOOKS[this.speciesOf(tgt)] || LOOKS.wolf).fur, dmg > 40 ? 5 : 3, dx, dz); } if (tgt !== me && Math.random() < 0.75) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
         if (att === me && tgt !== me) {
           this.hud.hitmarker(!!head, !!blocked); play(head ? 'headshot' : 'hitmark', null, 0.8);
@@ -443,6 +504,8 @@ export class ClientGame {
         const [, id, hp] = e;
         const was = this.world.hp[id] / this.world.pieces[id].hp;
         this.world.hp[id] = hp;
+        // (A barricade's sections all take it together.)
+        for (const s of this.world.siblings(id)) if (s !== id && this.world.alive[s]) { this.world.hp[s] = hp; this.r.pieces.refresh(s); }
         // A badly hurt timber groans, so you can hear a wall about to give.
         if (was > 0.35 && hp / this.world.pieces[id].hp <= 0.35 && KINDS[this.world.pieces[id].k].mat === 'wood') play('groan', [e[3] / 100, e[4] / 100, e[5] / 100], 0.8);
         this.r.pieces.hit(id);
@@ -467,7 +530,9 @@ export class ClientGame {
           this.r.pieces.fall(id, x, z);
           this.r.pieces.refresh(id);
         }
-        fx.word('krak', x, y + 0.8, z, 0.9);
+        // (A barricade taken down to make way for its builder's next one just falls apart.)
+        if (!e[6]) fx.word('krak', x, y + 0.8, z, 0.9);
+        if (ids.some((id) => this.world.pieces[id].k === 'sticks')) { play('rustleBreak', [x, y, z], 0.9, 0.75); for (const id of ids) { const p = this.world.pieces[id]; fx.splinters(p.x, p.y + 0.9, p.z, '#7a5232', 4, 3, 0.2); } }
         if (ids.some((id) => this.world.pieces[id].k === 'door')) {
           const atk = this.myTeam() === this.g?.[1];
           this.hud.toast(atk ? 'The gate is down!' : `The gate is down! ${this.hud.mendKey()} rebuilds it`); play('alarm', [0, this.world.map.fort.floor + 3, this.world.map.fort.z1], atk ? 0.5 : 1);
@@ -515,7 +580,7 @@ export class ClientGame {
         const pos = this.posOf(id);
         if (!pos) break;
         // A call as the skill goes off: the battle cry, but a fox throws its smoke bomb with an effort's grunt.
-        if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' ? 'attack' : 'cry', id === me ? null : pos, id);
+        if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' || ab === 'barricade' ? 'attack' : 'cry', id === me ? null : pos, id);
         this.r.abilityAvatar(id, ab);
         if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
         if (ab === 'dash' && id !== me) play('dash', pos);
@@ -779,11 +844,28 @@ export class ClientGame {
       if (ev.kick) this.kickBy(-0.02, 0, 2.5);
       // Fetching the next arrow: a rustle as the paw reaches the quiver, the arrow sliding out, and the click onto the string.
       if (wasNock > 0) {
-        const n = SPECIES[sp].weapon.nock, by = (u) => wasNock > n * (1 - u) && this.pred.nockT <= n * (1 - u);
-        if (by(0.3)) play('rustleBreak', null, 0.22, 1.6);
-        if (by(0.5)) play('arrowOut', null, 0.5);
-        if (ev.nocked) { play('nock', null, 0.6); this.input.rumble(0.05, 0.15, 30); }
+        const W = SPECIES[sp].weapon, n = W.nock, by = (u) => wasNock > n * (1 - u) && this.pred.nockT <= n * (1 - u);
+        if (W.kind === 'crossbow') {
+          // The crossbow: the string cranked back with a creak and a click, a bundle drawn from the back, dropped in.
+          if (by(0.06)) play('crank', null, 0.7);
+          if (by(0.38)) play('rustleBreak', null, 0.3, 1.25);
+          if (ev.nocked) { play('knock', null, 0.35, 1.7); play('nock', null, 0.45, 1.15); this.input.rumble(0.06, 0.18, 30); }
+        } else {
+          if (by(0.3)) play('rustleBreak', null, 0.22, 1.6);
+          if (by(0.5)) play('arrowOut', null, 0.5);
+          if (ev.nocked) { play('nock', null, 0.6); this.input.rumble(0.05, 0.15, 30); }
+        }
       }
+      if (ev.shot) {
+        const P = this.pred, cp = Math.cos(P.pitch), f = { x: -Math.sin(P.yaw) * cp, y: Math.sin(P.pitch), z: -Math.cos(P.yaw) * cp }, rt = { x: Math.cos(P.yaw), z: -Math.sin(P.yaw) };
+        const ey = P.y + EYE_H;
+        this.spraySticks(P.x, ey, P.z, P.yaw, P.pitch, P.swingN, this.me, { x: P.x + f.x * 0.5 + rt.x * 0.09, y: ey + f.y * 0.5 - 0.13, z: P.z + f.z * 0.5 + rt.z * 0.09 });
+        this.xbowSound(null);
+        this.kickBy(0.05, (Math.random() - 0.5) * 0.012, -3.5); this.input.rumble(0.35, 0.55, 90); this.r.fx.shake(0.08);
+        this.r.viewmodel.shoot?.(this.r.t);
+        if (Math.random() < 0.25) voice(sp, 'attack', null, this.me);
+      }
+      if (ev.noRoom && performance.now() - (this.noRoomAt || 0) > 1500) { this.noRoomAt = performance.now(); this.hud.toast('No room for a barricade there'); play('knock', null, 0.35, 0.7); }
       if (wasDraw <= 0 && this.pred.draw > 0) play('creak', null, 0.8);
       const wdraw = SPECIES[sp].weapon.draw;
       if (wdraw && wasDraw < wdraw && this.pred.draw >= wdraw) { play('hitmark', null, 0.6, 1.4); this.hud.drawFull(); this.input.rumble(0.1, 0.3, 40); }
@@ -802,6 +884,7 @@ export class ClientGame {
       if (ev.ability === 'keg' || ev.ability === 'smoke') { this.kickBy(-0.02, 0, -1.5); this.input.rumble(0.15, 0.25, 60); }
       if (ev.ability === 'dash') { play('dash', null, 1, 1.16 - 0.16 * this.pred.uses); this.kickBy(-0.012, 0, 5); this.input.rumble(0.15, 0.3, 60); }
       if (ev.ability === 'charge') play('charge');
+      if (ev.ability === 'barricade') { this.kickBy(-0.03, 0, -1.5); this.input.rumble(0.2, 0.3, 80); }
       if (ev.crash) this.crashFeel(this.pred.x, this.pred.y, this.pred.z, true);
       if (this.pred.down) { this.stepAcc += Math.hypot(this.pred.vx, this.pred.vz) * SIM_DT; if (this.stepAcc > 0.75) { this.stepAcc = 0; play('drag', null, 0.5); } }
     }
@@ -1155,7 +1238,7 @@ export class ClientGame {
     }
     const meAt = this.pred ? { x: this.pred.x, z: this.pred.z, yaw: this.yaw } : this.deathAt ? { x: this.deathAt.x, z: this.deathAt.z, yaw: this.deathAt.yaw } : null;
     this.hud.update({
-      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred,
+      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred, bars: cq ? () => this.world.barsUp() : null,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,

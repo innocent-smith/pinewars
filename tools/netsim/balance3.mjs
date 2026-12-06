@@ -3,7 +3,7 @@
 const root = process.argv[2], N = +(process.argv[3] || 30), seed0 = +(process.argv[4] || 0); const { Game } = await import(root + '/server/game.js'); const { Bot, pickSpecies } = await import(root + '/server/bot.js'); const S = await import(root + '/shared/species.js'); const noop = () => {};
 const E = process.env; if (E.WIDE && S.SIGHT) S.SIGHT.half = 4; if (E.NODOWN) Game.prototype.fell = Game.prototype.kill; if (E.NOUP) Bot.prototype.helpUp = () => false; if (E.NOGUARD) for (const s of Object.values(S.SPECIES)) if (s.block) s.block = { ...s.block, guard: 0.001 };
 for (const k of ['time', 'hp', 'revive', 'back']) if (E['D_' + k]) S.DOWN[k] = +E['D_' + k];
-if (E.PICK) S.RESPAWN.pick = +E.PICK; if (E.NODASH3) S.SPECIES.hare.ability.uses = 1; if (E.NOW200) S.SPECIES.wolf.block.guard = 160; // (DASH1)
+if (E.NOPLUG) Bot.prototype.plug = () => false; if (E.NOBAR) { const th = Bot.prototype.think; Bot.prototype.think = function (dt) { const c = th.call(this, dt); if (this.P.st.species === 'beaver') c.b &= ~8; return c; }; } if (E.PICK) S.RESPAWN.pick = +E.PICK; if (E.NODASH3) S.SPECIES.hare.ability.uses = 1; if (E.NOW200) S.SPECIES.wolf.block.guard = 160; // (DASH1)
 let cap = 0, best = 0, k = [0, 0], d = [0, 0], up = [0, 0], down = [0, 0], blk = 0, gb = 0, hits = 0, dmg = { arrow: 0, all: 0 }, secs = 0, inDown = [0, 0]; const cause = {};
 for (let n = 1; n <= N; n++) { let s = (seed0 + n) * 7919; Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
   const g = new Game(new Proxy({}, { get: () => noop })); let id = 1; for (const team of [0, 1]) for (let i = 0; i < 6; i++) g.addPlayer({ id: id++, name: 'b', team, species: pickSpecies(team === 0), bot: true });

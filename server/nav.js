@@ -31,7 +31,7 @@ function fixedFor(world) {
     for (let x = ix0; x <= ix1; x++) for (let z = iz0; z <= iz1; z++) if (x >= 0 && z >= 0 && x < N && z < N) solid[z * N + x] = 0;
   });
   world.pieces.forEach((p, id) => {
-    if (p.floor || p.under) return; // (a footing under a bridge's deck is walked over)
+    if (p.floor || p.under || p.slot) return; // (a footing under a bridge's deck is walked over; barricades come and go)
     const gy = groundHeight(p.x, p.z);
     // Only pieces you can neither walk over nor under get in the way.
     if (p.y + p.sy <= gy + STEP + 0.05) return;
@@ -72,6 +72,23 @@ export class Nav {
     this.N = N;
     Object.assign(this, fixedFor(world));
     Object.assign(this, scratch);
+    this.extra = new Map(); // this match's barricades: cell -> section ids standing in it
+    this.barTeam = new Map(); // section id -> the side whose barricade it is (they can't break it, so they go round)
+  }
+  // A barricade going up (ids, built by `team`) or coming down (the same ids, gone = true): the cells round each section.
+  barricade(ids, gone = false, team = -1) {
+    const pad = 0.4;
+    for (const id of ids) {
+      if (gone) this.barTeam.delete(id); else this.barTeam.set(id, team);
+      const p = this.world.pieces[id];
+      for (let x = Math.floor((p.x - p.sx / 2 - pad + HALF) / CELL); x <= Math.floor((p.x + p.sx / 2 + pad + HALF) / CELL); x++)
+        for (let z = Math.floor((p.z - p.sz / 2 - pad + HALF) / CELL); z <= Math.floor((p.z + p.sz / 2 + pad + HALF) / CELL); z++) {
+          if (x < 0 || z < 0 || x >= N || z >= N) continue;
+          const i = z * N + x, a = this.extra.get(i);
+          if (gone) { if (a) { const j = a.indexOf(id); if (j >= 0) a.splice(j, 1); if (!a.length) this.extra.delete(i); } }
+          else if (!a) this.extra.set(i, [id]); else if (!a.includes(id)) a.push(id);
+        }
+    }
   }
   cx(i) { return (i % N) * CELL - HALF + CELL / 2; }
   cz(i) { return Math.floor(i / N) * CELL - HALF + CELL / 2; }
@@ -81,24 +98,28 @@ export class Nav {
     return gz * N + gx;
   }
   // Alive pieces standing in this cell.
-  blockers(i) {
-    const a = this.cellPieces[i];
-    if (!a) return null;
+  // (team: whose route it is; their own side's barricades aren't theirs to break.)
+  blockers(i, team = -2) {
+    const a = this.cellPieces[i], e = this.extra.size ? this.extra.get(i) : null;
+    if (!a && !e) return null;
     let out = null;
-    for (const id of a) if (this.world.alive[id]) (out || (out = [])).push(id);
+    if (a) for (const id of a) if (this.world.alive[id]) (out || (out = [])).push(id);
+    if (e) for (const id of e) if (this.world.alive[id] && this.barTeam.get(id) !== team) (out || (out = [])).push(id);
     return out;
   }
-  cost(i, wreck) {
+  cost(i, wreck, team = -2) {
     if (this.solid[i]) return Infinity;
-    const a = this.cellPieces[i];
+    const a = this.cellPieces[i], e = this.extra.size ? this.extra.get(i) : null;
     let hp = -1;
     if (a) for (let k = 0; k < a.length; k++) if (this.world.alive[a[k]]) hp = Math.max(0, hp) + this.world.hp[a[k]];
+    // (A barricade's sections share one pool, so one cell counts it once. Their own side's is a wall to them.)
+    if (e) { let m = 0; for (let k = 0; k < e.length; k++) if (this.world.alive[e[k]]) { if (this.barTeam.get(e[k]) === team) return Infinity; m = Math.max(m, this.world.hp[e[k]]); } if (m > 0) hp = Math.max(0, hp) + m; }
     return hp < 0 ? 1 + this.steep[i] : 3 + (hp / 45) * wreck;
   }
 
   // A* from (sx,sz) to (tx,tz). `wreck` scales how much the bot minds smashing through (1 = keen).
   // Returns a list of cell indexes, or null.
-  path(sx, sz, tx, tz, wreck = 1, maxNodes = 9000) {
+  path(sx, sz, tx, tz, wreck = 1, maxNodes = 9000, team = -2) {
     let s = this.idx(sx, sz), t = this.idx(tx, tz);
     if (s < 0 || t < 0) return null;
     if (this.solid[t]) t = this.nearestOpen(t);
@@ -106,7 +127,7 @@ export class Nav {
     const st = ++stamp;
     const g = this.g, from = this.from, seen = this.seen;
     const heap = this.heap, hf = this.hf, done = this.done, cs = this.cs, cc = this.cc, cap = heap.length;
-    const costOf = (i) => { if (cs[i] !== st) { cs[i] = st; cc[i] = this.cost(i, wreck); } return cc[i]; };
+    const costOf = (i) => { if (cs[i] !== st) { cs[i] = st; cc[i] = this.cost(i, wreck, team); } return cc[i]; };
     let hn = 0;
     const tx0 = t % N, tz0 = Math.floor(t / N);
     const h = (i) => { const dx = Math.abs((i % N) - tx0), dz = Math.abs(Math.floor(i / N) - tz0); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
