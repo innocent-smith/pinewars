@@ -51,11 +51,23 @@ const SPOTS = [
   ['west', -40, 1.8, 14, -110, 0, 0],
   ['east', 52, 1.8, -8, 110, 2, 8],
   ['south', -20, 2, 40, -40, 3, 110],
+  // At eye height (a negative height is that far above the ground), along the routes players walk.
+  ['e-camp', 0, -1.7, 52, 0, 1, 20],
+  ['e-road', -14, -1.7, 44, -33, 1, 15],
+  ['e-cavepath', 18, -1.7, 48, 34, 2, 40],
+  ['e-bank', -20, -1.7, 18, 0, 0, 5],
+  ['e-yard', -33, -1.7, 20, -40, 1, 4],
+  ['e-isle', 0, -1.7, 3, 0, 1, -20],
+  ['e-woodbr', -47, -1.7, 12, -47, 1, -20],
+  ['e-dusk', 0, -1.7, 30, 0, 1, 0],
+  ['e-millin', -39.5, -1.6, 8.3, -38.5, 0.6, 4.3],
+  ['e-milldoor', -39, -1.7, 13, -39, 0.8, 6],
 ].filter((s) => !only || only.split(',').includes(s[0]));
 for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
   if (x == null) { await p.waitForTimeout(800); await shot(n); continue; }
   await p.evaluate(([x, y, z, tx, ty, tz]) => {
     const r = window.__pw.renderer;
+    if (y < 0) { const g = window.__pw.world.ground(x, z); y = g - y; ty += g; }
     document.querySelectorAll('#hud').forEach((e) => { e.style.visibility = 'hidden'; });
     window.__pw.view = () => { r.camera.position.set(x, y, z); r.camera.lookAt(tx, ty, tz); r.camera.updateMatrixWorld(); };
     if (!r._wrapped) { r._wrapped = true; const orig = r.render.bind(r); r.render = (dt, vm) => { window.__pw.view && window.__pw.view(); orig(dt, false); }; }

@@ -1,5 +1,6 @@
-// Every sound is synthesised: no audio files to download. Most are made ready as the game loads (synth.js, in a worker)
-// and played from memory; the live versions below stand in for any that aren't there yet.
+// Every sound is synthesised, most made ready as the game loads (synth.js, in a worker) and played from memory, with
+// the live versions below standing in for any that aren't there yet. Some are then replaced by recorded takes
+// (sound-files.js), which come in a little later.
 // Mix: each sound -> (distance muffling) -> stereo pan -> effects bus -> master, with a little sent to a
 // generated reverb so the forest has some air. Ambience (wind, birds) and menu music have their own levels.
 let meterNode = null, muffleNode = null;
@@ -206,6 +207,9 @@ const SOUNDS = {
   },
   // Iron pauldrons and buckles clinking on a footfall.
   jingle(d, t, r) { tone(d, t, 0.09, 2900 * r, 2750 * r, 'sine', 0.07, 0.002); tone(d, t + 0.014, 0.06, 4150 * r, 4000 * r, 'sine', 0.045, 0.002); noise(d, t, 0.03, 6200, 5000, 4, 'bandpass', 0.05, 0.002); },
+  croak(d, t, r) { for (const k of [0, 0.1, 0.19]) { tone(d, t + k, 0.07, 230 * r, 170 * r, 'square', 0.035, 0.006); noise(d, t + k, 0.06, 820 * r, 560 * r, 6, 'bandpass', 0.14, 0.006); } },
+  quack(d, t, r) { for (const k of [0, 0.15]) { tone(d, t + k, 0.11, 360 * r, 250 * r, 'sawtooth', 0.09, 0.008); noise(d, t + k, 0.1, 1150 * r, 900 * r, 4, 'bandpass', 0.22, 0.008); } },
+  squeak(d, t, r) { for (let i = 0; i < 5; i++) { const k = t + i * 0.06 + Math.random() * 0.05; tone(d, k, 0.035, (3600 + Math.random() * 1400) * r, 2900 * r, 'sine', 0.07, 0.002); } },
   creak(d, t, r) { tone(d, t, 0.5, 70 * r, 95 * r, 'sawtooth', 0.1, 0.2); noise(d, t, 0.5, 400 * r, 700 * r, 6, 'bandpass', 0.14, 0.2); },
   whiz(d, t, r) { noise(d, t, 0.3, 1200 * r, 5000 * r, 5, 'bandpass', 1.0, 0.15); },
   // An arrow sliding up out of the quiver, and its nock clicking onto the string.
@@ -282,7 +286,7 @@ const STEADY = new Set(['ui', 'horn', 'heartbeat', 'contested', 'spawn', 'cheer'
 
 // ---------- the ready-made sounds ----------
 const bank = new Map(), lastTake = new Map();
-let maker = null, playing = 0;
+let maker = null, playing = 0, finished = false;
 // Start making them (on a phone, fewer takes of each).
 export function makeSounds() {
   if (maker || typeof Worker === 'undefined' || typeof AudioBuffer === 'undefined') return;
@@ -291,7 +295,7 @@ export function makeSounds() {
     maker = new Worker('/synth.js' + (build ? '?v=' + build.content : ''));
     maker.onmessage = (e) => {
       const { name, take, data, done } = e.data;
-      if (done) { maker.terminate(); return; }
+      if (done) { maker.terminate(); finished = true; return; }
       try { const b = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: SR }); b.copyToChannel(data, 0); if (!bank.has(name)) bank.set(name, []); bank.get(name)[take] = b; } catch {}
     };
     maker.onerror = () => {};
@@ -299,11 +303,18 @@ export function makeSounds() {
   } catch {}
 }
 export const made = () => bank.size;
+export const soundsMade = () => finished; // (every take of every sound)
 // Which to use while the proper one isn't made yet, or has no live version.
 const STAND_IN = { stepGrass: 'step', hitKnife: 'hit', hitPick: 'hit', tock: 'clang', ting: 'clang', chop: 'knock', knockHeavy: 'knock' };
 
+// For the sound lab (soundlab.html): play these buffers in place of a sound's own takes, look at the takes, reach the context.
+const override = new Map();
+export function setOverride(name, bufs) { if (bufs && bufs.length) override.set(name, bufs); else override.delete(name); }
+export const takesOf = (name) => bank.get(name) || [];
+export const audioContext = () => ctx;
+
 function take(name) {
-  const l = bank.get(name);
+  const l = override.get(name) || bank.get(name);
   if (!l) return null;
   let i = Math.floor(Math.random() * l.length);
   if (l.length > 1 && i === lastTake.get(name)) i = (i + 1) % l.length; // never the same one twice running

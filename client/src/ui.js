@@ -118,9 +118,19 @@ export class UI {
     if (s.map) {
       this.minimap ||= new Minimap($('#minimap'));
       $('#minimap').hidden = false;
-      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies }, performance.now());
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, pick: s.out ? s.spawnAt ?? -1 : null }, performance.now());
     }
     for (const t of [0, 1]) {
+      // Each ticket lost drops off the count, and the count flinches.
+      const was = this.cqLast?.[t];
+      if (was != null && v[t] < was && s.phase !== 'prep') {
+        const side = $(`.cq-side.t${t}`), n = $(`#cq-n${t}`), d = document.createElement('i');
+        d.className = 'cq-drop'; d.textContent = `−${was - v[t]}`;
+        d.style.left = `${n.offsetLeft + n.offsetWidth / 2 + (Math.random() - 0.5) * 14}px`;
+        side.appendChild(d); setTimeout(() => d.remove(), 1000);
+        n.classList.remove('hit'); void n.offsetWidth; n.classList.add('hit');
+      }
+      (this.cqLast ||= [null, null])[t] = v[t];
       set(`#cq-n${t}`, 'cqn' + t, v[t], (e, x) => { e.textContent = x; });
       set(`#cq-b${t}`, 'cqb' + t, Math.round((v[t] / start) * 200), (e, x) => { e.style.width = Math.min(100, x / 2) + '%'; });
     }

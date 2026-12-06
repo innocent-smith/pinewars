@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, shared } from '../art/toon.js';
-import { plantField, plantTexture, blade, stemLine, bushGeometry, pineGeometry, makeBanner } from '../art/world.js';
+import { plantField, plantTexture, blade, stemLine, bushGeometry, pineGeometry, rockGeometry, makeBanner } from '../art/world.js';
 import { Pen } from '../art/paint2d.js';
 import { TEAMS, MAT, INK, mixHex } from '../art/palette.js';
 import { emblem } from '../art/standee.js';
@@ -335,6 +335,60 @@ export function buildConquest(r, scene, map, worldMat) {
       }
       if (drops.length) scene.add(outlined(mergeGeometries(drops, false), toonMaterial({ vertexColors: true, wet: true }), 0.0018));
     }
+    // Glow-worms: pinpricks of blue-green light all over the cave roofs, each one slowly brightening and fading.
+    {
+      const pts = [], ph = [], RW = rng(77);
+      for (const cave of map.caves) {
+        const roofY = cave.floor + 3.35;
+        for (const id of cave.roofs) {
+          const p = map.pieces[id], n = 10 + Math.floor(RW() * 10);
+          for (let k = 0; k < n; k++) { pts.push(p.x + (RW() - 0.5) * p.sx * 1.05, roofY - 0.03 - RW() * 0.05, p.z + (RW() - 0.5) * p.sz * 1.05); ph.push(RW() * 6.28, 0.4 + RW() * 0.9); }
+        }
+      }
+      if (pts.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        g.setAttribute('ph', new THREE.Float32BufferAttribute(ph, 2));
+        const mat = new THREE.ShaderMaterial({
+          uniforms: { uT: { value: 0 }, uMap: { value: r.glowTex }, uScale: { value: 300 } },
+          vertexShader: `attribute vec2 ph; uniform float uT, uScale; varying float vA;
+            void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+              vA = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uT * ph.y + ph.x), 2.0);
+              gl_PointSize = clamp(0.24 * uScale / -mv.z, 2.0, 16.0); }`,
+          fragmentShader: `uniform sampler2D uMap; varying float vA;
+            void main() { float a = texture2D(uMap, gl_PointCoord).a * vA; if (a < 0.02) discard; gl_FragColor = vec4(vec3(0.35, 0.9, 1.0) * a * 1.3, a); }`,
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        const worms = new THREE.Points(g, mat);
+        worms.frustumCulled = false;
+        scene.add(worms); out.worms = worms;
+      }
+    }
+    // Scree: loose stones fallen at the foot of the rock where it looks out on open ground.
+    {
+      const stones = [], RS = rng(29);
+      for (const cave of map.caves) {
+        const cells = new Set([...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }));
+        for (const id of cave.cells) {
+          const p = map.pieces[id];
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (cells.has(`${Math.round(p.x + dx * p.sx)},${Math.round(p.z + dz * p.sz)}`)) continue;
+            for (let k = 0; k < 3; k++) {
+              if (RS() < 0.35) continue;
+              const along = (RS() - 0.5) * p.sx, out1 = p.sx / 2 + 0.25 + RS() * 0.35;
+              const x = p.x + dx * out1 + (dz ? along : 0), z = p.z + dz * out1 + (dx ? along : 0);
+              stones.push([x, groundHeight(x, z) - 0.05, z, 0.16 + RS() * RS() * 0.3, RS() * 6]);
+            }
+          }
+        }
+      }
+      if (stones.length) {
+        const im = outlinedInstanced(rockGeometry(17, 0), toonMaterial({ vertexColors: true, wet: true }), stones.length, 0.003);
+        stones.forEach(([x, y, z, sc, a], i) => im.mesh.setMatrixAt(i, trs(x, y, z, 0, a, 0, sc)));
+        im.mesh.instanceMatrix.needsUpdate = true;
+        scene.add(im.mesh, im.line);
+      }
+    }
     // Roots and ivy hanging from the rock over each cave mouth (no ink: a line round a thin strand is a black stick).
     {
       const strands = [], RR = rng(41);
@@ -558,7 +612,59 @@ export function buildConquest(r, scene, map, worldMat) {
     const axLen = Math.abs(m.wall - m.z);
     const axle = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, axLen, 8), '#5d3f27', trs(m.x, m.y, (m.z + m.wall) / 2, Math.PI / 2, 0, 0)), worldMat, 0.002);
     scene.add(grp, axle);
-    out.wheels.push({ grp, m, splashT: 0 });
+    const W = { grp, m, splashT: 0 };
+    out.wheels.push(W);
+    // Inside the house: a plank floor, the pit wheel turning in its slot on the same axle, and the millstones on
+    // their frame under the grain hopper; sacks in the corner and a lantern from the roof. (In the house's own terms:
+    // lx along the river wall, lz in from it.)
+    {
+      const s2 = m.s, P = (lx, lz) => [m.x + s2 * lx, m.wall + s2 * lz], by = m.base, inside = [];
+      // Planks running in from the wall, one cut short round the pit wheel's slot.
+      for (let i = 0; i < 19; i++) {
+        const lx = -2.75 + i * 0.305, slot = Math.abs(lx) < 0.25, lz0 = slot ? 1.15 : 0.12, len = 4.78 - lz0, [x, z] = P(lx, lz0 + len / 2);
+        inside.push(painted(new THREE.BoxGeometry(0.29, 0.04, len), ['#8a6440', '#7d5a3a', '#94704a'][i % 3], trs(x, by + 0.02, z)));
+      }
+      // The frame (legs and top) and the two stones; the hopper above on its posts.
+      const [fx, fz] = P(1.6, 1.0);
+      for (const [ox, oz] of [[-0.7, -0.6], [0.7, -0.6], [-0.7, 0.6], [0.7, 0.6]]) inside.push(painted(new THREE.BoxGeometry(0.14, 0.8, 0.14), '#6d4a2c', trs(fx + ox, by + 0.4, fz + oz)));
+      inside.push(painted(new THREE.BoxGeometry(1.7, 0.12, 1.45), '#7a5232', trs(fx, by + 0.86, fz)));
+      inside.push(faceTint(new THREE.CylinderGeometry(0.62, 0.64, 0.16, 16).applyMatrix4(trs(fx, by + 1.0, fz)), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#aaa290', '#c2baa5', N(x * 5, z * 5)) : '#8f8875')));
+      for (const [ox, oz] of [[-0.55, -0.5], [0.55, -0.5], [-0.55, 0.5], [0.55, 0.5]]) inside.push(painted(new THREE.BoxGeometry(0.08, 1.1, 0.08), '#6d4a2c', trs(fx + ox, by + 1.45, fz + oz)));
+      const hop = new THREE.CylinderGeometry(0.48, 0.12, 0.5, 4, 1, true); hop.rotateY(Math.PI / 4);
+      inside.push(painted(hop, '#8a6440', trs(fx, by + 1.75, fz)));
+      // Sacks of grain and flour in the far corner.
+      for (const [lx, lz, h, tilt] of [[-2.3, 0.55, 0.6, 0.05], [-1.75, 0.5, 0.52, -0.15], [-2.3, 1.15, 0.48, 0.25], [-2.35, 4.3, 0.55, -0.1]]) {
+        const g = new THREE.SphereGeometry(0.28, 9, 7), pp = g.getAttribute('position');
+        for (let i = 0; i < pp.count; i++) { const y = pp.getY(i); pp.setY(i, y > 0 ? y * 1.35 : y * 0.7); pp.setX(i, pp.getX(i) * (1 - Math.max(0, y) * 0.5)); pp.setZ(i, pp.getZ(i) * (1 - Math.max(0, y) * 0.5)); }
+        g.computeVertexNormals();
+        const [x, z] = P(lx, lz);
+        inside.push(faceTint(g.applyMatrix4(trs(x, by + h * 0.42, z, tilt, lx * 3, 0)), (xx, yy) => mixHex('#e2d5b4', '#c9b98f', N(xx * 6, yy * 6))));
+      }
+      // A broom by the door, and a lantern hung from the ridge.
+      { const [x, z] = P(2.5, 4.55); inside.push(painted(new THREE.CylinderGeometry(0.025, 0.025, 1.3, 5), '#8a6440', trs(x, by + 0.75, z, 0.18 * s2, 0, 0.1))); inside.push(painted(new THREE.ConeGeometry(0.13, 0.32, 6), '#c9a85a', trs(x, by + 0.12, z - 0.12 * s2))); }
+      const [lx0, lz0] = P(0.4, 2.6);
+      inside.push(painted(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 4), '#3a2e26', trs(lx0, by + 2.25, lz0)));
+      inside.push(painted(new THREE.CylinderGeometry(0.1, 0.12, 0.22, 6), '#4a3c30', trs(lx0, by + 1.87, lz0)));
+      scene.add(outlined(mergeGeometries(inside.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+      const lamp = new THREE.Group(), flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false })), glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      flame.scale.setScalar(0.22); glow.scale.setScalar(2.6); lamp.add(flame, glow); lamp.position.set(lx0, by + 1.88, lz0);
+      lamp.userData = { flame, glow, ph: Math.random() * 6, always: true, lampY: 0, lampK: 0.6 };
+      scene.add(lamp); r.torches.push(lamp);
+      // The pit wheel: cogs round a spoked wheel, on the axle below the floor, its top half up through the slot.
+      const gp = [];
+      gp.push(painted(new THREE.TorusGeometry(0.72, 0.07, 5, 18), '#6d4a2c'));
+      for (let i = 0; i < 4; i++) gp.push(painted(new THREE.BoxGeometry(1.44, 0.08, 0.08), '#7a5232', trs(0, 0, 0, 0, 0, (i / 4) * Math.PI)));
+      for (let i = 0; i < 16; i++) { const a = (i / 16) * 6.283; gp.push(painted(new THREE.BoxGeometry(0.14, 0.1, 0.12), '#8a6440', trs(Math.cos(a) * 0.82, Math.sin(a) * 0.82, 0, 0, 0, a))); }
+      gp.push(painted(new THREE.CylinderGeometry(0.13, 0.13, 0.3, 8), '#5d3f27', trs(0, 0, 0, Math.PI / 2, 0, 0)));
+      const gear = new THREE.Group(); gear.add(outlined(mergeGeometries(gp.map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
+      const [gx, gz] = P(0, 0.55); gear.position.set(gx, m.y, gz);
+      // The upper stone turns (it's drawn apart from the frame for that).
+      const runner = outlined(faceTint(new THREE.CylinderGeometry(0.6, 0.6, 0.14, 16), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#b5ad99', '#cdc5af', N(x * 7 + 3, z * 7)) : '#948d7a')), worldMat, 0.002);
+      const eye = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), '#5f584c'), worldMat, 0.0015);
+      const rg = new THREE.Group(); rg.add(runner, eye); rg.position.set(fx, by + 1.16, fz);
+      scene.add(gear, rg);
+      W.gear = gear; W.runner = rg;
+    }
     // By the door on the yard side: a spare millstone leaning on the wall, and sacks of flour.
     {
       const s2 = m.s, door = m.wall + s2 * 5.25, by = m.base, dress = [];
@@ -645,6 +751,24 @@ export function buildConquest(r, scene, map, worldMat) {
       blooms.forEach(([x, z, s], i) => fl.mesh.setMatrixAt(i, trs(x + s * 0.2, L + 0.03, z, 0, i, 0, 1.2)));
       fl.mesh.instanceMatrix.needsUpdate = true; scene.add(fl.mesh, fl.line);
     }
+    // Frogs sitting on some of the pads: in with a plop if anyone comes near, back up a while later.
+    const P = (g, c, m) => (g = painted(g, c, m), g.index ? g.toNonIndexed() : g);
+    const frogGeo = mergeGeometries([
+      P(new THREE.SphereGeometry(0.1, 8, 6), '#8cb648', trs(0, 0.06, 0, -0.35, 0, 0, 0.95, 0.6, 1.15)),
+      P(new THREE.SphereGeometry(0.075, 7, 5), '#e8e09a', trs(0, 0.035, 0.03, 0, 0, 0, 1, 0.5, 1.1)),
+      ...[-1, 1].flatMap((sd) => [
+        P(new THREE.SphereGeometry(0.032, 6, 5), '#9cc455', trs(sd * 0.045, 0.12, 0.07)),
+        P(new THREE.SphereGeometry(0.016, 5, 4), '#2a2a1e', trs(sd * 0.05, 0.135, 0.09)),
+        P(new THREE.SphereGeometry(0.05, 6, 5), '#79a23e', trs(sd * 0.09, 0.03, -0.06, 0, 0, 0, 0.7, 0.55, 1.5)),
+      ]),
+    ]);
+    const frogPads = pads.filter((p, i) => !p[4] && i % 9 === 4).slice(0, 10);
+    out.frogs = frogPads.map(([x, z, sc, a], i) => {
+      const m = outlined(frogGeo, worldMat, 0.0016);
+      const yaw = a;
+      m.position.set(x, L + 0.025, z); m.rotation.y = yaw; m.scale.setScalar(1.6); scene.add(m);
+      return { m, x, z, yaw, state: 'sit', t: 0, back: 0, ph: i };
+    });
   }
 
   // ---------------- life on the river ----------------
@@ -702,6 +826,60 @@ export function buildConquest(r, scene, map, worldMat) {
       gr.scale.setScalar(1.15); gr.visible = false;
       scene.add(gr);
       out.heron = { gr, body, neck, legs, wings, state: 'none', t: 0, x: 0, z: 0, y: 0, yaw: 0, from: null, to: null, peckAt: 2 };
+    }
+    // Bats roosting in the caves: a cloud of them bursts out past whoever first comes in after a quiet spell.
+    {
+      const sh = new THREE.Shape([[0, 0.02], [0.13, 0.05], [0.27, 0.07], [0.24, -0.01], [0.19, -0.035], [0.15, -0.005], [0.1, -0.05], [0.05, -0.02], [0, -0.04]].map(([x, y]) => new THREE.Vector2(x, y)));
+      const wingGeo = new THREE.ShapeGeometry(sh); wingGeo.rotateX(-Math.PI / 2);
+      const bodyGeo = mergeGeometries([new THREE.SphereGeometry(0.045, 6, 5).scale(0.8, 0.7, 1.5), new THREE.ConeGeometry(0.014, 0.04, 4).translate(-0.016, 0.04, 0.05), new THREE.ConeGeometry(0.014, 0.04, 4).translate(0.016, 0.04, 0.05)].map((q) => (q.index ? q.toNonIndexed() : q)));
+      const mat = new THREE.MeshBasicMaterial({ color: '#2c2329', side: THREE.DoubleSide, fog: true });
+      out.bats = [];
+      for (let i = 0; i < 16; i++) {
+        const g = new THREE.Group(), body = new THREE.Mesh(bodyGeo, mat), wl = new THREE.Mesh(wingGeo, mat), wr = new THREE.Mesh(wingGeo, mat);
+        wr.scale.x = -1; g.add(body, wl, wr); g.scale.setScalar(1.5); g.visible = false; scene.add(g);
+        out.bats.push({ g, wl, wr, curve: null, t: 0, dur: 1, ph: Math.random() * 6 });
+      }
+      // Each cave's mouths: where its roofed tunnels look out on the open, and which way is out.
+      for (const cave of map.caves) {
+        const C = map.pieces[cave.cells[0]].sx;
+        const solid = new Set([...cave.cells, ...cave.roofs].map((id) => { const p = map.pieces[id]; return `${Math.round(p.x)},${Math.round(p.z)}`; }));
+        cave.mouths = [];
+        for (const id of cave.roofs) {
+          const p = map.pieces[id];
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!solid.has(`${Math.round(p.x + dx * C)},${Math.round(p.z + dz * C)}`)) cave.mouths.push({ x: p.x + dx * C * 0.5, z: p.z + dz * C * 0.5, dx, dz });
+        }
+        cave.quiet = 25;
+      }
+    }
+    // A duck family: a drake, a duck and her ducklings paddling along under one bank. They dabble, bottoms up, now
+    // and then, and scatter across the stream, quacking, when anyone comes near.
+    {
+      const P = (g, c, m) => (g = painted(g, c, m), g.index ? g.toNonIndexed() : g);
+      const duckGeo = (body, head, small) => mergeGeometries([
+        P(new THREE.SphereGeometry(0.15, 9, 7), body, trs(0, 0.06, 0, 0, 0, 0, 1, 0.75, 1.6)),
+        P(new THREE.ConeGeometry(0.07, 0.14, 5), small ? body : '#3b3430', trs(0, 0.12, -0.25, -Math.PI / 2 - 0.55, 0, 0, 1, 1, 0.6)),
+        P(new THREE.SphereGeometry(0.085, 8, 6), head, trs(0, small ? 0.2 : 0.24, small ? 0.17 : 0.19)),
+        P(new THREE.BoxGeometry(0.07, 0.025, 0.1), small ? '#e0a33c' : '#e6b23a', trs(0, small ? 0.19 : 0.225, small ? 0.26 : 0.29)),
+        ...(small ? [] : [P(new THREE.CylinderGeometry(0.062, 0.072, 0.03, 8), head === '#2f6b3c' ? '#f4f1e6' : head, trs(0, 0.16, 0.16, 0.5, 0, 0))]),
+      ]);
+      const wingGeo = (c) => P(new THREE.SphereGeometry(0.1, 7, 5), c, trs(0.03, 0, -0.04, 0, 0, 0, 0.55, 0.35, 1.5));
+      const kinds = [['#8a6a4a', '#7a5a3e', 1, '#6e5238'], ['#9c8f80', '#2f6b3c', 1, '#7d7266'], ['#c9a64a', '#d8b85a', 0.55], ['#c9a64a', '#d8b85a', 0.55], ['#c9a64a', '#d8b85a', 0.55]];
+      const wake = (() => {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+        const x = cv.getContext('2d'); x.strokeStyle = 'rgba(255,255,255,0.85)'; x.lineCap = 'round';
+        for (const [w, a] of [[5, 1], [3, 0.6]]) { x.globalAlpha = a; x.lineWidth = w; x.beginPath(); x.moveTo(14, 124 - (w - 3) * 14); x.quadraticCurveTo(52, 40, 64, 6); x.quadraticCurveTo(76, 40, 114, 124 - (w - 3) * 14); x.stroke(); }
+        const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+      })();
+      out.ducks = kinds.map(([body, head, sc, wing], i) => {
+        const g = new THREE.Group(), bodyG = new THREE.Group();
+        bodyG.add(outlined(duckGeo(body, head, sc < 1), worldMat, 0.0018));
+        const wings = wing ? [-1, 1].map((sd) => { const w = new THREE.Group(); const m = outlined(wingGeo(wing), worldMat, 0.0015); m.position.x = sd * 0.03; w.add(m); w.position.set(sd * 0.12, 0.1, -0.02); w.scale.x = sd; bodyG.add(w); return w; }) : [];
+        const wk = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), new THREE.MeshBasicMaterial({ map: wake, transparent: true, depthWrite: false, opacity: 0.5, fog: true }));
+        wk.rotation.x = -Math.PI / 2; wk.position.set(0, 0.012, -0.45);
+        g.add(bodyG, wk); g.scale.setScalar(sc * 1.4); g.visible = false; scene.add(g);
+        return { g, bodyG, wings, wk, x: 0, z: 0, yaw: 0, sp: 0, ph: i * 1.7, dab: null, dabAt: 3 + i * 2 };
+      });
+      out.duck = { state: 'none', x: 0, v: 0, dir: 1, sd: 1, flee: 0, t: 0 };
     }
     // A ring of colour bursting out from a banner when it changes hands.
     out.pulses = [];
@@ -811,6 +989,156 @@ export function buildConquest(r, scene, map, worldMat) {
       H.gr.position.set(H.x, H.y, H.z); H.gr.rotation.y = H.yaw;
       H.body.rotation.x = H.state === 'fly' ? -0.25 : 0;
     }
+    // The ducks: the mother leads along the bank (in the river's own terms: along it, and across it), the rest follow.
+    {
+      const D = out.duck, ok = (x, v) => {
+        const z = R.zAt(x, v);
+        return groundHeight(x, z) < L - 0.12 && Math.abs(x) > 19 && Math.abs(x) < 92 && !map.bridges.some((b) => Math.abs(x - b.x) < b.w / 2 + 3.5) && !map.mills.some((m) => Math.abs(x - m.x) < 6 && Math.sign(m.z - R.zAt(m.x, 0)) === Math.sign(v));
+      };
+      const lead = out.ducks[0];
+      if (D.state === 'none' || Math.hypot(lead.x - c.x, lead.z - c.z) > 80) {
+        for (let k = 0; k < 20; k++) {
+          const x = c.x + (Math.random() - 0.5) * 80, sd = Math.random() < 0.5 ? -1 : 1, v = sd * (R.halfW(x) - 1.4);
+          if (!ok(x, v) || Math.hypot(x - c.x, R.zAt(x, v) - c.z) < 18) continue;
+          Object.assign(D, { state: 'paddle', x, v, sd, dir: Math.random() < 0.5 ? -1 : 1, flee: 0 });
+          out.ducks.forEach((d, i) => { d.x = x - D.dir * i * 0.55; d.z = R.zAt(d.x, v); d.yaw = D.dir > 0 ? Math.PI / 2 : -Math.PI / 2; d.g.visible = true; });
+          break;
+        }
+      }
+      if (D.state === 'paddle') {
+        // Anyone near, or a splash: off across the stream, away from them, quacking.
+        let near = Math.hypot(lead.x - c.x, lead.z - c.z), from = c;
+        for (const a of r.avatars.values()) if (a.group.visible) { const d = Math.hypot(a.group.position.x - lead.x, a.group.position.z - lead.z); if (d < near) { near = d; from = a.group.position; } }
+        if (near < 6.5 && D.flee <= 0) {
+          D.flee = 3.5; D.dir = Math.sign(lead.x - from.x) || D.dir;
+          play('quack', [lead.x, L, lead.z], 0.8); setTimeout(() => play('quack', [lead.x, L, lead.z], 0.6, 1.15), 260);
+          out.ducks[0].wingT = 0;
+        }
+        D.flee -= dt;
+        const fast = D.flee > 0, sp = fast ? 2.2 : 0.32;
+        let nx = D.x + D.dir * sp * dt, want = fast ? D.sd * (R.halfW(D.x) * 0.25) : D.sd * (R.halfW(D.x) - 1.4 + Math.sin(t * 0.13) * 0.5);
+        if (!ok(nx + D.dir * 2, D.v)) { D.dir = -D.dir; nx = D.x; }
+        D.v += (want - D.v) * Math.min(1, dt * (fast ? 0.9 : 0.3));
+        if (!fast && D.flee < -20 && Math.random() < dt * 0.02) D.dir = -D.dir;
+        D.x = nx; D.t += dt;
+        // (Once calm again, the far bank is home now.)
+        if (fast && D.flee < 0.1) D.sd = Math.sign(D.v) || D.sd;
+        out.ducks.forEach((d, i) => {
+          let tx, tz;
+          if (i === 0) { tx = D.x; tz = R.zAt(D.x, D.v); }
+          else { const a = out.ducks[i - 1]; tx = a.x - Math.sin(a.yaw) * 0.55 * (i > 1 ? 0.8 : 1); tz = a.z - Math.cos(a.yaw) * 0.55 * (i > 1 ? 0.8 : 1); }
+          const dx = tx - d.x, dz = tz - d.z, dist = Math.hypot(dx, dz);
+          if (i === 0 || dist > 0.05) {
+            const k = i === 0 ? 1 : Math.min(1, dt * (fast ? 6 : 2.5));
+            d.x += dx * k; d.z += dz * k;
+            if (dist > 0.01) { const y = Math.atan2(dx, dz); let dy = y - d.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); d.yaw += dy * Math.min(1, dt * 5); }
+          }
+          d.sp = i === 0 ? sp : dist * (fast ? 6 : 2.5);
+          // Bottoms up now and then, when calm.
+          if (!fast && d.wings.length && (d.dabAt -= dt) <= 0) { d.dabAt = 5 + Math.random() * 9; d.dab = 0; }
+          let tip = 0;
+          if (d.dab != null) { d.dab += dt; tip = Math.sin(Math.min(1, d.dab / 1.6) * Math.PI); if (d.dab > 1.6) d.dab = null; }
+          d.g.visible = Math.hypot(d.x - c.x, d.z - c.z) < 50;
+          d.g.position.set(d.x, L - 0.03 + Math.sin(t * 2.2 + d.ph) * 0.012, d.z);
+          d.g.rotation.y = d.yaw;
+          d.bodyG.rotation.x = tip * 1.25 + (fast ? -0.12 : 0);
+          d.bodyG.position.y = tip * 0.05;
+          d.wk.material.opacity = Math.min(0.55, 0.12 + d.sp * 0.3);
+          d.wk.scale.set(1 + d.sp * 0.25, 1 + d.sp * 0.4, 1);
+          // The mother flaps, pattering over the water, as they flee.
+          if (d.wings.length) { const f = fast && i === 0 ? Math.sin(t * 22) * 0.9 : 0; d.wings[0].rotation.z = f; d.wings[1].rotation.z = -f; }
+        });
+        if (fast && (D.splT = (D.splT || 0) - dt) <= 0) { D.splT = 0.09; r.fx.puff(lead.x, L + 0.05, lead.z, { size: 0.1, grow: 1.6, life: 0.35, vy: 0.6, drag: 3 }); }
+      }
+    }
+    // The frogs.
+    if (out.frogs) {
+      for (const f of out.frogs) {
+        f.t += dt;
+        if (f.state === 'sit') {
+          // (Too small to see from far off: not drawn at all.)
+          f.m.visible = Math.abs(f.x - c.x) < 40 && Math.abs(f.z - c.z) < 40;
+          if (!f.m.visible) continue;
+          let near = Math.hypot(f.x - c.x, f.z - c.z);
+          for (const a of r.avatars.values()) if (a.group.visible) near = Math.min(near, Math.hypot(a.group.position.x - f.x, a.group.position.z - f.z));
+          // (A throat that puffs now and then.)
+          f.m.scale.y = 1.6 * (1 + Math.max(0, Math.sin(f.t * 1.7 + f.ph * 2)) ** 8 * 0.18);
+          if (near < 4.2) {
+            // Toward the deeper water.
+            const v = R.riverV(f.x, f.z), dir = -Math.sign(v) || 1;
+            f.to = { x: f.x + (Math.random() - 0.5) * 0.6, z: R.zAt(f.x, v + dir * (0.9 + Math.random() * 0.5)) };
+            f.yaw = Math.atan2(f.to.x - f.x, f.to.z - f.z); f.m.rotation.y = f.yaw;
+            f.state = 'jump'; f.t = 0;
+          }
+        } else if (f.state === 'jump') {
+          const u = Math.min(1, f.t / 0.42);
+          f.m.position.set(f.x + (f.to.x - f.x) * u, L + 0.025 + Math.sin(u * Math.PI) * 0.45, f.z + (f.to.z - f.z) * u);
+          f.m.rotation.x = -0.6 + u * 1.4; f.m.scale.set(1.6, 1.6, 1.6 * (1 + 0.6 * Math.sin(u * Math.PI)));
+          if (u >= 1) {
+            f.state = 'gone'; f.back = 20 + Math.random() * 25; f.m.visible = false;
+            r.fx.puff(f.to.x, L + 0.06, f.to.z, { size: 0.12, grow: 2, life: 0.4, vy: 0.7, drag: 3 });
+            play('plop', [f.to.x, L, f.to.z], 0.55, 0.85 + Math.random() * 0.3);
+          }
+        } else if ((f.back -= dt) <= 0 && Math.hypot(f.x - c.x, f.z - c.z) > 12) {
+          f.state = 'sit'; f.m.visible = true; f.m.position.set(f.x, L + 0.025, f.z); f.m.rotation.x = 0; f.m.scale.setScalar(1.6);
+        }
+      }
+      // Toward evening (or in the rain) they sing from the shallows.
+      if ((r.tod > 0.6 || r.weather === 'drizzle') && (out.croakT = (out.croakT ?? 3) - dt) <= 0) {
+        out.croakT = 1.2 + Math.random() * 4;
+        const edge = Math.abs(R.riverV(c.x, c.z)) - R.halfW(c.x);
+        if (edge < 25) {
+          const x = c.x + (Math.random() - 0.5) * 40, sd = Math.random() < 0.5 ? -1 : 1, z = R.zAt(x, sd * (R.halfW(x) + 0.3));
+          play('croak', [x, L + 0.1, z], 0.5 + Math.random() * 0.3, 0.85 + Math.random() * 0.35);
+        }
+      }
+    }
+    // The bats: is anyone in a cave that's been quiet a while? Then out they come, past them.
+    if ((out.batT = (out.batT || 0) - dt) <= 0) {
+      out.batT = 0.25;
+      for (const cave of map.caves) {
+        let who = null;
+        const inside = (x, y, z) => Math.abs(x - cave.x) < 14 && Math.abs(z - cave.z) < 10 && out.caveAt(x, z, y) > 0.6;
+        if (inside(c.x, c.y, c.z)) who = c;
+        for (const a of r.avatars.values()) if (!who && a.group.visible && inside(a.group.position.x, a.group.position.y + 1, a.group.position.z)) who = a.group.position;
+        if (!who) { cave.quiet += 0.25; continue; }
+        if (cave.quiet > 40 && cave.mouths.length && !out.bats.some((b) => b.curve)) {
+          // Out through the mouth nearest to them, from roosts all over the roof.
+          let m = cave.mouths[0];
+          for (const q of cave.mouths) if (Math.hypot(q.x - who.x, q.z - who.z) < Math.hypot(m.x - who.x, m.z - who.z)) m = q;
+          const roofY = cave.floor + 3.35, V = (x, y, z) => new THREE.Vector3(x, y, z);
+          out.bats.forEach((b, i) => {
+            const side = (Math.random() - 0.5) * 2;
+            b.curve = new THREE.CatmullRomCurve3([
+              V(cave.x + (Math.random() - 0.5) * 8, roofY - 0.15, cave.z + (Math.random() - 0.5) * 4),
+              V((cave.x + m.x) / 2 + (Math.random() - 0.5) * 2, roofY - 0.5 - Math.random() * 0.8, (cave.z + m.z) / 2 + (Math.random() - 0.5) * 2),
+              V(m.x - m.dx * 0.8 + m.dz * side * 0.7, roofY - 0.7 - Math.random() * 0.7, m.z - m.dz * 0.8 + m.dx * side * 0.7),
+              V(m.x + m.dx * 6 + m.dz * side * 4, roofY + 1.5 + Math.random() * 2, m.z + m.dz * 6 + m.dx * side * 4),
+              V(m.x + m.dx * 26 + m.dz * side * 22, roofY + 14 + Math.random() * 8, m.z + m.dz * 26 + m.dx * side * 22),
+            ]);
+            b.t = -i * 0.05 - Math.random() * 0.4; b.dur = 4 + Math.random() * 1.5;
+          });
+          play('flutter', [m.x, roofY - 1, m.z], 0.9, 1.5); play('squeak', [m.x, roofY - 1, m.z], 0.7);
+          setTimeout(() => { play('flutter', [m.x + m.dx * 4, roofY, m.z + m.dz * 4], 0.7, 1.7); play('squeak', [m.x + m.dx * 3, roofY, m.z + m.dz * 3], 0.5, 1.1); }, 600);
+        }
+        cave.quiet = 0;
+      }
+    }
+    for (const b of out.bats) {
+      if (!b.curve) continue;
+      b.t += dt;
+      const u = b.t / b.dur;
+      if (u < 0) continue;
+      if (u >= 1) { b.curve = null; b.g.visible = false; continue; }
+      // (A moment to drop off the roof, then flat out.)
+      const e = u < 0.1 ? 5 * u * u : u - 0.05;
+      const p = b.curve.getPointAt(Math.min(1, e)), ahead = b.curve.getPointAt(Math.min(1, e + 0.02));
+      b.g.visible = true;
+      b.g.position.set(p.x + Math.sin(b.t * 9 + b.ph) * 0.12, p.y + Math.sin(b.t * 13 + b.ph) * 0.1, p.z + Math.cos(b.t * 8 + b.ph) * 0.12);
+      b.g.lookAt(ahead.x, ahead.y, ahead.z);
+      const f = Math.sin(b.t * 34 + b.ph) * 1.0;
+      b.wl.rotation.z = f; b.wr.rotation.z = -f;
+    }
     // A wooden bridge creaks underfoot now and then.
     if ((out.creakT = (out.creakT || 2) - dt) <= 0) {
       out.creakT = 2.5 + Math.random() * 4;
@@ -853,6 +1181,7 @@ export function buildConquest(r, scene, map, worldMat) {
     out.water.material.uniforms.uTime.value = t;
     for (const w of out.wheels) {
       w.grp.rotation.z -= dt * 0.55;
+      if (w.gear) { w.gear.rotation.z = w.grp.rotation.z; w.runner.rotation.y += dt * 1.4; }
       // Water thrown off the paddles.
       const c = r.camera.position, d = Math.hypot(c.x - w.m.x, c.z - w.m.z);
       if (d < 45 && (w.splashT -= dt) <= 0) {
@@ -880,6 +1209,7 @@ export function buildConquest(r, scene, map, worldMat) {
       p.needsUpdate = true;
     }
     if (out.glowMat) out.glowMat.opacity = 0.42 + Math.sin(t * 1.3) * 0.1;
+    if (out.worms) { const u = out.worms.material.uniforms; u.uT.value = t; u.uScale.value = r.renderer.domElement.height * 0.5; }
     for (const F of out.flags) {
       if (F.k > 0 && !F.cont) F.ring.rotation.z += dt * 0.25;
       F.arc.material.opacity = F.cont ? 0.4 + 0.35 * Math.abs(Math.sin(t * 7)) : 0.7;

@@ -270,6 +270,8 @@ export function buildBrackenford(KINDS) {
     mills.push({ x: mx, z: wz, y: WATER + 0.9, r: 2.3, wall: zWall, s, base });
     // (Nobody walks through the wheel.)
     add('abut', mx, WATER - 1.5, wz, 4.8, 4.9, 0.9, fixed);
+    // Inside: the pit wheel and the millstones on their frame, against the river wall (drawn with the scenery).
+    add('abut', mx + s * 0.95, base - 0.1, zWall + s * 0.97, 2.9, 2.0, 1.55, fixed);
     // A lean-to shed and a log palisade with gaps, round the yard. The palisade can be mended.
     const yx = -33 * s, yz = 15.5 * s, yb = gy(yx, yz);
     hut(yx + 4.5 * s - (s > 0 ? 0 : 4), yz - 6.5 * s - (s > 0 ? 0 : 3), 4, 3, s > 0 ? 's' : 'n', gy(yx + 6.5 * s, yz - 5 * s), 2.2);

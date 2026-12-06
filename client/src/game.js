@@ -1,5 +1,6 @@
 // The match as seen from one player: predicts your own movement, interpolates everyone else,
 // and turns server events into sounds, effects and HUD feedback.
+import * as THREE from 'three';
 import { World } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
@@ -51,6 +52,9 @@ export class ClientGame {
     this.active = false;
     this.lastHurt = 0;
     this.newStat();
+    // Any key or click cuts the opening fly-over short.
+    const skip = () => { if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t; };
+    addEventListener('keydown', skip); addEventListener('mousedown', skip); addEventListener('touchstart', skip, { passive: true });
   }
 
   // A move as the server will run it. Attackers are held at their camp until the battle starts; a move made
@@ -87,6 +91,10 @@ export class ClientGame {
   init(msg) {
     this.mode = msg.mode || 'siege';
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
+    this.endCamOff();
+    // A Conquest battle just mustering: the view glides in over the valley while everyone gets ready.
+    this.introCam = this.mode === 'conquest' && msg.phase === 'prep' && this.motion !== 0 ? { t: -0.3, dur: 7.6 } : null;
+    if (this.introCam) { document.body.classList.add('endcam'); this.hud.banner('Brackenford', 'Five banners and three bridges. Hold more banners than they do.', 5200); }
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
@@ -112,7 +120,12 @@ export class ClientGame {
     this.active = true;
   }
 
-  stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
+  endCamOff() {
+    const E = this.endCam;
+    if (E?.fog) { this.r.scene.fog.near = E.fog[0]; this.r.scene.fog.far = E.fog[1]; }
+    this.endCam = null; document.body.classList.remove('endcam');
+  }
+  stop() { this.active = false; this.speedLines(0); setMuffle(false); setRush(0); document.body.classList.remove('ko', 'down'); this.endCamOff(); this.fallen = []; this.tp = 0; this.r.fallenMarks([]); for (const id of [...this.r.avatars.keys()]) this.r.dropAvatar(id); }
 
   // ---------- network in ----------
   onSnapshot(s) {
@@ -164,7 +177,8 @@ export class ClientGame {
       this.r.setViewmodel(me.species, this.myTeam());
       this.hud.spawned(me.species, this.myTeam());
       // The first Conquest battle on this device: a word on how it works.
-      if (this.mode === 'conquest') { let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {} if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it. Hold more banners than they do to drain their tickets. Knocked out, pick where to come back.', 7000), 6500); }
+      // (Joining a battle already under way, there's no opening title to wait for.)
+      if (this.mode === 'conquest' && this.g?.[2] === 'live') this.cqTip(1500);
       play('spawn', null, 0.7);
       return;
     }
@@ -267,10 +281,10 @@ export class ClientGame {
     const was = this.stride;
     if (on) this.stride += (Math.PI * Math.min(hs, top * 1.6) * dt) / STEP_LEN[sp];
     if (on && Math.floor(was / Math.PI) !== Math.floor(this.stride / Math.PI)) {
-      const sf = STEP_FEEL[sp] || STEP_FEEL.wolf;
-      play(this.r.stepSound(p.x, p.y, p.z), null, 0.5 * sf[0], sf[1] * (0.95 + Math.random() * 0.1));
+      const sf = STEP_FEEL[sp] || STEP_FEEL.wolf, heard = !(p.chargeT > 0); // (a charge's sound has its own feet)
+      if (heard) play(this.r.stepSound(p.x, p.y, p.z), null, 0.5 * sf[0], sf[1] * (0.95 + Math.random() * 0.1));
       this.printSide = -(this.printSide || 1); this.r.stepPrint(p.x, p.y, p.z, this.yaw, this.printSide, sp);
-      if ((sp === 'wolf' || sp === 'badger') && Math.random() < 0.5) play('jingle', null, 0.2, 0.92 + Math.random() * 0.16);
+      if (heard && (sp === 'wolf' || sp === 'badger') && Math.random() < 0.5) play('jingle', null, 0.2, 0.92 + Math.random() * 0.16);
     }
     // Starting, stopping and strafing: what you carry is a moment behind.
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), vf = -p.vx * sy - p.vz * cy, vs = p.vx * cy - p.vz * sy, k = Math.min(1, dt * 7);
@@ -494,7 +508,8 @@ export class ClientGame {
         const [, id, ab] = e;
         const pos = this.posOf(id);
         if (!pos) break;
-        if (ab !== 'howl') voice(this.speciesOf(id), 'cry', id === me ? null : pos, id);
+        // A call as the skill goes off: the battle cry, but a fox throws its smoke bomb with an effort's grunt.
+        if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' ? 'attack' : 'cry', id === me ? null : pos, id);
         this.r.abilityAvatar(id, ab);
         if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
         if (ab === 'dash' && id !== me) play('dash', pos);
@@ -522,8 +537,9 @@ export class ClientGame {
       case 'thud': fx.puff(e[1] / 100, e[2] / 100, e[3] / 100, { size: 0.3, grow: 0.9, life: 0.5 }); play('knock', [e[1] / 100, e[2] / 100, e[3] / 100], 0.5); break;
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {
+        if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t;
         play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
-        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); break; }
+        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
       } break;
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
@@ -533,6 +549,9 @@ export class ClientGame {
           this.hud.cqOver(w, this);
           play(w === -1 ? 'cheer' : w === mine ? 'cheer' : 'lose', null, 0.9);
           if (w >= 0) { this.r.cheer = { team: w, at: this.r.t }; this.roar((a) => a.team === w, 0.15, 2.4); }
+          // The winners' banners burst with leaves, and after a moment the view rises to take in the valley.
+          if (w >= 0) this.world.map.flags.forEach((m, i) => { if (this.cqv?.[2 + i * 4] === w) setTimeout(() => fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 45), 300 + i * 260); });
+          this.endCam = { at: performance.now() + 2600 };
           break;
         }
         this.hud.roundOver(e[1], e[2], this);
@@ -549,6 +568,12 @@ export class ClientGame {
   }
 
   // A banner changing hands: taken by a side (own 0 or 1), or pulled back to nobody's (-1).
+  // The first Conquest battle on this device: a word on how it works, once the opening title has gone.
+  cqTip(ms) {
+    let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {}
+    if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it: more of you take it faster. Knocked out, pick where to come back.', 7000), ms);
+  }
+
   flagEvent(i, own, was) {
     const m = this.world.map.flags && this.world.map.flags[i];
     if (!m) return;
@@ -709,7 +734,11 @@ export class ClientGame {
       if (ev.jumped) play(ev.jumped === 2 ? 'boing' : 'jump');
       if (ev.leapt) play('jump', null, 0.8, 0.8);
       // Knees: a push as you leave the ground, and they give as you land, the more the harder.
-      if (ev.landed) { play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
+      if (ev.landed) {
+        const W = this.world.map.water, P = this.pred;
+        // (Into the shallows it's a splash.)
+        if (W && groundHeight(P.x, P.z) < W.level + 0.02 && P.y < W.level + 0.3) { play('splash', null, Math.min(0.8, 0.3 - wasVy * 0.04), 1.4); for (let i = 0; i < 6; i++) { const ang = (i / 6) * 6.28; fx.puff(P.x + Math.cos(ang) * 0.35, W.level + 0.08, P.z + Math.sin(ang) * 0.35, { size: 0.18, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.9, vz: Math.sin(ang) * 0.9, drag: 2.5 }); } }
+        else play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
       if (ev.jumped || ev.leapt) this.dip.v += 0.45;
       if (ev.ability) this.r.viewmodel.gesture(ev.ability, this.r.t);
       if (ev.ability === 'howl') this.kickBy(0.03, 0, -2);
@@ -732,7 +761,7 @@ export class ClientGame {
     this.drawOthers();
     this.placeCamera(dt);
     this.updateHud();
-    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25;
+    const showVm = !!this.pred && !this.pred.down && this.tp < 0.25 && !this.endCam?.from && !this.introCam;
     if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
     if (this.pred) {
       this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
@@ -878,6 +907,51 @@ export class ClientGame {
       cam.lookAt(this.deathLook.x, this.deathLook.y, this.deathLook.z);
       setListener(cam.position.x, cam.position.y, cam.position.z, d.yaw);
     }
+    // A Conquest battle over: the view lifts off your shoulders and turns slowly over the valley until the results.
+    const E = this.endCam;
+    if (E && performance.now() > E.at) {
+      const t = (performance.now() - E.at) / 1000;
+      if (!E.from) {
+        E.from = cam.position.clone();
+        const f = cam.getWorldDirection(cam.position.clone());
+        E.look = E.from.clone().addScaledVector(f, 8); E.a0 = Math.atan2(E.from.x, E.from.z); E.fov = cam.fov;
+        const F = this.r.scene.fog; E.fog = [F.near, F.far];
+        document.body.classList.add('endcam');
+      }
+      const u0 = Math.min(1, t / 5), u = u0 * u0 * (3 - 2 * u0), a = E.a0 + t * 0.045, R = 54, H = 25;
+      // (Thinner haze from up here, so the far bank isn't lost.)
+      this.r.scene.fog.near = E.fog[0] + 25 * u; this.r.scene.fog.far = E.fog[1] + 45 * u;
+      cam.position.set(lerp(E.from.x, Math.sin(a) * R, u), lerp(E.from.y, H, u), lerp(E.from.z, Math.cos(a) * R, u));
+      cam.up.set(0, 1, 0);
+      cam.lookAt(lerp(E.look.x, 0, u), lerp(E.look.y, -3, u), lerp(E.look.z, 0, u));
+      cam.fov = lerp(E.fov, 58, u); cam.updateProjectionMatrix();
+      setListener(cam.position.x, cam.position.y, cam.position.z, a);
+    }
+    // The opening fly-over: in from upstream, high over the river, past the mill, down behind your camp and into
+    // your own eyes. (Laid out for the south camp, and turned round for the north.)
+    const I = this.introCam;
+    // (Its clock runs by frames, not by the wall, so a stall as the scene first draws doesn't eat into it.)
+    if (I) I.t += Math.min(dt, 1 / 24);
+    if (I && I.t > 0) {
+      const t = I.t;
+      const end = I.skip != null ? Math.min(I.dur, Math.max(0, I.skip) + 0.8) : I.dur;
+      if (t >= end) { this.introCam = null; document.body.classList.remove('endcam'); }
+      else {
+        if (!I.path) {
+          const sg = this.myTeam() === 1 ? -1 : 1, V = (x, y, z) => new THREE.Vector3(x * sg, y, z * sg);
+          I.path = new THREE.CatmullRomCurve3([V(-78, 28, -22), V(-50, 20, 8), V(-16, 13, 32), V(6, 7, 74)]);
+          I.look = new THREE.CatmullRomCurve3([V(0, 0, 0), V(-22, 0, 2), V(0, 0, 10), V(0, 1, 30)]);
+        }
+        cam.updateMatrixWorld();
+        const me = cam.position.clone(), meLook = me.clone().addScaledVector(cam.getWorldDirection(new THREE.Vector3()), 10);
+        const u0 = Math.min(1, t / (I.dur - 1.4)), u = u0 * u0 * (3 - 2 * u0);
+        const k0 = Math.max(0, Math.min(1, (t - (end - 1.7)) / 1.7)), k = k0 * k0 * (3 - 2 * k0);
+        const p = I.path.getPointAt(u), l = I.look.getPointAt(u);
+        cam.position.set(lerp(p.x, me.x, k), lerp(p.y, me.y, k), lerp(p.z, me.z, k));
+        cam.lookAt(lerp(l.x, meLook.x, k), lerp(l.y, meLook.y, k), lerp(l.z, meLook.z, k));
+        if (k >= 0.999) document.body.classList.remove('endcam');
+      }
+    }
   }
 
   updateHud() {
@@ -1017,7 +1091,7 @@ export class ClientGame {
     }
     const meAt = this.pred ? { x: this.pred.x, z: this.pred.z, yaw: this.yaw } : this.deathAt ? { x: this.deathAt.x, z: this.deathAt.z, yaw: this.deathAt.yaw } : null;
     this.hud.update({
-      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt,
+      cq, zone, marks, flags: this.world.map.flags, tickets0: this.tickets0, spawnAt: this.spawnAt ?? -1, map: cq ? this.world.map : null, allies, me: meAt, out: !this.pred,
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,

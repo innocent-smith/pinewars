@@ -1,0 +1,8 @@
+# Only the recipes, notes and measuring helpers are tracked. Renders (render_N/, jingle_N/) and the project
+# files the scripts write (project.json, jingle.json) stay out: the scripts rebuild them.
+/*
+!/.gitignore
+!/*.py
+!/*.md
+!/measure/
+__pycache__/

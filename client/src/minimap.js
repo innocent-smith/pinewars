@@ -110,6 +110,16 @@ export class Minimap {
     // Friends.
     x.fillStyle = TEAMS[s.team].main; x.strokeStyle = INK; x.lineWidth = 1.2;
     for (const [ax, az] of s.allies || []) { const [u, w] = px(ax, az); x.beginPath(); x.arc(u, w, 3, 0, 7); x.fill(); x.stroke(); }
+    // Knocked out: where you've chosen to come back, ringed and beating.
+    if (s.pick != null) {
+      const f = s.pick >= 0 ? s.map.flags[s.pick] : s.map.pens?.[s.team];
+      if (f) {
+        const [u, w] = px(f.x, f.z), k = (now / 700) % 1;
+        x.beginPath(); x.arc(u, w, 13 + k * 10, 0, 7); x.strokeStyle = `rgba(251,241,216,${(1 - k) * 0.95})`; x.lineWidth = 3; x.stroke();
+        x.beginPath(); x.arc(u, w, 13, 0, 7); x.strokeStyle = '#fbf1d8'; x.lineWidth = 3; x.stroke();
+        x.beginPath(); x.arc(u, w, 13, 0, 7); x.strokeStyle = INK; x.lineWidth = 1.2; x.stroke();
+      }
+    }
     // You: an arrow the way you're facing.
     if (s.me) {
       const [u, w] = px(s.me.x, s.me.z);

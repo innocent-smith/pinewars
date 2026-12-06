@@ -178,6 +178,7 @@ export class Renderer {
       // (A stone bridge sounds like stone, not boards.)
       if (y > h + 0.3) return stoneDecks.some((b) => Math.abs(x - b.x) < b.w / 2 && z > b.z0 - 0.2 && z < b.z1 + 0.2) ? 'step' : 'stepWood';
       if (h < wl + 0.02) return 'stepWet'; // (wading in the shallows)
+      if (this.cq && this.cq.caveAt(x, z, y) > 0.5) return 'step'; // (bare rock and grit under the cave roofs)
       if (this.weather === 'drizzle') return 'stepWet';
       if (road(x, z) > 0.3) return 'step';
       const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
@@ -696,15 +697,26 @@ export class Renderer {
     // A footfall each time a foot comes down, for creatures close enough to hear.
     if (s.alive && !down && !s.air && (Math.floor(before / TAU) !== Math.floor(a.phase / TAU) || Math.floor(before / TAU + strideOff(a.sp)) !== Math.floor(a.phase / TAU + strideOff(a.sp))) && this.camera.position.distanceTo(a.group.position) < 16) {
       const st = STEP_FEEL[a.sp] || STEP_FEEL.wolf;
-      play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1));
+      if (!s.charging) play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1)); // (a charge's sound has its own feet)
       this.stepPrint(s.x, s.y, s.z, s.yaw, Math.floor(before / TAU) !== Math.floor(a.phase / TAU) ? 1 : -1, a.sp);
       if (going > 4.2 && this.weather !== 'drizzle') this.fx.dust(s.x - a.vx * 0.05, s.y, s.z - a.vz * 0.05, a.sp === 'badger' ? 0.3 : 0.2);
-      if ((a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
+      if (!s.charging && (a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
     }
     if (s.blocking && !a.wasBlocking && this.camera.position.distanceTo(a.group.position) < 12) play('guardUp', [s.x, s.y + 1, s.z], 0.8, a.sp === 'hare' ? 1.5 : a.sp === 'badger' ? 0.8 : 1);
     a.wasBlocking = s.blocking;
     // Landing: a squash and a little dust.
-    if (a.air && !s.air && s.alive && !down) { a.landAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('land', [s.x, s.y, s.z], 0.5 * (STEP_FEEL[a.sp] || [1])[0], (STEP_FEEL[a.sp] || [1, 1])[1]); this.fx.puff(s.x, s.y + 0.1, s.z, { size: 0.35, grow: 1.1, life: 0.45, vy: 0.3 }); }
+    if (a.air && !s.air && s.alive && !down) {
+      a.landAt = this.t;
+      const W = this.world.map.water, near = this.camera.position.distanceTo(a.group.position) < 16;
+      // Into the shallows: a splash, not dust.
+      if (W && groundHeight(s.x, s.z) < W.level + 0.02 && s.y < W.level + 0.3) {
+        if (near) play('splash', [s.x, W.level, s.z], 0.45, 1.5);
+        for (let i = 0; i < 5; i++) { const ang = (i / 5) * 6.28; this.fx.puff(s.x + Math.cos(ang) * 0.3, W.level + 0.08, s.z + Math.sin(ang) * 0.3, { size: 0.16, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.8, vz: Math.sin(ang) * 0.8, drag: 2.5 }); }
+      } else {
+        if (near) play('land', [s.x, s.y, s.z], 0.5 * (STEP_FEEL[a.sp] || [1])[0], (STEP_FEEL[a.sp] || [1, 1])[1]);
+        this.fx.puff(s.x, s.y + 0.1, s.z, { size: 0.35, grow: 1.1, life: 0.45, vy: 0.3 });
+      }
+    }
     a.air = s.air;
     if (a.prevDraw > 0 && s.draw === 0 && !s.kicking) a.relAt = this.t;
     a.prevDraw = s.draw;
@@ -1053,6 +1065,8 @@ export class Renderer {
         if (Math.abs(d.z - c.z) > 22) d.z = c.z + (Math.random() - 0.5) * 40;
         const tx = c.x - d.x, tz = c.z - d.z, near = Math.hypot(tx, tz);
         if (near < 1.3 || (this.covered && near < 3)) { this.rain.setMatrixAt(i, ZERO_M); return; }
+        // (None falling through a cave's roof.)
+        if (this.cq && this.cq.caveAt(d.x, d.z, d.y) > 0.25) { this.rain.setMatrixAt(i, ZERO_M); return; }
         const w = Math.min(1.5, 0.28 + near * 0.06), l = Math.min(1.15, 0.5 + near * 0.06);
         let rx = uy * tz, ry = -ux * tz, rz = -uy * tx; const rl = Math.hypot(rx, ry, rz) || 1; rx *= w / rl; ry *= w / rl; rz *= w / rl;
         e[0] = rx; e[1] = ry; e[2] = rz; e[4] = ux * l; e[5] = uy * l; e[6] = 0; e[8] = tx / near; e[9] = 0; e[10] = tz / near; e[12] = d.x; e[13] = d.y; e[14] = d.z;
