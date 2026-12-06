@@ -300,6 +300,13 @@ export class Renderer {
     this.pieces = new PieceRenderer(scene, world, quality === 'high');
     // A falling piece hitting the ground kicks up dust and thumps.
     this.pieces.onLand = (x, y, z, size) => {
+      // Into the river: a splash and a plunge, not dust.
+      const W = this.world.map.water;
+      if (W && groundHeight(x, z) < W.level - 0.1 && y < W.level + 0.3) {
+        for (let i = 0; i < 7; i++) { const ang = (i / 7) * 6.28; this.fx.puff(x + Math.cos(ang) * 0.4, W.level + 0.1, z + Math.sin(ang) * 0.4, { size: 0.22 * size, grow: 2, life: 0.6, vy: 1.8 + Math.random() * 1.2, vx: Math.cos(ang), vz: Math.sin(ang), drag: 2.2 }); }
+        play('splash', [x, W.level, z], 0.4 + size * 0.3, 0.9);
+        return;
+      }
       this.fx.puff(x, y + 0.2, z, { size: 0.45 * size, grow: 1.7 * size, life: 1, vy: 0.3, drag: 2.5 });
       this.fx.puff(x + (Math.random() - 0.5), y + 0.15, z + (Math.random() - 0.5), { size: 0.35 * size, grow: 1.3 * size, life: 0.8, vy: 0.15, drag: 2.5 });
       if (this.t - (this._thumpT ?? -1) > 0.08) { this._thumpT = this.t; play('thump', [x, y, z], 0.35 + size * 0.3); }

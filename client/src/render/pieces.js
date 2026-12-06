@@ -281,10 +281,13 @@ export class PieceRenderer {
     const j = (Math.random() - 0.5) * 0.9, c = Math.cos(j), s = Math.sin(j);
     [dx, dz] = [dx * c - dz * s, dx * s + dz * c];
     const shatter = SHATTER.has(p.k), topple = TOPPLE.has(p.k);
-    const drop = Math.max(0, p.y - groundHeightAt(p)), dropT = Math.sqrt((2 * drop) / 18);
+    // Over deep water (a bridge's rail or post), it falls in and floats off on the current instead.
+    const W = this.world.map?.water, R = this.world.map?.river, bed = groundHeightAt(p);
+    const float = W && R && !shatter && bed < W.level - 0.15 && p.y > W.level - 0.3 ? { v: R.riverV(p.x, p.z), flow: W.flow || -1, fx: 0, level: W.level } : null;
+    const drop = Math.max(0, p.y - (float ? W.level - 0.12 : bed)), dropT = Math.sqrt((2 * drop) / 18);
     this.falling.set(id, {
-      t: 0, dx, dz, shatter, topple,
-      life: shatter ? 0.2 : (topple ? 1.55 : 0.85) + Math.random() * 0.3 + dropT,
+      t: 0, dx, dz, shatter, topple, float,
+      life: shatter ? 0.2 : float ? 9 + Math.random() * 3 : (topple ? 1.55 : 0.85) + Math.random() * 0.3 + dropT,
       tipT: (topple ? 0.72 + Math.random() * 0.15 : 0.55) + dropT,
       tip: topple ? 1.35 + Math.random() * 0.2 : 0.35 + Math.random() * 0.6,
       drop, y: 0, vy: 0, spin: (Math.random() - 0.5) * 1.2, thud: false,
@@ -308,7 +311,7 @@ export class PieceRenderer {
       // ...and gives a little bounce when it hits the ground.
       const b = f.topple && f.t > f.tipT ? Math.sin(Math.min(1, (f.t - f.tipT) / 0.22) * Math.PI) * 0.07 : 0;
       const a = f.tip * u * u * (1 - b);
-      if (f.topple && u >= 1 && !f.thud) { f.thud = true; const L = p.sy * 0.85; this.onLand?.(p.x + f.dx * L, groundHeightAt(p), p.z + f.dz * L, Math.min(1.4, 0.4 + p.sy * 0.2)); }
+      if (f.topple && u >= 1 && !f.thud) { f.thud = true; const L = p.sy * 0.85; this.onLand?.(p.x + f.dx * L, f.float ? f.float.level : groundHeightAt(p), p.z + f.dz * L, Math.min(1.4, 0.4 + p.sy * 0.2)); }
       // Then it settles into the ground and is gone.
       const fade = f.shatter ? 0 : f.life - 0.28;
       const g = f.t > fade ? (f.t - fade) / (f.life - fade) : 0;
@@ -316,6 +319,15 @@ export class PieceRenderer {
       let sx = p.sx, sy = p.sy, sz = p.sz;
       if (p.k === 'roof' || p.k === 'thatch') { sx *= 1.15; sz *= 1.15; }
       if (f.shatter) { sx *= 1 + g * 0.4; sz *= 1 + g * 0.4; sy *= sc; } else { sx *= sc; sy *= sc; sz *= sc; }
+      if (f.float) {
+        // Down in the water it rides the current, bobbing and slowly turning, and sinks away at the last.
+        const F = f.float;
+        if (f.t > f.tipT * 0.8) { F.fx += F.flow * (0.6 + Math.min(1, (f.t - f.tipT) * 0.5) * 0.5) * dt; f.spin += dt * 0.15 * Math.sign(f.dx || 1); }
+        const x = p.x + F.fx, z = this.world.map.river.zAt(x, F.v), bob = f.t > f.tipT ? Math.sin(f.t * 2.4 + id) * 0.03 : 0;
+        mesh.setMatrixAt(i, trs(x, p.y + f.y + bob - g * 0.3, z, a * f.dz, f.spin * u, -a * f.dx, p.sx * (g > 0 ? sc : 1), p.sy * (g > 0 ? sc : 1), p.sz * (g > 0 ? sc : 1)));
+        mesh.instanceMatrix.needsUpdate = true;
+        continue;
+      }
       const slide = f.drop > 0.5 ? f.t * 0.9 : 0;
       mesh.setMatrixAt(i, trs(p.x + f.dx * slide, p.y + f.y - g * 0.3, p.z + f.dz * slide, a * f.dz, f.spin * u, -a * f.dx, sx, sy, sz));
       mesh.instanceMatrix.needsUpdate = true;
