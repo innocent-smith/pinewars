@@ -20,6 +20,7 @@ export const KINDS = {
   stakes: { hp: 130, mat: 'wood' },   // sharpened stake barricade
   logpile: { hp: 220, mat: 'wood' },
   stone: { hp: 600, mat: 'stone' },
+  sticks: { hp: 320, mat: 'wood' },   // a section of a beaver's barricade (see BAR in species.js)
 };
 
 export function buildMap() {

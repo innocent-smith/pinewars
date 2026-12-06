@@ -3,7 +3,7 @@
 // way; defenders hold posts inside the fort and engage whoever comes near. They know only what they could:
 // foes in front of them with nothing in between (noticed after a moment), where they last saw one, and which
 // way a blow came from.
-import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, swingDef } from '../shared/species.js';
+import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -91,6 +91,7 @@ export class Bot {
     if (this.startled(V, cmd, dt)) { /* turning to see who struck it */ }
     else if (this.helpUp(V, cmd, dt, atk)) { /* getting a friend up */ }
     else if (!atk && sp.weapon.kind === 'bow' && this.manWall(V, cmd, dt)) { /* up on the walkway */ }
+    else if (!atk && sp.ability.id === 'barricade' && this.plug(V, cmd, dt)) { /* barricading a breach */ }
     else if ((!atk || this.cqMender()) && this.mend(V, cmd, dt)) { /* busy mending the wall */ }
     else if (V) this.fight(V, cmd, dt, atk);
     else if (T) this.hunt(T, K, cmd, dt, atk);
@@ -505,7 +506,7 @@ export class Bot {
         const d = Math.hypot(p.x - st.x, p.z - st.z);
         if (d < bd) { bd = d; best = p; }
       }
-      const reach = (sp.weapon.range || 2) + 0.2;
+      const cross = sp.weapon.kind === 'crossbow', reach = cross ? 3.6 : (sp.weapon.range || 2) + 0.2;
       const px = Math.max(best.x - best.sx / 2, Math.min(st.x, best.x + best.sx / 2));
       const pz = Math.max(best.z - best.sz / 2, Math.min(st.z, best.z + best.sz / 2));
       const close = Math.hypot(px - st.x, pz - st.z);
@@ -515,6 +516,7 @@ export class Bot {
       else {
         this.smashing = true;
         if (sp.weapon.kind === 'melee' && off < 0.4) this.tap(cmd, st);
+        if (cross && off < 0.25) cmd.b |= BTN.attack; // a bundle at a time, as each is loaded
         // Archers find another way: sidle along and look again every second or two.
         if (sp.weapon.kind === 'bow') { cmd.mx = this.strafe; if (this.t >= this.rerouteAt) { this.rerouteAt = this.t + rnd(1.2, 2); this.repathT = 0; } }
       }
@@ -543,6 +545,7 @@ export class Bot {
     if (!atk && q.z > g.map.fort.z1 + 10) { this.target = null; return this.travel(this.goalFor(false), cmd, dt, false); }
 
     if (w.kind === 'bow') return this.fightBow(T, cmd, dt, d);
+    if (w.kind === 'crossbow') return this.fightCrossbow(T, cmd, dt, d, atk);
 
     const off = this.face(q.x, q.z, q.y + 0.9, dt, cmd);
     const range = w.range + q.r - 0.25;
@@ -618,6 +621,68 @@ export class Bot {
     if (st.uses > 0 && P.hp < sp.hp * 0.4 && d < 9) cmd.b |= BTN.ability;
     // Someone in its face: kick them off (a bot reacts, so not the instant they arrive).
     if (sp.kick && st.kickCd <= 0 && d < KICK.reach + q.r - 0.1 && this.angleTo(q.x, q.z) < 0.6 && Math.random() < dt * 2.2) cmd.b |= BTN.block;
+  }
+
+  // The beaver: in close, where the spray is deadly, sidestepping; it looses as soon as it's loaded and on target, and
+  // keeps back from a blade while it reloads. A barricade goes up between it and an archer drawing on it from afar, or
+  // when it's hurt with foes coming.
+  fightCrossbow(T, cmd, dt, d, atk) {
+    const P = this.P, st = P.st, sp = SPECIES[st.species], w = sp.weapon, q = T.st, tw = SPECIES[q.species].weapon;
+    let off = this.face(q.x, q.z, q.y + 0.85, dt, cmd);
+    if (d > 9) {
+      this.travel({ x: q.x, z: q.z }, cmd, dt, atk);
+      if (this.path && this.smashing) return;
+      off = this.face(q.x, q.z, q.y + 0.85, dt, cmd);
+    } else if (d > 4.5) { this.steer(q.x, q.z, cmd); cmd.mx = Math.max(-1, Math.min(1, cmd.mx + this.strafe * 0.35)); }
+    else { cmd.mx = this.strafe * 0.6; cmd.mz = d < 2.4 ? -0.6 : 0.15; }
+    if (st.nockT > 0 && d < 3.6 && tw.kind === 'melee') { cmd.mz = -0.9; cmd.mx = this.strafe * 0.5; }
+    // Read a swing coming and get the guard up for it, now and then.
+    const tWind = tw.kind === 'melee' ? swingDef(tw, q.combo).windup : 0;
+    if (sp.block && !st.guardOut && q.swing >= 0 && tw.kind === 'melee' && q.swing < tWind && d < tw.range + 1 && this.seenSwing !== q.swingN) {
+      this.seenSwing = q.swingN;
+      if (Math.random() < (st.nockT > 0 ? 0.6 : 0.3)) this.blockUntil = this.t + tWind + 0.12;
+    }
+    if (this.t < this.blockUntil && !st.guardOut) cmd.b |= BTN.block;
+    else if (st.nockT <= 0 && d < w.range * 0.75 && off < 0.1) cmd.b |= BTN.attack;
+    if (st.uses > 0 && ((tw.kind === 'bow' && d > 11 && q.draw > 0) || (P.hp < sp.hp * 0.45 && d > 4 && d < 10)) && Math.random() < dt * 1.5) cmd.b |= BTN.ability;
+  }
+
+  // A defending beaver near a hole in the wall (or the gate down) walls it up from inside: it stands back from the gap,
+  // faces out through it and puts a barricade across. Not with a foe right on it, and not where a barricade stands already.
+  plug(V, cmd, dt) {
+    const g = this.game, P = this.P, st = P.st, w = g.world, F = g.map.fort;
+    if (g.cq || !F || st.uses <= 0 || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 6)) { this.plugAt = null; return false; }
+    if (!this.plugAt || (this.plugT -= dt) <= 0) {
+      this.plugT = rnd(0.8, 1.4); this.plugAt = null;
+      let best = null, bd = 14;
+      for (const id of g.brokenSince) {
+        const p = w.pieces[id];
+        if (!p.wall || w.alive[id] || this.gaveUp.get('b' + id) > this.t) continue;
+        const d = Math.hypot(p.x - st.x, p.z - st.z);
+        if (d > bd) continue;
+        // Outward through the gap: away from the middle of the fort, square to the wall it's in.
+        const cx = (F.x0 + F.x1) / 2, cz = (F.z0 + F.z1) / 2, ox = p.x - cx, oz = p.z - cz;
+        const out = Math.abs(ox) / (F.x1 - F.x0) > Math.abs(oz) / (F.z1 - F.z0) ? [Math.sign(ox), 0] : [0, Math.sign(oz)];
+        // Already walled up?
+        let shut = false;
+        for (const u of w.barsUp()) for (const s of u.segs) if (s && Math.hypot(s[0] - p.x, s[2] - p.z) < 1.6) shut = true;
+        if (shut) continue;
+        best = { id, x: p.x - out[0] * (BAR.dist - 0.1), z: p.z - out[1] * (BAR.dist - 0.1), fx: p.x + out[0] * 4, fz: p.z + out[1] * 4 }; bd = d;
+      }
+      this.plugAt = best;
+    }
+    const A = this.plugAt;
+    if (!A) return false;
+    const d = Math.hypot(A.x - st.x, A.z - st.z);
+    if (d > 0.5) { if (d > 3) this.travel(A, cmd, dt, false); else { this.face(A.fx, A.fz, st.y + EYE_H, dt, cmd, 5); this.steer(A.x, A.z, cmd, 0.6); } return true; }
+    this.smashing = false; this.held = true;
+    const off = this.face(A.fx, A.fz, st.y + 1.2, dt, cmd, 5);
+    if (off < 0.06 && !(st.prevBtn & BTN.ability)) {
+      cmd.b |= BTN.ability;
+      // If there was no room for it there, leave that gap be for a while.
+      if (!w.barSpot({ ...st, yaw: cmd.yaw })) { this.gaveUp.set('b' + A.id, this.t + 12); this.plugAt = null; }
+    }
+    return true;
   }
 
   // ---- conquest ----
@@ -750,7 +815,7 @@ export class Bot {
 }
 
 export function pickSpecies(attacking) {
-  const pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole'];
+  const pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf', 'beaver'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole', 'beaver'];
   return pool[Math.floor(Math.random() * pool.length)];
 }
 

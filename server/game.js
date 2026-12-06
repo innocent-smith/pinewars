@@ -1,8 +1,8 @@
 // A match of Pine Wars. Siege: two rounds on Pinehold, sides swap between them. Conquest: one battle on Brackenford
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
-import { World, circleRect } from '../shared/physics.js';
-import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, lungeFor } from '../shared/species.js';
+import { World, circleRect, rayCyl } from '../shared/physics.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
@@ -55,6 +55,7 @@ export class Game {
     this.work = new Map();  // broken wall pieces being raised: id -> how far along (0..1)
     this.struck = new Map(); // piece id -> when it was last hit
     this.mended = new Set(); // pieces whose repair has moved on since the last snapshot
+    this.bars = new Array(BAR.pool).fill(null); // barricades standing: { owner, at }
   }
 
   attackers() { return this.cq ? -1 : this.round === 0 ? 0 : 1; }
@@ -192,7 +193,8 @@ export class Game {
     const sp = SPECIES[st.species];
     if (ev.strike) this.strike(P, ev.strike);
     if (ev.fire != null) this.fireArrow(P, ev.fire);
-    if (ev.ability) this.ability(P, ev.ability);
+    if (ev.shot) this.shoot(P);
+    if (ev.ability) this.ability(P, ev.ability, ev);
     if (ev.kick) this.kick(P);
     if (ev.jumped === 2) this.events.push(['dj', P.id]);
     if (st.build >= 0) this.mend(P, st.build, SIM_DT);
@@ -408,14 +410,48 @@ export class Game {
     const w = this.world;
     if (!w.alive[id] || w.pieces[id].fixed) return; // (rock and bridges can't be broken)
     w.hp[id] -= dmg;
+    // A barricade's sections share what it can take.
+    const bar = w.pieces[id].slot;
+    if (bar) for (const s of w.siblings(id)) if (w.alive[s]) w.hp[s] = w.hp[id];
     this.struck.set(id, this.time);
     if (P) P.stats.wreck += Math.min(dmg, w.hp[id] + dmg);
     if (w.hp[id] <= 0) {
       const gone = w.destroy(id);
-      this.brokenSince.push(...gone);
+      // (A barricade doesn't go back up: late joiners just don't hear of it.)
+      this.brokenSince.push(...gone.filter((g) => !w.pieces[g].slot));
+      if (bar) this.barGone(w.pieces[id].bar, gone);
       this.events.push(['pb', gone, r2(x), r2(y), r2(z), P ? P.id : 0]);
     } else this.events.push(['pd', id, Math.round(w.hp[id]), r2(x), r2(y), r2(z), P ? P.id : 0]);
   }
+
+  // ---- barricades ----
+  // A beaver's barricade going up where the sim found room (segs: per section { x, y, z, ry } or null). Each beaver keeps
+  // BAR.each; beyond that, or with the battle's whole pool in use, the oldest crumbles to make way.
+  buildBar(P, segs) {
+    const mine = [];
+    let free = -1, oldest = -1;
+    this.bars.forEach((b, i) => {
+      if (!b) { if (free < 0) free = i; return; }
+      if (b.owner === P.id) mine.push(i);
+      if (oldest < 0 || b.at < this.bars[oldest].at) oldest = i;
+    });
+    if (mine.length >= BAR.each) { const i = mine.reduce((a, c) => (this.bars[c].at < this.bars[a].at ? c : a)); this.crumble(i); if (free < 0) free = i; }
+    if (free < 0) { this.crumble(oldest); free = oldest; }
+    this.world.placeBar(free, segs);
+    const ids = this.world.barIds(free).filter((id) => this.world.alive[id]);
+    this.nav.barricade(ids);
+    this.bars[free] = { owner: P.id, at: this.time };
+    this.events.push(['bar', free, P.id, ...segs.map((s) => (s ? [r2(s.x), r2(s.y), r2(s.z), Math.round(s.ry * 1000)] : 0))]);
+  }
+  // Taken down to make way for a newer one: it falls apart where it stands.
+  crumble(b) {
+    const ids = this.world.barIds(b).filter((id) => this.world.alive[id]);
+    if (ids.length) { const p = this.world.pieces[ids[0]]; this.events.push(['pb', ids, r2(p.x), r2(p.y + 0.8), r2(p.z), 0, 1]); }
+    for (const id of ids) this.world.destroy(id);
+    this.barGone(b, ids);
+  }
+  barGone(b, ids) { this.nav.barricade(ids, true); this.bars[b] = null; }
+  barList() { return this.world.barsUp().map((u) => [u.b, Math.round(u.hp), ...u.segs.map((s) => (s ? [r2(s[0]), r2(s[1]), r2(s[2]), Math.round(s[3] * 1000)] : 0))]); }
 
   // ---- mending ----
   // A defender at work on a wall: a damaged piece is made good; a broken one is raised, once it's ready and
@@ -445,9 +481,10 @@ export class Game {
   }
 
   // ---- abilities ----
-  ability(P, id) {
+  ability(P, id, ev = {}) {
     const st = P.st;
     this.events.push(['ab', P.id, id]);
+    if (id === 'barricade' && ev.bar) this.buildBar(P, ev.bar);
     if (id === 'howl') {
       for (const Q of this.players.values()) {
         if (!Q.alive || Q.st.down || Q.team !== P.team) continue;
@@ -494,7 +531,8 @@ export class Game {
   crash(P, ids) {
     const st = P.st, x = st.x - Math.sin(st.yaw) * st.r, z = st.z - Math.cos(st.yaw) * st.r;
     this.events.push(['crash', P.id, r2(x), r2(st.y + 0.9), r2(z)]);
-    for (const id of ids) this.damagePiece(id, CHARGE.wall, P, x, st.y + 1, z);
+    const bars = new Set(); // (one blow to a barricade, however many of its sections were met)
+    for (const id of ids) { const p = this.world.pieces[id]; if (p.slot) { if (bars.has(p.bar)) continue; bars.add(p.bar); } this.damagePiece(id, CHARGE.wall, P, x, st.y + 1, z); }
   }
 
   // ---- projectiles ----
@@ -507,6 +545,45 @@ export class Game {
     this.projectiles.push({ id, kind: 'arrow', owner: P.id, team: P.team, x: ex + f[0] * 0.4, y: ey + f[1] * 0.4 - 0.05, z: ez + f[2] * 0.4,
       vx: f[0] * v, vy: f[1] * v, vz: f[2] * v, dmg: w.dmgMin + (w.dmgMax - w.dmgMin) * charge, life: 4, lag: P.viewLag });
     this.events.push(['fire', P.id, id]);
+  }
+
+  // The beaver's crossbow: a bundle of sticks sprays out (sprayOf), judged at once against what the shooter saw. Every
+  // stick that finds a foe counts toward one blow on them; the rest stick in whatever they meet, or drop at the end of
+  // their range.
+  shoot(P) {
+    const st = P.st, w = SPECIES[st.species].weapon;
+    const [ex, ey, ez] = this.eye(st);
+    this.events.push(['shot', P.id, r2(ex), r2(ey), r2(ez), Math.round(st.yaw * 1000), Math.round(st.pitch * 1000), st.swingN]);
+    const foes = [];
+    for (const Q of this.players.values()) if (Q.alive && Q.team !== P.team) { const q = this.asSeen(Q, P.viewLag); if (Math.hypot(q.x - ex, q.z - ez) < w.range + 2) foes.push([Q, q]); }
+    const onFoe = new Map(), onPiece = new Map();
+    for (const [oy, op] of sprayOf(st.swingN, w)) {
+      const yaw = st.yaw + oy, pitch = Math.max(-1.5, Math.min(1.5, st.pitch + op)), cp = Math.cos(pitch);
+      const dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp;
+      const wall = this.world.raycast(ex, ey, ez, dx, dy, dz, w.range, { arrow: true });
+      let t = wall ? wall.t : w.range, who = null;
+      for (const [Q, q] of foes) {
+        const tt = rayCyl(ex, ey, ez, dx, dy, dz, q.x, q.z, bodyR(q) + 0.06, q.y, q.y + q.h + 0.1);
+        if (tt !== null && tt < t) { t = tt; who = [Q, q]; }
+      }
+      if (who) {
+        const [Q, q] = who, y = ey + dy * t, head = !Q.st.down && y > q.y + q.h * 0.78;
+        const o = onFoe.get(Q) || { dmg: 0, head: false, q };
+        o.dmg += stickDmg(w, t) * (head ? w.head : 1); o.head ||= head; onFoe.set(Q, o);
+      } else if (wall && wall.kind === 'piece') {
+        const o = onPiece.get(wall.id) || { dmg: 0, at: null };
+        o.dmg += stickDmg(w, t) * w.structure; o.at = [ex + dx * t, ey + dy * t, ez + dz * t]; onPiece.set(wall.id, o);
+      }
+    }
+    const hx = -Math.sin(st.yaw), hz = -Math.cos(st.yaw);
+    for (const [Q, o] of onFoe) {
+      const q = o.q, ax = st.x - q.x, az = st.z - q.z, al = Math.hypot(ax, az) || 1;
+      const facing = (-Math.sin(q.yaw) * ax - Math.cos(q.yaw) * az) / al;
+      const stopped = this.damage(Q, P, o.dmg, 'sticks', { facing, head: o.head, raw: o.dmg, heavy: o.dmg >= 45, from: [st.x, st.z] });
+      // Most of a bundle at close quarters knocks them back a step.
+      if (!stopped && Q.alive && !Q.st.down && o.dmg >= 40) { Q.st.vx += hx * 4; Q.st.vz += hz * 4; }
+    }
+    for (const [id, o] of onPiece) this.damagePiece(id, o.dmg, P, o.at[0], o.at[1], o.at[2]);
   }
 
   stepProjectiles(dt) {
@@ -593,6 +670,7 @@ export class Game {
       const push = this.damage(Q, owner, dmg, 'keg', { facing: facingTo(q, pr.x, pr.z), from: [pr.x, pr.z] }) ? 0.4 : 1;
       q.vx += hx * 10 * k * push; q.vz += hz * 10 * k * push; q.vy = Math.max(q.vy, 6 * k * push);
     }
+    const bars = new Map(); // a barricade takes the blast once, at its nearest section
     for (const id of this.world.boxesIn(pr.x - R, pr.z - R, pr.x + R, pr.z + R, [])) {
       const p = this.world.pieces[id];
       const cx = Math.max(p.x - p.sx / 2, Math.min(pr.x, p.x + p.sx / 2));
@@ -600,8 +678,10 @@ export class Game {
       const cz = Math.max(p.z - p.sz / 2, Math.min(pr.z, p.z + p.sz / 2));
       const d = Math.hypot(cx - pr.x, cy - pr.y, cz - pr.z);
       if (d > R) continue;
+      if (p.slot) { const b = bars.get(p.bar); if (!b || d < b[0]) bars.set(p.bar, [d, id, cx, cy, cz]); continue; }
       this.damagePiece(id, 380 * (1 - d / R) + 60, owner, cx, cy, cz);
     }
+    for (const [d, id, cx, cy, cz] of bars.values()) this.damagePiece(id, 380 * (1 - d / R) + 60, owner, cx, cy, cz);
   }
 
   // ---- rounds ----
@@ -699,6 +779,7 @@ export class Game {
     this.phase = 'prep'; this.phaseT = ROUND.prep; this.progress = 0;
     this.world.reset();
     this.brokenSince = []; this.work.clear(); this.mended.clear(); this.struck.clear();
+    for (let b = 0; b < BAR.pool; b++) if (this.bars[b]) this.barGone(b, this.world.barIds(b)); // (world.reset took them down)
     this.projectiles = []; this.smokes = [];
     for (const P of this.players.values()) this.spawn(P);
     this.room.sendInit();
@@ -718,7 +799,7 @@ export class Game {
 
   // ---- network views ----
   initFor() {
-    return { broken: this.brokenSince.slice(), damaged: this.damagedList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase,
+    return { broken: this.brokenSince.slice(), damaged: this.damagedList(), bars: this.barList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase,
       mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart };
   }
   // Conquest at a glance: [tickets Russet, tickets Bluebell, then per banner: holder, pull (-100..100), in dispute, pulling side].
@@ -730,7 +811,7 @@ export class Game {
   damagedList() {
     const out = [];
     const w = this.world;
-    for (let i = 0; i < w.pieces.length; i++) if (w.alive[i] && w.hp[i] < w.pieces[i].hp) out.push([i, Math.round(w.hp[i])]);
+    for (let i = 0; i < w.slot0; i++) if (w.alive[i] && w.hp[i] < w.pieces[i].hp) out.push([i, Math.round(w.hp[i])]);
     return out;
   }
 

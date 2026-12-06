@@ -29,8 +29,12 @@ export const LOOKS = {
     name: 'Mole', fur: '#4c4352', dark: '#2c2631', light: '#706578', nose: '#e39b98', inner: '#e7aaa4',
     scale: 0.8, wide: 1.2, headW: 1.25, ears: 'none', earLen: 0, earW: 0, snout: 30, tail: 'tiny', weapon: 'pick',
   },
+  beaver: {
+    name: 'Beaver', fur: '#8a5a34', dark: '#5a3820', light: '#c8a27a', nose: '#2b2422', inner: '#6e4a2e', tooth: '#e39a3a',
+    scale: 0.9, wide: 1.22, headW: 1.1, ears: 'round', earLen: 12, earW: 14, snout: 22, tail: 'paddle', weapon: 'crossbow',
+  },
 };
-export const SPECIES_ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole'];
+export const SPECIES_ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
 
 // Steel, wood and leather used by weapons in both drawing styles.
 export const MAT = {

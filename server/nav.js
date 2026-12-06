@@ -31,7 +31,7 @@ function fixedFor(world) {
     for (let x = ix0; x <= ix1; x++) for (let z = iz0; z <= iz1; z++) if (x >= 0 && z >= 0 && x < N && z < N) solid[z * N + x] = 0;
   });
   world.pieces.forEach((p, id) => {
-    if (p.floor || p.under) return; // (a footing under a bridge's deck is walked over)
+    if (p.floor || p.under || p.slot) return; // (a footing under a bridge's deck is walked over; barricades come and go)
     const gy = groundHeight(p.x, p.z);
     // Only pieces you can neither walk over nor under get in the way.
     if (p.y + p.sy <= gy + STEP + 0.05) return;
@@ -72,6 +72,21 @@ export class Nav {
     this.N = N;
     Object.assign(this, fixedFor(world));
     Object.assign(this, scratch);
+    this.extra = new Map(); // this match's barricades: cell -> section ids standing in it
+  }
+  // A barricade going up (ids) or coming down (the same ids, gone = true): the cells round each section.
+  barricade(ids, gone = false) {
+    const pad = 0.4;
+    for (const id of ids) {
+      const p = this.world.pieces[id];
+      for (let x = Math.floor((p.x - p.sx / 2 - pad + HALF) / CELL); x <= Math.floor((p.x + p.sx / 2 + pad + HALF) / CELL); x++)
+        for (let z = Math.floor((p.z - p.sz / 2 - pad + HALF) / CELL); z <= Math.floor((p.z + p.sz / 2 + pad + HALF) / CELL); z++) {
+          if (x < 0 || z < 0 || x >= N || z >= N) continue;
+          const i = z * N + x, a = this.extra.get(i);
+          if (gone) { if (a) { const j = a.indexOf(id); if (j >= 0) a.splice(j, 1); if (!a.length) this.extra.delete(i); } }
+          else if (!a) this.extra.set(i, [id]); else if (!a.includes(id)) a.push(id);
+        }
+    }
   }
   cx(i) { return (i % N) * CELL - HALF + CELL / 2; }
   cz(i) { return Math.floor(i / N) * CELL - HALF + CELL / 2; }
@@ -82,17 +97,20 @@ export class Nav {
   }
   // Alive pieces standing in this cell.
   blockers(i) {
-    const a = this.cellPieces[i];
-    if (!a) return null;
+    const a = this.cellPieces[i], e = this.extra.size ? this.extra.get(i) : null;
+    if (!a && !e) return null;
     let out = null;
-    for (const id of a) if (this.world.alive[id]) (out || (out = [])).push(id);
+    if (a) for (const id of a) if (this.world.alive[id]) (out || (out = [])).push(id);
+    if (e) for (const id of e) if (this.world.alive[id]) (out || (out = [])).push(id);
     return out;
   }
   cost(i, wreck) {
     if (this.solid[i]) return Infinity;
-    const a = this.cellPieces[i];
+    const a = this.cellPieces[i], e = this.extra.size ? this.extra.get(i) : null;
     let hp = -1;
     if (a) for (let k = 0; k < a.length; k++) if (this.world.alive[a[k]]) hp = Math.max(0, hp) + this.world.hp[a[k]];
+    // (A barricade's sections share one pool, so one cell counts it once.)
+    if (e) { let m = 0; for (let k = 0; k < e.length; k++) if (this.world.alive[e[k]]) m = Math.max(m, this.world.hp[e[k]]); if (m > 0) hp = Math.max(0, hp) + m; }
     return hp < 0 ? 1 + this.steep[i] : 3 + (hp / 45) * wreck;
   }
 

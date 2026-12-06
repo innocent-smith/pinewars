@@ -29,6 +29,7 @@ export const THROATS = {
   hare: { f0: 520, tract: 0.56, breath: 0.4, rough: 0.05, growl: 50, edge: 0.45, chaos: 0.6 },
   fox: { f0: 370, tract: 0.72, breath: 0.35, rough: 0.2, growl: 44, edge: 0.6, chaos: 0.6 },
   mole: { f0: 205, tract: 0.92, breath: 0.55, rough: 0.3, growl: 22, edge: 0.45, chaos: 0.4 },
+  beaver: { f0: 265, tract: 0.84, breath: 0.45, rough: 0.22, growl: 30, edge: 0.5, chaos: 0.5 },
 };
 
 // Each call: seconds; pitch, first and second resonance over time; loudness over time; and where in it the voice

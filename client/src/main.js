@@ -460,7 +460,7 @@ addEventListener('keydown', (e) => {
 });
 
 // While knocked out, 1-5 picks what you come back as (the mouse is captured, so no clicking).
-const ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole'];
+const ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
 addEventListener('keydown', (e) => {
   if (!game.active || $('#dead').hidden || ui.anyOverlay()) return;
   const n = /^Digit([1-5])$/.exec(e.code);

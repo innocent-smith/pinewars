@@ -43,7 +43,9 @@ LIST.forEach((sp, row) => {
   if (/^nock/.test(pose)) { st.nocking = true; st.nockU = +pose.slice(4) / 100; st.relT = st.nockU * 1.3; }
   if (pose === 'windA') { st.swingT = 0.12; if (sp === 'fox') st.draw = 0.4; }
   if (pose === 'walk') st.phase = 1.2;
-  if (pose === 'throw') { st.abil = { wolf: 'howl', mole: 'keg', fox: 'smoke', hare: 'dash', badger: 'charge' }[sp]; st.abilT = sp === 'wolf' ? 0.5 : sp === 'mole' ? 0.2 : 0.2; }
+  if (pose === 'fire') st.relT = 0.04;
+  if (pose === 'guard') st.blocking = true;
+  if (pose === 'throw') { st.abil = { wolf: 'howl', mole: 'keg', fox: 'smoke', hare: 'dash', badger: 'charge', beaver: 'barricade' }[sp]; st.abilT = sp === 'wolf' ? 0.5 : sp === 'mole' ? 0.2 : 0.2; }
   if (pose === 'hurt') st.hurtT = 0.05;
   if (pose === 'blink') st.t = 0.065;
   if (pose === 'flick') st.t = 5.375;

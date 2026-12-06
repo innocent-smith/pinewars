@@ -15,6 +15,7 @@ export const SHOW = {
   hare: (s) => [strike(s, 0), strike(s, 1), strike(s, 2), rest(3.1, 'own'), run(s, 1.5), [0.2, () => ({ dashing: true }), 17], [0.12, () => ({}), 8], [0.2, () => ({ dashing: true }), 17], run(s, 0.8), rest(1.2), hop(s), rest(1.4, 'sniff')],
   fox: () => [[0.95, (t) => ({ draw: Math.min(1, t / 0.85) })], [0.45, (t) => ({ relT: t })], [1.3, (t) => ({ nocking: true, nockU: Math.min(1, t / 1.3) })], rest(3, 'own'), [0.5, (t) => ({ kickT: t })], rest(1), run('fox'), rest(1.8, 'sniff')],
   mole: (s) => [strike(s, 0), strike(s, 1), strike(s, 2), rest(3.1, 'own'), guard, rest(0.8), [0.6, (t) => ({ abil: 'keg', abilT: t })], rest(1.4, 'sniff'), run(s), rest(1.4)],
+  beaver: (s) => { const n = SPECIES.beaver.weapon.nock; return [rest(0.8), [0.45, (t) => ({ relT: t })], [n, (t) => ({ nocking: true, nockU: Math.min(1, t / n) })], rest(2.6, 'own'), guard, rest(0.8), [0.9, (t) => ({ abil: 'barricade', abilT: t })], rest(1.2, 'sniff'), run(s), rest(1.4)]; },
 };
 
 let one = null; // a single view, moved to whichever screen is open

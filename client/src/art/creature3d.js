@@ -284,6 +284,37 @@ function buildIt(speciesId, teamId) {
     for (const sg of [-1, 1]) rig.add(SPH(8, 6), MAT.brass, trs(sg * bw * 0.5, hipY + 0.13 * s, bd * 1.0, 0, 0, 0, 0.024 * s), trunk, true);
   }
 
+  if (L.weapon === 'crossbow') {
+    // Spare bundles of sticks on the back, roped together, on a bone of their own so they bounce.
+    rig.bone('pack', V(0, top - 0.04 * s, -bd * 1.2), 'chest');
+    const m = trs(0, top - 0.17 * s, -bd * 1.32, 0.16, 0, 0);
+    for (const [x, z, r] of [[-0.06, 0, 0.12], [0.06, 0, -0.1], [0, -0.05, 0.02]]) rig.addPainted(stickBundle(0.42 * s, 0.05 * s, 9, Math.round(x * 100) + 7).applyMatrix4(m.clone().multiply(trs(x * s, 0, z * s, 0, r, 0))), 'pack');
+    for (const y of [-0.12, 0.1]) rig.add(TOR(0.13 * s, 0.012 * s, Math.PI * 2, N(16)), MAT.rope, m.clone().multiply(trs(0, y * s, -0.02 * s, Math.PI / 2, 0, 0, 1, 0.62, 1)), 'pack', true);
+    // Straps over the shoulders, and a carpenter's apron of leather over the tunic.
+    for (const sg of [-1, 1]) rig.add(BOX(0.045 * s, 0.36 * s, 0.022 * s), MAT.leather, trs(sg * bw * 0.48, hipY + 0.28 * s, bd * 0.86, -0.4, 0, sg * 0.14), trunk);
+    rig.add(BOX(bw * 1.15, 0.26 * s, 0.02 * s), darken(MAT.leather, 0.05), trs(0, hipY - 0.06 * s, bd * 1.02, -0.12, 0, 0), trunk);
+    rig.add(BOX(0.11 * s, 0.07 * s, 0.024 * s), darken(MAT.leather, 0.22), trs(-0.05 * s, hipY - 0.02 * s, bd * 1.05, -0.12, 0, 0), trunk, true);
+  }
+  if (L.tail === 'paddle') {
+    // A beaver's tail: broad, flat and leathery, trailing down behind toward the ground, on four bones.
+    const base = V(0, hipY - 0.02 * s, -bd * 0.8);
+    const pts = [base, V(0, hipY - 0.17 * s, -bd - 0.07 * s), V(0, hipY - 0.27 * s, -bd - 0.24 * s), V(0, hipY - 0.29 * s, -bd - 0.46 * s)];
+    const TB = ['tail0', 'tail1', 'tail2', 'tail3'], curve = new THREE.CatmullRomCurve3(pts);
+    TB.forEach((n, i) => rig.bone(n, curve.getPointAt(i / 4), i ? TB[i - 1] : 'hips'));
+    const z0 = base.z, z1 = pts[3].z;
+    const onTail = (p) => { const u = Math.max(0, Math.min(2.999, ((p.z - z0) / (z1 - z0)) * 4 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[TB[j], 1 - f], [TB[Math.min(3, j + 1)], f]]; };
+    // Round in the fur at the root; a wide, flat, rounded blade beyond.
+    rig.addPainted(taperTube(pts.slice(0, 2), (t) => (0.07 - t * 0.02) * s, () => L.fur, 6, N(12)), onTail);
+    const blade = new THREE.SphereGeometry(1, N(20), N(12));
+    const bp = blade.getAttribute('position');
+    for (let i = 0; i < bp.count; i++) { const z = bp.getZ(i); bp.setX(i, bp.getX(i) * (1 - Math.max(0, -z) * 0.35)); }
+    blade.computeVertexNormals();
+    const mid = curve.getPointAt(0.74), dir = curve.getTangentAt(0.74);
+    const q = new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), dir.clone().multiplyScalar(-1));
+    const bm = new THREE.Matrix4().compose(mid, q, V(0.15 * s, 0.032 * s, 0.26 * s));
+    rig.addPainted(paintBy(blade, (x, y) => (y > 0.2 ? '#6a5242' : '#4e3b30'), bm), onTail);
+  }
+
   // ---------------- head ----------------
   rig.addPainted(paintBy(SPH(DETAIL ? 54 : 24, DETAIL ? 38 : 16), headPattern(L), trs(0, hy, 0, 0, 0, 0, hrx, hry, hrz)), 'head');
   const snoutY = hy - hry * 0.3, sz = hrz * 0.68;
@@ -318,6 +349,18 @@ function buildIt(speciesId, teamId) {
     rig.add(BOX(0.004 * s, 0.034 * s, 0.014 * s), '#a08f78', trs(0, snoutY - 0.056 * s, sz + 0.0745 * s), 'head', true);
     rig.add(SPH(N(12), N(10)), L.light, trs(0, snoutY - 0.075 * s, sz + 0.03 * s, 0, 0, 0, 0.05 * s, 0.035 * s, 0.045 * s), 'jaw');
     rig.add(SPH(N(10), N(8)), MOUTH, trs(0, snoutY - 0.062 * s, sz + 0.045 * s, 0, 0, 0, 0.034 * s, 0.02 * s, 0.034 * s), 'jaw', true);
+  } else if (L.id === 'beaver') {
+    // A blunt, whiskery muzzle of two fat cheek pads, a broad dark nose on top, and the big orange front teeth.
+    for (const sg of [-1, 1]) rig.add(SPH(N(14), N(12)), L.light, trs(sg * 0.056 * s, snoutY - 0.004 * s, sz + 0.05 * s, 0, 0, sg * 0.15, 0.072 * s, 0.06 * s, 0.06 * s), 'head');
+    rig.add(SPH(N(12), N(10)), lighten(L.fur, 0.08), trs(0, snoutY + 0.04 * s, sz + 0.04 * s, 0, 0, 0, 0.07 * s, 0.05 * s, 0.07 * s), 'head');
+    rig.add(SPH(N(12), N(10)), L.nose, trs(0, snoutY + 0.05 * s, sz + 0.105 * s, 0.2, 0, 0, 0.045 * s, 0.03 * s, 0.026 * s), 'head');
+    rig.add(SPH(6, 4), '#8d8580', trs(-0.012 * s, snoutY + 0.068 * s, sz + 0.122 * s, 0, 0, 0, 0.012 * s, 0.006 * s, 0.006 * s), 'head', true);
+    // The teeth: a pair of long chisels, orange on the front, with a line between.
+    for (const sg of [-1, 1]) rig.add(BOX(0.03 * s, 0.07 * s, 0.016 * s), L.tooth, trs(sg * 0.0165 * s, snoutY - 0.062 * s, sz + 0.085 * s, -0.12, 0, 0), 'head');
+    rig.add(BOX(0.004 * s, 0.066 * s, 0.018 * s), '#9c5a1c', trs(0, snoutY - 0.06 * s, sz + 0.0855 * s, -0.12, 0, 0), 'head', true);
+    rig.add(SPH(N(12), N(10)), L.light, trs(0, snoutY - 0.075 * s, sz + 0.02 * s, 0, 0, 0, 0.056 * s, 0.036 * s, 0.05 * s), 'jaw');
+    rig.add(SPH(N(10), N(8)), MOUTH, trs(0, snoutY - 0.06 * s, sz + 0.035 * s, 0, 0, 0, 0.04 * s, 0.02 * s, 0.04 * s), 'jaw', true);
+    for (const sg of [-1, 1]) for (const a of [0.2, -0.05, -0.28]) rig.add(BOX(0.12 * s, 0.004, 0.004), '#f0e4cf', trs(sg * 0.11 * s, snoutY + 0.0 * s, sz + 0.07 * s, 0, sg * -0.3, a * sg), 'head', true);
   } else {
     // Mole: a long pink snout with a round nose, whiskery, over a small chin.
     const len = 0.18 * s;
@@ -338,8 +381,8 @@ function buildIt(speciesId, teamId) {
       rig.add(TUFT(), c, toward(sg * Math.sin(a) * hrx * rr, hy + y * hry, Math.cos(a) * hrz * rr, sg * dx, dy, dz, rad * s, len * s, rad * 0.6 * s, sg * -a), 'head');
     }
   }
-  const crown = { wolf: [[0, 0.13, 0], [-0.045, 0.1, -0.35], [0.045, 0.1, 0.35]], fox: [[-0.02, 0.11, -0.3], [0.03, 0.09, 0.25]], hare: [[0, 0.1, 0.05], [-0.03, 0.08, -0.4], [0.03, 0.08, 0.45]], badger: [], mole: [[0, 0.07, 0], [-0.03, 0.055, -0.5], [0.03, 0.055, 0.5]] }[L.id];
-  for (const [x, len, dx] of crown) rig.add(TUFT(), L.id === 'wolf' ? L.dark : L.id === 'hare' ? lighten(L.fur, 0.25) : L.id === 'mole' ? lighten(L.fur, 0.12) : L.fur, toward(x * s, hy + hry * 0.93, (L.id === 'hare' ? 0.06 : -0.01) * s, dx, 0.8, L.id === 'hare' ? 0.5 : -0.75, 0.034 * s, len * s, 0.026 * s), 'head');
+  const crown = { wolf: [[0, 0.13, 0], [-0.045, 0.1, -0.35], [0.045, 0.1, 0.35]], fox: [[-0.02, 0.11, -0.3], [0.03, 0.09, 0.25]], hare: [[0, 0.1, 0.05], [-0.03, 0.08, -0.4], [0.03, 0.08, 0.45]], badger: [], mole: [[0, 0.07, 0], [-0.03, 0.055, -0.5], [0.03, 0.055, 0.5]], beaver: [[0, 0.07, 0.1], [-0.035, 0.06, -0.45]] }[L.id];
+  for (const [x, len, dx] of crown) rig.add(TUFT(), L.id === 'wolf' ? L.dark : L.id === 'hare' ? lighten(L.fur, 0.25) : L.id === 'mole' ? lighten(L.fur, 0.12) : L.id === 'beaver' ? darken(L.fur, 0.14) : L.fur, toward(x * s, hy + hry * 0.93, (L.id === 'hare' ? 0.06 : -0.01) * s, dx, 0.8, L.id === 'hare' ? 0.5 : -0.75, 0.034 * s, len * s, 0.026 * s), 'head');
 
   // Eyes set into the face, glinting, with brows that move. They squash shut to blink.
   const eyeR = (L.id === 'mole' ? 0.021 : 0.038) * s;
@@ -363,10 +406,11 @@ function buildIt(speciesId, teamId) {
       seg.forEach((n, j) => rig.bone(n, V(ex + sg * Math.sin(0.14) * h * j / 3, ey0 + h * j / 3, -0.03 - h * 0.04 * j), j ? seg[j - 1] : 'head'));
       rig.addPainted(earGeometry(L, true).applyMatrix4(trs(ex, ey0, -0.03, -0.12, sg * 0.15, -sg * 0.14, 0.074 * s, h, 0.058 * s)), (p) => { const u = Math.max(0, Math.min(1.999, ((p.y - ey0) / h) * 3 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[seg[j], 1 - f], [seg[j + 1], f]]; });
     } else if (L.ears === 'round') {
-      const ex = sg * hrx * 0.8, ey0 = hy + hry * 0.62;
-      rig.bone('ear' + i, V(ex, ey0, -0.03), 'head');
-      rig.add(SPH(N(12), N(10)), L.dark, trs(ex, ey0 + hry * 0.14, -0.03, 0, 0, 0, 0.075 * s, 0.078 * s, 0.04 * s), 'ear' + i);
-      rig.add(SPH(N(10), N(8)), L.light, trs(ex, ey0 + hry * 0.17, -0.004, 0, 0, 0, 0.046 * s, 0.044 * s, 0.026 * s), 'ear' + i);
+      // (A beaver's are small, set low and well back.)
+      const k = L.id === 'beaver' ? 0.62 : 1, ex = sg * hrx * (L.id === 'beaver' ? 0.84 : 0.8), ey0 = hy + hry * (L.id === 'beaver' ? 0.5 : 0.62), ez = L.id === 'beaver' ? -0.05 : -0.03;
+      rig.bone('ear' + i, V(ex, ey0, ez), 'head');
+      rig.add(SPH(N(12), N(10)), L.dark, trs(ex, ey0 + hry * 0.14 * k, ez, 0, 0, 0, 0.075 * s * k, 0.078 * s * k, 0.04 * s * k), 'ear' + i);
+      rig.add(SPH(N(10), N(8)), L.id === 'beaver' ? L.inner : L.light, trs(ex, ey0 + hry * 0.17 * k, ez + 0.026 * k, 0, 0, 0, 0.046 * s * k, 0.044 * s * k, 0.026 * s * k), 'ear' + i);
     }
   }
   if (L.id === 'mole') {
@@ -441,6 +485,17 @@ function buildIt(speciesId, teamId) {
     H.add(SPH(N(8), N(6)), digit, trs(-sg * pr * 0.75, pr * 0.05, pr * 0.42, 0, 0, sg * 0.5, pr * 0.34, pr * 0.5, pr * 0.36));
     if (L.id === 'mole') for (const f of [-1, 0, 1]) H.add(CONE(0.016 * s, 0.06 * s, 6), '#f3e7d6', trs(f * 0.035 * s, -0.075 * s, 0.03 * s, Math.PI, 0, 0));
     weaponOn(rig.on('wpn' + n), L, T, sg, 0, s, 1);
+  }
+  if (L.weapon === 'crossbow') {
+    // The crossbow's loose parts, each on a bone of its own (scaled to nothing to hide it): the bundle in the groove,
+    // the string drawn back or let go, and a bundle carried in the left paw on its way from the back.
+    const at = V(-shX, shY - paw, shZ), cb = crossbowParts(s);
+    for (const n of ['bolt', 'strD', 'strS']) rig.bone(n, at.clone(), 'wpnR');
+    rig.on('bolt').addPainted(cb.bundle);
+    rig.on('strD').addPainted(cb.drawn, true);
+    rig.on('strS').addPainted(cb.slack, true);
+    rig.bone('carry', V(shX, shY - paw, shZ), 'handL');
+    rig.on('carry').addPainted(stickBundle(0.3 * s, 0.03 * s, 7, 5).applyMatrix4(trs(0, -0.02 * s, 0.05 * s, 0.4, 0, 0)));
   }
   const tpl = rig.build(height);
   tpl.F = F;
@@ -546,6 +601,17 @@ export function buildArm(speciesId, teamId, sg, { lenScale = 1, weaponScale = 1,
     wg.add(blade);
     group.add(wg);
     group.userData.weapon = wg; group.userData.blade = blade;
+    if (L.weapon === 'crossbow' && sg < 0) {
+      // The crossbow's loose parts, each its own mesh to show or hide: the bundle in the groove, the string drawn or let go.
+      const cb = crossbowParts(s, ws);
+      for (const [n, geo, bare] of [['bolt', cb.bundle, false], ['strD', cb.drawn, true], ['strS', cb.slack, true]]) { const kk = new Kit(); kk.addPainted(geo, bare); const g = kk.build(0.0022); g.name = n; blade.add(g); }
+      blade.userData.nose = cb.nose;
+    }
+  }
+  if (L.weapon === 'crossbow' && sg > 0) {
+    // A bundle in the left paw, on its way from the back to the groove.
+    const kk = new Kit(); kk.addPainted(stickBundle(0.3 * s * ws, 0.03 * s * ws, 7, 5).applyMatrix4(trs(0, handY - 0.03 * s, 0.03 * s, Math.PI / 2 - 0.3, 0, 0)));
+    const g = kk.build(0.0022); g.name = 'carry'; g.visible = false; group.add(g);
   }
   const tips = weaponTips(speciesId, s)[sg < 0 ? 'R' : 'L'];
   if (tips) {
@@ -697,6 +763,10 @@ function headPattern(L) {
       case 'mole':
         if (((a) / 0.95) ** 2 + ((el + 0.25) / 0.6) ** 2 < 1) return lighten(L.fur, 0.18); // lighter face so the features read
         return L.fur;
+      case 'beaver':
+        if (el < -0.16 + 0.22 * Math.exp(-(((a - 0.7) / 0.35) ** 2)) && a < 1.2) return L.light; // pale cheeks and chin
+        if (el > 0.7 || a > 1.85) return darken(L.fur, 0.14); // darker crown and nape
+        return L.fur;
     }
     return L.fur;
   };
@@ -720,6 +790,13 @@ export const POSES = {
     l: { rest: P([0.1, -0.62, 0.85], [0.1, 1, 0.1]), aim: P([1, 0.06, 0.04], [0, 1, 0.12]) },
   },
   mole: { r: { rest: P([-0.15, -0.8, 0.55], [0.15, 0.95, 0.2]), block: P([-0.1, -0.35, 0.93], [1, 0.3, 0]) }, l: { rest: P([0.2, -0.9, 0.3], [0, 1, 0]), block: P([0.2, -0.4, 0.9], [0, 1, 0]) } },
+  // The crossbow held level at the chest, pointing where the beaver looks (the third vector keeps the stock on top of
+  // the fist); the left paw is placed under the fore-end in front of the right (see HAFT). Guarding, it's held across
+  // the face like a bar. Loading, its nose dips while the left paw goes over the shoulder for the next bundle.
+  beaver: {
+    r: { rest: P([0.05, -0.75, 0.66], [0, 0.04, 1], [0, -1, 0.05]), aim: P([0.12, -0.58, 0.8], [0, 0.02, 1], [0, -1, 0.02]), block: P([0.3, -0.15, 0.94], [1, 0.12, 0.08], [0, -1, 0.1]), load: P([0.05, -0.8, 0.6], [0, -0.75, 0.66], [0, -0.66, -0.75]), dig: P([-0.05, -0.75, 0.66], [0, -0.85, 0.5], [0, -0.5, -0.86]) },
+    l: { rest: P([0.1, -0.5, 0.86], [0, 1, 0]), reach: P([-0.3, 0.72, -0.62], [0, 1, 0]), shove: P([0.12, -0.55, 0.83], [0, -0.2, 1]) },
+  },
 };
 
 // Melee combos: quick presses chain A, B and then C, a heavy sweep with the whole body behind it;
@@ -809,7 +886,7 @@ export function rollTo(st, mode, want, dt, rate) {
   return (st.at = st.want + st.off);
 }
 // Two-handed weapons: how far behind the leading paw the other may hold the haft [nearest, furthest], in metres.
-export const HAFT = { badger: [0.12, 0.36] };
+export const HAFT = { badger: [0.12, 0.36], beaver: [-0.34, -0.18] };
 
 export const easeInOut = (x) => x * x * (3 - 2 * x);
 export const easeIn = (x) => x * x;
@@ -901,6 +978,55 @@ function bladeGeometry(len, w, th) {
   return g;
 }
 
+// A bundle of sticks bound together, standing along Y about its middle: bark down the length, pale cut ends.
+export function stickBundle(len, r, n = 7, seed = 1) {
+  let q = seed * 9301 + 49297;
+  const rnd = () => ((q = (q * 16807) % 2147483647) / 2147483647);
+  const parts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rnd() * 0.5, d = i === 0 ? 0 : r * (0.45 + rnd() * 0.45);
+    const l = len * (0.82 + rnd() * 0.18), rr = r * (0.2 + rnd() * 0.1), dy = (rnd() - 0.5) * len * 0.1;
+    const bark = ['#7a5232', '#6b472b', '#8a6038', '#5f3f26'][i % 4];
+    const g = new THREE.CylinderGeometry(rr * 0.9, rr, l, 6, 1);
+    parts.push(paintBy(g, (x, y) => (Math.abs(y) > l * 0.49 ? '#e0c08a' : bark), trs(Math.cos(a) * d, dy, Math.sin(a) * d, (rnd() - 0.5) * 0.08, 0, (rnd() - 0.5) * 0.08)));
+  }
+  return mergeGeometries(parts);
+}
+
+// The beaver's crossbow, in a paw's weapon space (the paw on the grip at the origin, pointing along +Z, the stock on
+// top of the fist): the stock and bow, and apart from them the bundle in the groove and the string drawn or let go,
+// so each can be shown or hidden.
+export function crossbowParts(s = 1, ws = 1) {
+  const k = s * ws, M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) => trs(x * k, y * k, z * k, rx, ry, rz, sx * k, sy * k, sz * k);
+  const body = [];
+  const add = (geo, color, m, bare = false) => body.push([geo, color, m, bare]);
+  // Stock: a squared tiller with a heavier butt behind the fist, a grip under it, and a groove along the top.
+  add(BOX(0.052, 0.062, 0.6), MAT.wood, M(0, 0.05, 0.12));
+  add(BOX(0.066, 0.1, 0.17), MAT.woodDark, M(0, 0.04, -0.24, 0.14, 0, 0));
+  add(BOX(0.042, 0.1, 0.055), MAT.woodDark, M(0, -0.012, -0.02, 0.22, 0, 0));
+  add(BOX(0.02, 0.008, 0.5), '#4a3020', M(0, 0.082, 0.17), true);
+  add(BOX(0.008, 0.05, 0.016), MAT.brass, M(0, 0.005, 0.07, -0.3, 0, 0));
+  add(SPH(8, 6), MAT.brass, M(0, 0.086, 0.035, 0, 0, 0, 0.018, 0.012, 0.018));
+  for (const z of [-0.08, 0.3]) add(BOX(0.06, 0.07, 0.016), MAT.steelDark, M(0, 0.05, z));
+  // The bow across the front: thick in the middle, tapering to the tips, bound on with cord; a stirrup below the nose.
+  const tip = 0.3, bowZ = 0.4;
+  const bow = taperTube([V(-tip, 0.07, bowZ - 0.07), V(-tip * 0.5, 0.068, bowZ - 0.012), V(0, 0.066, bowZ), V(tip * 0.5, 0.068, bowZ - 0.012), V(tip, 0.07, bowZ - 0.07)].map((v) => v.multiplyScalar(k)),
+    (t) => (0.009 + 0.017 * (1 - Math.abs(2 * t - 1) ** 1.5)) * k, (t) => (Math.abs(2 * t - 1) < 0.12 ? MAT.rope : '#8f5a30'), 18, 7);
+  body.push([bow, null, null, false]);
+  add(TOR(0.045, 0.009, Math.PI * 1.2, 10), MAT.steelDark, M(0, 0.03, bowZ + 0.05, 0, 0, Math.PI * 0.9));
+  // String: drawn back to the latch (loaded), or straight across between the tips (let go).
+  const cord = (a, b) => { const d = b.clone().sub(a), l = d.length(); const g = CYL(0.0045 * k, 0.0045 * k, l, 4); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.normalize())); g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); return g; };
+  const L0 = V(-tip, 0.07, bowZ - 0.07).multiplyScalar(k), R0 = V(tip, 0.07, bowZ - 0.07).multiplyScalar(k), latch = V(0, 0.088, 0.04).multiplyScalar(k);
+  const drawn = mergeGeometries([cord(L0, latch), cord(latch, R0)].map((g) => painted(g, '#efe3c4')));
+  const slack = painted(cord(L0, R0), '#efe3c4');
+  // A bundle of sticks in the groove, bound twice.
+  const bundle = mergeGeometries([
+    stickBundle(0.36 * k, 0.032 * k, 7, 3).applyMatrix4(trs(0, 0.108 * k, 0.2 * k, Math.PI / 2, 0, 0)),
+    ...[0.1, 0.29].map((z) => painted(TOR(0.03 * k, 0.006 * k, Math.PI * 2, 10), MAT.rope, trs(0, 0.108 * k, z * k))),
+  ]);
+  return { body, drawn, slack, bundle, nose: V(0, 0.108 * k, 0.4 * k) };
+}
+
 // Weapons modelled along the arm's local -Y (the paw) and pointing along local +Z.
 function weaponOn(k, L, T, sg, handY, s, ws = 1) {
   // Weapon parts are placed relative to the paw, then scaled about it.
@@ -971,6 +1097,10 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
       break;
     case 'bow':
       break; // built separately by buildBow so the string and limbs can move
+    case 'crossbow':
+      // (The bundle and string go on bones of their own: see buildIt.)
+      if (sg < 0) for (const [geo, color, m, bare] of crossbowParts(s, 1).body) { if (color) k.add(geo, color, base.clone().multiply(m), bare); else k.addPainted(geo.applyMatrix4(base), bare); }
+      break;
     case 'pick':
       if (sg < 0) {
         k.add(CYL(0.021, 0.027, 0.87 * s, 10), MAT.wood, hand(0, 0, 0.18, Math.PI / 2, 0, 0));

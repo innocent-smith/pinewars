@@ -26,7 +26,7 @@ const flashMat = () => FLASH_MAT || (FLASH_MAT = toonMaterial({ color: '#fff6e8'
 const FLASH_INK = '#c22f1d';
 const TAU = Math.PI * 2;
 const SHADE = 38; // how far the sun's shadows reach, in metres, each way
-export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3] };
+export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3], beaver: [1.2, 0.85] };
 import { rng } from '../art/rng.js';
 import { buildConquest } from './conquest.js';
 
@@ -679,6 +679,7 @@ export class Renderer {
     const sp = SPECIES[a.sp], w = sp.weapon;
     if (s.swingN !== a.lastSwingN) {
       if (a.lastSwingN !== -1 && w.kind === 'melee') { a.swingAt = this.t; if (s.enemy) a.glintAt = this.t + (s.combo === 3 ? 0 : 0.04); }
+      if (a.lastSwingN !== -1 && w.kind === 'crossbow') a.relAt = this.t; // a crossbow's shot: the kick
       a.lastSwingN = s.swingN;
     }
     const sd = w.kind === 'melee' ? swingDef(w, s.combo | 0) : { windup: 0.2, recover: 0.4 };

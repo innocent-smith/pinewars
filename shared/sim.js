@@ -64,7 +64,8 @@ export function dropAll(p) {
 //        pen { x, z, r } (attackers are held inside it until the battle starts), out { x, z, r } (kept out of it),
 //        defend (may mend walls),
 //        help (id of a fallen friend in reach, or 0) }
-// Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), nocked, ability, jumped, landed, quit, kicked (begun), kick (lands), crash (pieces a charge ran into) }
+// Returns events: { strike (1..3 combo step, 4 lunge), lunge, fire (charge 0..1), shot (a crossbow's, its number), nocked, ability, bar (where a barricade goes),
+//   noRoom (a barricade with nowhere to stand), jumped, landed, quit, kicked (begun), kick (lands), crash (pieces a charge ran into) }
 export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   const sp = SPECIES[p.species];
   const ev = {};
@@ -172,12 +173,23 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
       if (!stunned) { ev.fire = Math.min(1, p.draw / w.draw); p.nockT = w.nock; p.swingN = (p.swingN + 1) % 256; }
       p.draw = 0;
     }
+  } else if (w.kind === 'crossbow') {
+    // Loaded, it looses the moment the trigger's pulled (or, held through the reload, as soon as the next bundle is in).
+    // Not from behind a raised guard. (A stand-in step while input is late never shoots: the player didn't.)
+    if (p.nockT > 0) {
+      p.nockT = tickDown(p.nockT, dt);
+      if (p.nockT === 0) ev.nocked = true;
+    } else if (held && !idle && !stunned && !p.blocking) { p.swingN = (p.swingN + 1) % 256; ev.shot = true; p.nockT = w.nock; }
   }
 
   // ---- ability ----
   // (A dash may be cut short by the next one, but not in its first half.)
-  if ((pressed & BTN.ability) && p.uses > 0 && !stunned && p.dashT <= 0.1 + EPS) {
+  // (A barricade needs somewhere to stand; with nowhere, the press does nothing.)
+  const bar = (pressed & BTN.ability) && sp.ability.id === 'barricade' && p.uses > 0 && !stunned ? world.barSpot(p) || 0 : null;
+  if (bar === 0) ev.noRoom = true;
+  if ((pressed & BTN.ability) && p.uses > 0 && !stunned && p.dashT <= 0.1 + EPS && bar !== 0) {
     const id = sp.ability.id;
+    if (bar) ev.bar = bar;
     p.uses--;
     if (p.cd <= 0) p.cd = sp.ability.cd;
     ev.ability = id;

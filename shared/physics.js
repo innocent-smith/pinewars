@@ -1,7 +1,7 @@
 // Collision world: terrain height function + breakable boxes + tree trunks and rocks (circles).
 // Bodies are upright cylinders. Used identically by the server and for client prediction.
 import { pineholdGround, makeGrade } from './terrain.js';
-import { STEP, MEND, CHARGE } from './species.js';
+import { STEP, MEND, CHARGE, BAR, BODY_H } from './species.js';
 
 const CELL = 4;
 
@@ -13,17 +13,20 @@ export class World {
     this.grade = map.grade || makeGrade(this.ground);
     // A river nobody can wade: { level } (the water's surface), or null.
     this.water = map.water || null;
-    this.pieces = map.pieces;
+    // Barricade sections move about, so each World has its own copies of those (rooms share the rest).
+    this.pieces = map.pieces.map((p) => (p.slot ? { ...p } : p));
+    this.slot0 = map.slot0 ?? this.pieces.length;
     this.alive = new Uint8Array(this.pieces.length).fill(1);
     this.hp = new Float32Array(this.pieces.length);
-    this.pieces.forEach((p, i) => { this.hp[i] = p.hp; });
+    this.pieces.forEach((p, i) => { this.hp[i] = p.hp; if (p.slot) this.alive[i] = 0; });
     this.grid = new Map();
     this.circles = [];
     for (const t of map.trees) this.circles.push({ x: t.x, z: t.z, r: t.r, y0: t.y - 1, y1: t.y + 12 });
     for (const r of map.rocks) this.circles.push({ x: r.x, z: r.z, r: r.r, y0: r.y - 1, y1: r.y + r.h });
     this.cgrid = new Map();
     this.circles.forEach((c, i) => this._insert(this.cgrid, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r, i));
-    this.pieces.forEach((p, i) => this._insert(this.grid, p.x - p.sx / 2, p.z - p.sz / 2, p.x + p.sx / 2, p.z + p.sz / 2, i));
+    this.pieces.forEach((p, i) => { if (!p.slot) this._insert(this.grid, p.x - p.sx / 2, p.z - p.sz / 2, p.x + p.sx / 2, p.z + p.sz / 2, i); });
+    this.placed = new Uint8Array(this.pieces.length); // a barricade section that's in the grid where it stands
     this.stamp = new Uint32Array(this.pieces.length);
     this.stampN = 1;
     this.dependents = this.pieces.map(() => []);
@@ -36,6 +39,91 @@ export class World {
         const k = cx * 4096 + cz;
         let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i);
       }
+  }
+
+  _remove(grid, x0, z0, x1, z1, i) {
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+      for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) {
+        const a = grid.get(cx * 4096 + cz), j = a ? a.indexOf(i) : -1;
+        if (j >= 0) a.splice(j, 1);
+      }
+  }
+
+  // ---- barricades ----
+  // The sections of barricade b (piece ids).
+  barIds(b) { const out = []; for (let k = 0; k < BAR.segs; k++) out.push(this.slot0 + b * BAR.segs + k); return out; }
+  // The other sections of the barricade a section belongs to (itself included), or just [id] for any other piece.
+  siblings(id) { const p = this.pieces[id]; return p && p.slot ? this.barIds(p.bar) : [id]; }
+  // Where a beaver standing here, facing this way, would put a barricade: per section { x, y, z, ry } or null where
+  // one can't stand (in a wall, a tree or deep water, beyond a wall, or off a ledge). null if too few can.
+  barSpot(p) {
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = -fz, rz = fx; // ahead, and to the right
+    const feet = p.onGround ? p.y : this.groundAt(p.x, p.z, p.r, p.y + 0.1);
+    const out = [], tmp = [], ctmp = [], half = (BAR.segs - 1) / 2;
+    let n = 0;
+    for (let k = 0; k < BAR.segs; k++) {
+      const o = k - half, end = Math.abs(o) >= half && half > 0 ? Math.sign(o) : 0;
+      // Straight across in the middle; the end sections turned back toward the beaver, like a bracket.
+      let along = o * BAR.len, back = 0;
+      if (end) { const a = BAR.wing; along = Math.sign(o) * ((half - 0.5) * BAR.len + Math.cos(a) * BAR.len / 2); back = Math.sin(a) * BAR.len / 2; }
+      const x = p.x + fx * (BAR.dist - back) + rx * along, z = p.z + fz * (BAR.dist - back) + rz * along;
+      const ry = p.yaw - end * BAR.wing;
+      out.push(null);
+      if (this.deep(x, z)) continue;
+      const g = this.groundAt(x, z, 0.2, feet + 0.6, tmp);
+      if (Math.abs(g - feet) > BAR.rise) continue;
+      // Not through a wall: the beaver must be able to reach where it goes.
+      const dx = x - p.x, dz = z - p.z, dy = g + 0.8 - (feet + 1.0), l = Math.hypot(dx, dy, dz);
+      if (this.raycast(p.x, feet + 1.0, p.z, dx / l, dy / l, dz / l, l, { noTrees: true })) continue;
+      const box = barBox(x, g - 0.08, z, ry);
+      // Not inside anything standing (a section that would be is left out: whatever's there fills the gap).
+      let clear = true;
+      this.boxesIn(box.x - box.sx / 2, box.z - box.sz / 2, box.x + box.sx / 2, box.z + box.sz / 2, tmp);
+      for (const i of tmp) {
+        const q = this.pieces[i];
+        if (q.y + q.sy <= g + STEP || q.y >= g + BODY_H) continue;
+        if (Math.max(q.x - q.sx / 2, box.x - box.sx / 2) < Math.min(q.x + q.sx / 2, box.x + box.sx / 2) - 0.05 && Math.max(q.z - q.sz / 2, box.z - box.sz / 2) < Math.min(q.z + q.sz / 2, box.z + box.sz / 2) - 0.05) { clear = false; break; }
+      }
+      if (clear) for (const i of this.circlesIn(box.x - box.sx / 2 - 1, box.z - box.sz / 2 - 1, box.x + box.sx / 2 + 1, box.z + box.sz / 2 + 1, ctmp)) {
+        const c = this.circles[i];
+        if (c.y1 <= g + STEP || c.y0 >= g + BODY_H) continue;
+        if (circleRect(c.x, c.z, c.r, box)) { clear = false; break; }
+      }
+      if (!clear) continue;
+      out[k] = { x, y: g - 0.08, z, ry };
+      n++;
+    }
+    return n >= BAR.need ? out : null;
+  }
+  // Put barricade b up where barSpot said (sections left out stay down), whole.
+  placeBar(b, segs) {
+    this.clearBar(b);
+    this.barIds(b).forEach((id, k) => {
+      const s = segs[k];
+      if (!s) return;
+      const p = this.pieces[id];
+      Object.assign(p, barBox(s.x, s.y, s.z, s.ry));
+      this._insert(this.grid, p.x - p.sx / 2, p.z - p.sz / 2, p.x + p.sx / 2, p.z + p.sz / 2, id);
+      this.placed[id] = 1; this.alive[id] = 1; this.hp[id] = p.hp;
+    });
+  }
+  // Take barricade b down (out of the grid; nothing left of it).
+  clearBar(b) {
+    for (const id of this.barIds(b)) {
+      const p = this.pieces[id];
+      if (this.placed[id]) this._remove(this.grid, p.x - p.sx / 2, p.z - p.sz / 2, p.x + p.sx / 2, p.z + p.sz / 2, id);
+      this.placed[id] = 0; this.alive[id] = 0; this.hp[id] = 0;
+    }
+  }
+  // Barricades standing: per one, its number and sections ([x, y, z, ry] or null).
+  barsUp() {
+    const out = [];
+    for (let b = 0; b < BAR.pool; b++) {
+      const ids = this.barIds(b);
+      if (!ids.some((id) => this.alive[id])) continue;
+      out.push({ b, hp: Math.max(...ids.map((id) => this.hp[id])), segs: ids.map((id) => { const p = this.pieces[id]; return this.alive[id] ? [p.x, p.y, p.z, p.ry] : null; }) });
+    }
+    return out;
   }
 
   // Alive piece ids overlapping a ground-plane rectangle.
@@ -197,6 +285,8 @@ export class World {
   destroy(id, out = []) {
     if (!this.alive[id]) return out;
     this.alive[id] = 0; this.hp[id] = 0; out.push(id);
+    // A barricade comes down all together.
+    if (this.pieces[id].slot) for (const s of this.siblings(id)) if (s !== id) this.destroy(s, out);
     for (const d of this.dependents[id]) {
       if (!this.alive[d]) continue;
       const p = this.pieces[d];
@@ -251,7 +341,14 @@ export class World {
   reset() {
     this.alive.fill(1);
     this.pieces.forEach((p, i) => { this.hp[i] = p.hp; });
+    for (let b = 0; b < BAR.pool && this.slot0 < this.pieces.length; b++) this.clearBar(b);
   }
+}
+
+// A barricade section's box: one `len` long and `thick` through, turned to ry, held in the smallest upright box round it.
+export function barBox(x, y, z, ry) {
+  const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
+  return { x, y, z, ry, sx: BAR.len * c + BAR.thick * s, sz: BAR.len * s + BAR.thick * c };
 }
 
 export function circleRect(x, z, r, p) {

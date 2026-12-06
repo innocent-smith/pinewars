@@ -177,6 +177,17 @@ export const SOUNDS = {
   arrowOut: [3, 0.26, (s) => { s.air({ d: 0.17, f: [1400, 4200], q: 2, v: 0.8, env: (u) => Math.sin(Math.PI * u) * (0.7 + 0.3 * Math.sin(u * 60)) }); s.ring([[1150, 1, 0.03], [2300, 0.6, 0.02]], { t: 0.16, v: 0.4 }); s.ring([[760, 1, 0.03]], { t: 0.03, v: 0.25 }); }],
   nock: [3, 0.16, (s) => { s.ring([[1180, 1, 0.025], [2350, 0.8, 0.02], [4100, 0.4, 0.012]], { v: 0.8 }); s.ring([[196, 1, 0.07]], { t: 0.012, v: 0.4 }); s.air({ d: 0.008, f: 4000, type: 'hp', v: 0.4, a: 0.0005 }); }],
 
+  // ---- the beaver's crossbow and barricade ----
+  // Let go: a short, heavy string slap (a thicker, lower string than a bow's), the stock's wooden clack, and the bundle
+  // rattling apart as it leaves.
+  xbow: [4, 0.6, (s) => { const f = s.between(66, 74); for (let h = 1; h < 8; h++) s.ring([[f * h * (1 + 0.001 * h * h), 1 / h ** 1.2, 0.2 / h ** 0.6]], { t: 0.003, v: 0.55, jit: 0.003 }); s.ring(scale(BEAM, s.between(1.4, 1.65), 0.6), { v: 0.55 }); thud(s, 0, 170, 70, 0.08, 0.55); s.air({ d: 0.02, f: [4200, 1200], type: 'lp', q: 0.8, v: 0.8, a: 0.0005 }); swish(s, { d: 0.22, at: 0.22, lo: 900, hi: 3600, w: 0.14, q: 1, v: 0.45 }); s.bits(10, { t: 0.008, d: 0.07, one: (t, k) => s.air({ t, d: 0.01, f: s.between(2500, 6000), q: 2, v: 0.25 * k, a: 0.001 }) }); s.sat(1.5); }],
+  // Cranking the string back: a ratchet's clicks over a creak, and the latch catching.
+  crank: [3, 0.46, (s) => { for (let i = 0; i < 4; i++) { const t = i * 0.07 + s.r() * 0.012; s.ring([[s.between(1900, 2300), 1, 0.012], [3900, 0.5, 0.008]], { t, v: 0.45 }); s.ring([[s.between(300, 360), 1, 0.03]], { t, v: 0.22 }); } s.creak({ d: 0.4, hz: (u) => 30 + 30 * u, res: [[480, 1, 0.02], [1000, 0.6, 0.015]], v: 0.16, env: (u) => 0.4 + 0.6 * u }); s.ring([[1300, 1, 0.03], [2600, 0.7, 0.02]], { t: 0.37, v: 0.7 }); s.ring([[240, 1, 0.05]], { t: 0.375, v: 0.3 }); }],
+  // A spray of sticks into timber: a patter of small knocks.
+  sticksIn: [4, 0.3, (s) => { s.bits(5, { d: 0.06, pow: 1, one: (t, k) => { s.ring([[s.between(380, 540), 1, 0.04], [s.between(900, 1300), 0.6, 0.025]], { t, v: 0.5 * k, jit: 0.08 }); s.air({ t, d: 0.008, f: [4500, 1500], type: 'lp', q: 0.8, v: 0.3 * k, a: 0.0005 }); } }); s.sat(1.3); }],
+  // A barricade driven into the ground: an earthy thump, the bundles clattering home, twigs rustling.
+  barricade: [3, 0.9, (s) => { thud(s, 0, 130, 45, 0.25, 1); s.air({ d: 0.12, f: [1200, 180], type: 'lp', q: 0.8, v: 0.8, a: 0.002 }); s.bits(14, { t: 0.02, d: 0.35, pow: 1.3, one: (t, k) => s.ring(scale(LOG, s.between(1.2, 2.2), 0.5), { t, v: 0.3 * k, jit: 0.08 }) }); s.bits(40, { d: 0.6, pow: 1.4, one: (t, k) => s.air({ t, d: s.between(0.01, 0.03), f: s.between(1800, 6000), q: 1.4, v: 0.2 * k, a: 0.002 }) }); s.ring(BEAM, { t: 0.05, v: 0.4 }); s.sat(1.4); }],
+
   // ---- feet, falls and bodies ----
   step: [6, 0.2, (s) => { thud(s, 0, 120, 62, 0.06, 0.55); s.air({ d: 0.05, f: [700, 180], type: 'lp', q: 0.8, v: 0.8, a: 0.002 }); s.bits(9, { t: 0.004, d: 0.1, pow: 1.3, one: (t, k) => s.air({ t, d: s.between(0.008, 0.024), f: s.between(1900, 5200), q: 1.5, v: 0.22 * k, a: 0.002 }) }); s.air({ t: 0.05, d: 0.05, f: [900, 350], type: 'lp', q: 0.8, v: 0.25, a: 0.008 }); }],
   // In grass: a softer, duller footfall and the blades brushing past, with none of the bare ground's grit.
@@ -232,6 +243,7 @@ const THROATS = {
   hare: { f0: 520, tract: 0.56, rough: 0.06, growl: 50, breath: 0.2, edge: 0.35 },
   fox: { f0: 370, tract: 0.72, rough: 0.2, growl: 44, breath: 0.18, edge: 0.55 },
   mole: { f0: 205, tract: 0.92, rough: 0.25, growl: 22, breath: 0.4, edge: 0.45 },
+  beaver: { f0: 265, tract: 0.84, rough: 0.2, growl: 30, breath: 0.32, edge: 0.5 },
 };
 // [seconds, pitch over time, first and second formants over time, loudness over time]
 const CRIES = {

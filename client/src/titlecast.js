@@ -1,4 +1,4 @@
-// Behind the menus: the attackers' camp at sundown, the five of them about the fire and the fort on its hill beyond.
+// Behind the menus: the attackers' camp at sundown, the six of them about the fire and the fort on its hill beyond.
 import * as THREE from 'three';
 import { makeCreature, animateCreature } from './art/motion.js';
 import { blobShadow } from './art/world.js';
@@ -7,7 +7,7 @@ import { SHOW } from './preview.js';
 
 export const TITLE_TOD = 0.62; // how far on the evening is
 // [who, x, z, which way they face]
-const PLACES = [['wolf', 1.75, 59.9, 0.35], ['badger', 3.2, 58.7, -0.2], ['hare', -0.45, 60.0, 0.75], ['fox', 1.15, 57.5, 0.15], ['mole', -1.85, 58.6, 0.7]];
+const PLACES = [['wolf', 1.75, 59.9, 0.35], ['badger', 3.2, 58.7, -0.2], ['hare', -0.45, 60.0, 0.75], ['fox', 1.15, 57.5, 0.15], ['mole', -1.85, 58.6, 0.7], ['beaver', 0.3, 59.25, 0.3]];
 
 const WINNERS = [[0.35, 59.5, 0.1], [1.75, 58.7, -0.15], [-1.1, 58.8, 0.45], [2.75, 57.5, -0.35], [-2.2, 57.7, 0.7]];
 

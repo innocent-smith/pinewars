@@ -89,7 +89,7 @@ input[type=range] { width: 100%; accent-color: var(--russet); }
 #btn-switch { grid-column: 1 / -1; }
 .right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .right h2 { margin-bottom: 12px; }
-.species-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.species-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .sp-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: var(--paper-2); border: 2.5px solid var(--ink); border-radius: var(--wobble-2); padding: 8px; text-align: left; box-shadow: 2px 3px 0 rgba(42,29,21,.35); min-width: 0; }
 .sp-card img { width: 100%; aspect-ratio: 1; object-fit: contain; background: radial-gradient(circle at 50% 60%, #fbf4e2, #e6d2a6); border-radius: 8px; }
 .sp-card b { font-family: var(--display); font-size: 22px; line-height: 1; }
@@ -128,7 +128,7 @@ input[type=range] { width: 100%; accent-color: var(--russet); }
 .side[aria-pressed="true"], .pick[aria-pressed="true"] { background: #fbf4e2; outline: 3px solid var(--russet); outline-offset: 1px; }
 .side[data-team="1"][aria-pressed="true"], .picker[data-team="1"] .pick[aria-pressed="true"] { outline-color: var(--bluebell); }
 .side:focus-visible, .pick:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
-.pick-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.pick-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .pick { display: flex; flex-direction: column; align-items: center; background: var(--paper-2); border: 2.5px solid var(--ink); border-radius: var(--wobble-2); box-shadow: 2px 3px 0 rgba(42,29,21,.35); padding: 6px 4px 8px; min-width: 0; transition: transform .12s, box-shadow .12s; }
 .pick img { width: 100%; max-width: 104px; aspect-ratio: 1; object-fit: contain; }
 .pick b { font-family: var(--display); font-size: 21px; line-height: 1; }
@@ -156,7 +156,7 @@ input[type=range] { width: 100%; accent-color: var(--russet); }
   .picker { grid-template-columns: minmax(0, 1fr); }
   .sides { flex-direction: row; }
   .side { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .pick-row { gap: 6px; }
+  .pick-row { gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pick b { font-size: 17px; } .pick small { display: none; }
   .pick-foot { flex-wrap: wrap; } .pick-foot .note { flex: 1 0 100%; } .pick-foot button.big { flex: 1; }
 }
