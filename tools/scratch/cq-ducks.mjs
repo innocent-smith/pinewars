@@ -1,0 +1,39 @@
+// The ducks: find them, watch them paddle from 9 m, then step in close and watch them scatter.
+import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
+import { spawn, execSync } from 'node:child_process';
+const PORT = 3095;
+const srv = spawn('node', ['server/index.js'], { cwd: '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
+await new Promise((r) => srv.stdout.on('data', (d) => /listening/.test(d) && r()));
+const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [];
+const p = await b.newPage({ viewport: { width: 1000, height: 562 } });
+p.on('pageerror', (e) => errs.push('PAGE ' + e.message));
+await p.addInitScript(() => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'high' })); localStorage.setItem('pw.battle', '"conquest"'); });
+await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
+await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
+await p.click('#btn-quick'); await p.click('#mu-mode button[data-mode="conquest"]'); await p.click('#btn-mu-go');
+await p.waitForFunction(() => window.__pw.game.active && window.__pw.world.map.id === 'brackenford', null, { timeout: 120000 });
+await p.evaluate(() => {
+  const r = window.__pw.renderer;
+  document.querySelectorAll('#hud').forEach((e) => { e.style.visibility = 'hidden'; });
+  // A camera that hangs back from the ducks at a set distance, on the bank side.
+  window.__cam = { d: 9, fixed: null };
+  const orig = r.render.bind(r);
+  r.render = (dt) => {
+    const D = r.cq.ducks[0], C = window.__cam;
+    if (!C.fixed && D.g.visible) { const R = window.__pw.world.map.river, dz = Math.sign(D.z - R.rz(D.x)) || 1; C.fixed = [D.x + 5, D.z - dz * 7.5, D.x, D.z]; }
+    if (C.fixed) { const [x, z, tx, tz] = C.fixed, g = window.__pw.world.ground(x, z); r.camera.position.set(x, Math.max(g, -1) + 1.6, z); r.camera.lookAt(tx, -0.9, tz); r.camera.updateMatrixWorld(); }
+    orig(dt, false);
+  };
+});
+await p.waitForTimeout(1500);
+const files = [];
+const shot = async (n) => { const f = `tools/scratch/out/ducks-${n}.png`; await p.screenshot({ path: f }); files.push(f); };
+await shot(0); await p.waitForTimeout(1200); await shot(1);
+// Step in close: the camera moves to 4 m (it counts as someone near).
+await p.evaluate(() => { const D = window.__pw.renderer.cq.ducks[0], C = window.__cam; C.fixed = [D.x + 2.5, C.fixed[1] + (D.z - C.fixed[1]) * 0.55, D.x, D.z]; });
+for (let i = 2; i < 6; i++) { await p.waitForTimeout(450); await shot(i); }
+console.log('errors', errs.join(' | ') || 'none', await p.evaluate(() => JSON.stringify(window.__pw.renderer.cq.duck)));
+await b.close(); srv.kill('SIGTERM');
+execSync(`ffmpeg -y -loglevel error ${files.map((f) => `-i ${f}`).join(' ')} -filter_complex "${files.map((_, i) => `[${i}:v]scale=500:281[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}xstack=inputs=${files.length}:layout=${files.map((_, i) => `${(i % 2) * 500}_${Math.floor(i / 2) * 281}`).join('|')}" tools/scratch/out/ducks.png`);
+setTimeout(() => process.exit(0), 300);

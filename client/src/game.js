@@ -164,7 +164,8 @@ export class ClientGame {
       this.r.setViewmodel(me.species, this.myTeam());
       this.hud.spawned(me.species, this.myTeam());
       // The first Conquest battle on this device: a word on how it works.
-      if (this.mode === 'conquest') { let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {} if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it. Hold more banners than they do to drain their tickets. Knocked out, pick where to come back.', 7000), 6500); }
+      // (Joining a battle already under way, there's no opening title to wait for.)
+      if (this.mode === 'conquest' && this.g?.[2] === 'live') this.cqTip(1500);
       play('spawn', null, 0.7);
       return;
     }
@@ -523,7 +524,7 @@ export class ClientGame {
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {
         play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
-        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); break; }
+        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
       } break;
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
@@ -549,6 +550,12 @@ export class ClientGame {
   }
 
   // A banner changing hands: taken by a side (own 0 or 1), or pulled back to nobody's (-1).
+  // The first Conquest battle on this device: a word on how it works, once the opening title has gone.
+  cqTip(ms) {
+    let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {}
+    if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it: more of you take it faster. Knocked out, pick where to come back.', 7000), ms);
+  }
+
   flagEvent(i, own, was) {
     const m = this.world.map.flags && this.world.map.flags[i];
     if (!m) return;
