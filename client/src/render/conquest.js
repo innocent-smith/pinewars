@@ -172,6 +172,62 @@ export function buildConquest(r, scene, map, worldMat) {
     out.water = water;
   }
 
+  // ---------------- the weirs ----------------
+  // A low line of dressed stones across the river up past the east bridge and down past the west one, the water
+  // spilling white over it. (Out in the deep, where nobody can stand, so it's only drawn.)
+  {
+    const blocks = [], RW = rng(66), flow = map.water.flow || -1;
+    out.weirs = [];
+    for (const x0 of [60, -60]) {
+      const hw = R.halfW(x0) + 0.7;
+      for (let v = -hw; v <= hw + 0.01; v += 0.64) {
+        const z = R.zAt(x0, v), h = 0.7 + RW() * 0.06;
+        blocks.push(faceTint(new THREE.BoxGeometry(0.85, h, 0.6).applyMatrix4(trs(x0 + (RW() - 0.5) * 0.08, L + 0.06 - h / 2 + (RW() - 0.5) * 0.05, z, 0, (RW() - 0.5) * 0.12, 0)), (x, y, zz, nx, ny) => (ny > 0.5 ? mixHex('#7f8a62', '#a3a08a', N(x * 3, zz * 3)) : mixHex('#6f6a5e', '#8e877a', N(x * 2 + y, zz * 2)))));
+      }
+      // The white water: a strip spilling off the downstream side, streaked and running with the current.
+      // (How white each corner is lives in the strip itself, so the picture can scroll freely over it: a solid sheet at
+      // the lip, and streaks that thin out downstream.)
+      const cols = 8, rows = 14, pos = [], uv = [], idx = [], sheetA = [], streakA = [];
+      for (let i = 0; i <= cols; i++) for (let j = 0; j <= rows; j++) {
+        const u = i / cols, v = -hw + (2 * hw * j) / rows, x = x0 + flow * (0.3 + u * 4.6), edge = Math.min(1, (hw - Math.abs(v)) / 0.8);
+        pos.push(x, L + 0.012, R.zAt(x, v)); uv.push((j / rows) * 3, u * 1.5);
+        sheetA.push(1, 1, 1, Math.max(0, 1 - u / 0.3) ** 1.4 * 0.92 * edge); streakA.push(1, 1, 1, (1 - u) ** 1.3 * edge);
+      }
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const a = i * (rows + 1) + j, b = a + rows + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+      const mk = (col) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex(idx); return g; };
+      out.weirs.push({ x: x0, z: R.zAt(x0, 0), hw, g: mk(streakA), sheet: mk(sheetA) });
+    }
+    scene.add(outlined(mergeGeometries(blocks.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+    // The foam picture: streaks thinning out downstream (u runs down the strip, so the fade is down the picture).
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const x = c.getContext('2d');
+    for (let i = 0; i < 150; i++) {
+      const px = Math.random() * 128, py = Math.random() * 128, len = 10 + Math.random() * 34;
+      x.strokeStyle = `rgba(255,252,240,${0.45 + Math.random() * 0.5})`; x.lineWidth = 2 + Math.random() * 4; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(px, py); x.lineTo(px + (Math.random() - 0.5) * 6, py + len); x.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+    const tex2 = tex.clone(); tex2.needsUpdate = true;
+    // (Two layers, scrolling at different speeds, so the white water churns.)
+    out.weirFoam = [tex, tex2];
+    for (const W of out.weirs) {
+      // (Two-sided: laid out downstream, which on the west weir runs the other way.)
+      const sh = new THREE.Mesh(W.sheet, new THREE.MeshBasicMaterial({ color: '#f7f3e4', vertexColors: true, transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide }));
+      sh.renderOrder = 3; scene.add(sh);
+      for (const [t, k] of [[tex, 1], [tex2, 0.65]]) {
+        const m = new THREE.Mesh(W.g, new THREE.MeshBasicMaterial({ map: t, vertexColors: true, transparent: true, depthWrite: false, fog: true, opacity: k, side: THREE.DoubleSide }));
+        m.renderOrder = 4; scene.add(m);
+      }
+    }
+    // A glassy lip of foam right along the stones.
+    for (const W of out.weirs) {
+      const lip = [];
+      for (let j = 0; j <= 20; j++) { const v = -W.hw + (2 * W.hw * j) / 20; lip.push(new THREE.Vector3(W.x + flow * 0.4, L + 0.03, R.zAt(W.x + flow * 0.4, v))); }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lip), 30, 0.09, 4, false);
+      const m = new THREE.Mesh(tube, new THREE.MeshBasicMaterial({ color: '#f4efdc', fog: true })); m.renderOrder = 3; scene.add(m);
+    }
+  }
+
   // ---------------- bridges ----------------
   {
     const parts = [], R0 = rng(5);
@@ -858,7 +914,7 @@ export function buildConquest(r, scene, map, worldMat) {
     for (let i = 0; i < 4000 && pads.length < (fine ? 160 : 70); i++) {
       const x = (RR() - 0.5) * 170, side = RR() < 0.5 ? -1 : 1, v = side * (R.halfW(x) - RR() * 1.6), z = R.zAt(x, v);
       const g = groundHeight(x, z);
-      if (g > L - 0.2 || Math.abs(x) < 20) continue;
+      if (g > L - 0.2 || Math.abs(x) < 20 || Math.abs(Math.abs(x) - 58) < 4) continue; // (none on the isle or in the weirs' white water)
       if (map.bridges.some((b) => Math.abs(x - b.x) < b.w / 2 + 3 && z > b.z0 - 3 && z < b.z1 + 3)) continue;
       if (N(x * 0.2 + 40, z * 0.2) < 0.5) continue;
       pads.push([x, z, 0.35 + RR() * 0.35, RR() * 6.28, RR() < 0.18]);
@@ -1362,6 +1418,21 @@ export function buildConquest(r, scene, map, worldMat) {
       setRiver(Math.max(0, 1 - Math.max(0, edge) / 26) * (c.y > L - 0.5 ? 1 : 0.3));
     }
     out.water.material.uniforms.uTime.value = t;
+    // The white water over the weirs: churning, spray, and its rush when you're near.
+    if (out.weirFoam) {
+      out.weirFoam[0].offset.set(t * 0.05, -t * 0.55); out.weirFoam[1].offset.set(-t * 0.03 + 0.37, -t * 0.32 + 0.5);
+      const c = r.camera.position;
+      for (const W of out.weirs) {
+        const d = Math.hypot(c.x - W.x, c.z - W.z);
+        if (d > 45) continue;
+        if ((W.sprayT = (W.sprayT ?? 0) - dt) <= 0) {
+          W.sprayT = 0.08 + Math.random() * 0.1;
+          const v = (Math.random() - 0.5) * 2 * W.hw, x = W.x + (map.water.flow || -1) * 0.5;
+          r.fx.puff(x, L + 0.12, R.zAt(x, v), { vy: 0.5 + Math.random() * 0.6, vx: (map.water.flow || -1) * 0.8, vz: 0, size: 0.25, grow: 1.6, life: 0.8, drag: 2 });
+        }
+        if (d < 26 && (W.rushT = (W.rushT ?? 0) - dt) <= 0) { W.rushT = 0.35 + Math.random() * 0.3; play('splash', [W.x, L, W.z + (Math.random() - 0.5) * W.hw], 0.12 + 0.18 * (1 - d / 26), 0.6 + Math.random() * 0.3); }
+      }
+    }
     for (const w of out.wheels) {
       w.grp.rotation.z -= dt * 0.55;
       if (w.gear) { w.gear.rotation.z = w.grp.rotation.z; w.runner.rotation.y += dt * 1.4; }
