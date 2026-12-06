@@ -46,7 +46,7 @@ export const SPECIES = {
     // nock: seconds to crank the string back and drop in the next bundle.
     weapon: { kind: 'crossbow', name: 'Stick crossbow', sticks: 8, dmg: 8, spread: 0.085, full: 4, range: 15, far: 0.25, head: 1.25, nock: 1.35, structure: 0.6 },
     block: { guard: 110, slow: 0.5 },
-    ability: { id: 'barricade', name: 'Barricade', cd: 14, desc: 'Throw up a wall of woven sticks in front of you. It stops arrows and anyone trying to get by until it is smashed.' },
+    ability: { id: 'barricade', name: 'Barricade', cd: 14, desc: 'Throw up a wall of woven sticks in front of you. It stops arrows and anyone trying to get by until the other side smashes it. Two can stand at once.' },
   },
 };
 // Melee combos: quick presses chain three strikes. Each step scales the weapon's own timing and
