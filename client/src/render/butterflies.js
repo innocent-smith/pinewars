@@ -22,21 +22,21 @@ export class Butterflies {
   update(dt, t, cam, on) {
     this.mesh.visible = on;
     if (!on) return;
-    const { o, w } = this;
+    const { o, w } = this, floor = this.floor || groundHeight, fort = this.fort !== false;
     this.list.forEach((b, i) => {
       b.t += dt;
       const far = Math.hypot(b.x - cam.x, b.z - cam.z);
       if (b.y < -50 || far > 24) { // somewhere on the grass not far off
         const a = Math.random() * Math.PI * 2, d = 6 + Math.random() * 14, x = cam.x + Math.cos(a) * d, z = cam.z + Math.sin(a) * d;
-        if (Math.abs(x) > 70 || Math.abs(z) > 80 || (x > FORT.x0 - 1 && x < FORT.x1 + 1 && z > FORT.z0 - 1 && z < FORT.z1 + 1)) { b.y = -99; this.mesh.setMatrixAt(i * 2, ZERO); this.mesh.setMatrixAt(i * 2 + 1, ZERO); return; }
-        b.x = b.hx = x; b.z = b.hz = z; b.y = groundHeight(x, z) + 0.6; b.next = b.t + 2;
+        if (Math.abs(x) > 70 || Math.abs(z) > 80 || (fort && x > FORT.x0 - 1 && x < FORT.x1 + 1 && z > FORT.z0 - 1 && z < FORT.z1 + 1)) { b.y = -99; this.mesh.setMatrixAt(i * 2, ZERO); this.mesh.setMatrixAt(i * 2 + 1, ZERO); return; }
+        b.x = b.hx = x; b.z = b.hz = z; b.y = floor(x, z) + 0.6; b.next = b.t + 2;
       }
       if (b.t > b.next) { const a = Math.random() * 6.28, d = 0.6 + Math.random() * 2.6; b.hx += Math.cos(a) * d; b.hz += Math.sin(a) * d; b.next = b.t + 1 + Math.random() * 3; }
       // Fluttering toward it, never straight.
       const dx = b.hx - b.x + Math.sin(b.t * 2.3 + b.ph) * 0.5, dz = b.hz - b.z + Math.cos(b.t * 1.9 + b.ph) * 0.5, want = Math.atan2(-dx, -dz);
       b.yaw += Math.atan2(Math.sin(want - b.yaw), Math.cos(want - b.yaw)) * Math.min(1, dt * 4);
       b.x -= Math.sin(b.yaw) * b.sp * dt; b.z -= Math.cos(b.yaw) * b.sp * dt;
-      const wantY = groundHeight(b.x, b.z) + 0.55 + Math.sin(b.t * 0.9 + b.ph) * 0.3 + Math.sin(b.t * 5.1 + b.ph) * 0.09;
+      const wantY = floor(b.x, b.z) + 0.55 + Math.sin(b.t * 0.9 + b.ph) * 0.3 + Math.sin(b.t * 5.1 + b.ph) * 0.09;
       b.y += (wantY - b.y) * Math.min(1, dt * 3);
       const glide = Math.sin(b.t * 1.3 + b.ph * 2) > 0.75, flap = glide ? 0.5 : 0.15 + 0.95 * (0.5 + 0.5 * Math.sin(b.t * 24 + b.ph));
       o.position.set(b.x, b.y, b.z); o.rotation.set(0.25, b.yaw, Math.sin(b.t * 3 + b.ph) * 0.2);

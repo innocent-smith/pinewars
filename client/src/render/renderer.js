@@ -312,6 +312,8 @@ export class Renderer {
       if (this.t - (this._thumpT ?? -1) > 0.08) { this._thumpT = this.t; play('thump', [x, y, z], 0.35 + size * 0.3); }
     };
 
+    // Butterflies keep above the river, and only Pinehold has a fort to keep out of.
+    if (this.butterflies) { const W = map.water; this.butterflies.floor = W ? (x, z) => Math.max(groundHeight(x, z), W.level + 0.2) : null; this.butterflies.fort = map.mode !== 'conquest'; }
     this.fx.darkAt = null;
     if (map.mode === 'conquest') {
       this.flags = []; this.pennants = []; this.ring = null; this.capArc = null;
@@ -1103,7 +1105,8 @@ export class Renderer {
     for (const t of this.torches) if (t.visible) { const u = t.userData, f = 0.85 + Math.sin(this.t * 13 + u.ph) * 0.08 + Math.sin(this.t * 7.3 + u.ph * 2) * 0.07, fs = u.fs ?? 0.42; u.flame.scale.set(fs * f, fs * 1.2 * f, 1); u.glow.material.opacity = 0.75 * f; }
     if (this.lamps) this.lightLamps(dt);
     this.sky.update(this.t);
-    if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < 0.35);
+    // (By the river, whose battles all run late in the day, they're out through the golden afternoon too.)
+    if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < (this.cq ? 0.55 : 0.35));
     // Motes drift and wrap around the camera so there are always some nearby.
     {
       const p = this.motes.geometry.getAttribute('position'), c = this.camera.position;

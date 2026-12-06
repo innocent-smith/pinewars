@@ -303,7 +303,7 @@ body.touch .hud-bottom .ability { display: none; }
 body.touch .hud-bottom { right: auto; }
 body.touch #killfeed { top: 92px; }
 /* In Conquest the ticket bars run wide across the top: on a narrower window the kill feed goes under them. */
-@media (max-width: 1300px) { body.cq #killfeed { top: 74px; } }
+@media (max-width: 1300px) { body.cq:not(.touch) #killfeed { top: 74px; } }
 
 #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: var(--paper); place-items: center; text-align: center; padding: 24px; font: 800 24px var(--ui); }
 @media (orientation: portrait) and (pointer: coarse) { body.playing #rotate { display: grid; } }
