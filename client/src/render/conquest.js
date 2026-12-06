@@ -986,6 +986,7 @@ export function buildConquest(r, scene, map, worldMat) {
           if (!fast && d.wings.length && (d.dabAt -= dt) <= 0) { d.dabAt = 5 + Math.random() * 9; d.dab = 0; }
           let tip = 0;
           if (d.dab != null) { d.dab += dt; tip = Math.sin(Math.min(1, d.dab / 1.6) * Math.PI); if (d.dab > 1.6) d.dab = null; }
+          d.g.visible = Math.hypot(d.x - c.x, d.z - c.z) < 50;
           d.g.position.set(d.x, L - 0.03 + Math.sin(t * 2.2 + d.ph) * 0.012, d.z);
           d.g.rotation.y = d.yaw;
           d.bodyG.rotation.x = tip * 1.25 + (fast ? -0.12 : 0);
@@ -1003,7 +1004,9 @@ export function buildConquest(r, scene, map, worldMat) {
       for (const f of out.frogs) {
         f.t += dt;
         if (f.state === 'sit') {
-          if (Math.abs(f.x - c.x) > 40) continue;
+          // (Too small to see from far off: not drawn at all.)
+          f.m.visible = Math.abs(f.x - c.x) < 40 && Math.abs(f.z - c.z) < 40;
+          if (!f.m.visible) continue;
           let near = Math.hypot(f.x - c.x, f.z - c.z);
           for (const a of r.avatars.values()) if (a.group.visible) near = Math.min(near, Math.hypot(a.group.position.x - f.x, a.group.position.z - f.z));
           // (A throat that puffs now and then.)

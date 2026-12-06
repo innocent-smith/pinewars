@@ -178,6 +178,7 @@ export class Renderer {
       // (A stone bridge sounds like stone, not boards.)
       if (y > h + 0.3) return stoneDecks.some((b) => Math.abs(x - b.x) < b.w / 2 && z > b.z0 - 0.2 && z < b.z1 + 0.2) ? 'step' : 'stepWood';
       if (h < wl + 0.02) return 'stepWet'; // (wading in the shallows)
+      if (this.cq && this.cq.caveAt(x, z, y) > 0.5) return 'step'; // (bare rock and grit under the cave roofs)
       if (this.weather === 'drizzle') return 'stepWet';
       if (road(x, z) > 0.3) return 'step';
       const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
