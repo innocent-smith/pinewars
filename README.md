@@ -64,7 +64,8 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 - Brackenford pictures from a local server: `node tools/scratch/cq-view.mjs <tag> [quality] [spots] [time of day]`
   (spots named in the file; `e-*` ones are at eye height), plus `cq-live.mjs` (take a banner, get knocked out, come
   back), `cq-end.mjs` (a battle's end and results), `cq-intro.mjs`, `cq-bats.mjs`, `cq-ducks.mjs` (`WHAT=frogs|fish`),
-  `cq-rails.mjs`
+  `cq-rails.mjs`; `cq-fuzz-client.mjs [seconds]` drives you round Brackenford with random keys, drops and knock-outs and
+  fails on any page error or stalled frames (it catches a script error in the frame loop, which freezes the game)
 - `tools/` build script, network and balance tests (`tools/netsim/`), and view/check scripts (`tools/scratch/`)
 - `npm test` runs the fast rule checks from `tools/netsim/` plus seeded bots-only Conquest battles
   (`tools/test/conquest-sim.mjs`) in about half a minute; `npm test -- conquest` runs only matching ones.
