@@ -1487,7 +1487,7 @@ export function buildConquest(r, scene, map, worldMat) {
     out.t = t;
     riverLife(Math.min(dt, 0.1), t);
     // Lanterns far off aren't worth drawing (they're deep in the rock anyway).
-    if ((out.lanT = (out.lanT || 0) - dt) <= 0) { out.lanT = 0.3; const c = r.camera.position; for (const g of out.lanterns) g.visible = Math.hypot(g.position.x - c.x, g.position.z - c.z) < 60; }
+    if ((out.lanT = (out.lanT || 0) - dt) <= 0) { out.lanT = 0.3; const c = r.camera.position; for (const g of out.lanterns) g.visible = Math.hypot(g.position.x - c.x, g.position.z - c.z) < 60 && (!!g.userData.always || r.tod > 0.4); } // (and the torches only at dusk, as the renderer has it)
     // The river heard from wherever you stand (looked at a few times a second).
     if ((out.riverT = (out.riverT || 0) - dt) <= 0) {
       out.riverT = 0.25;
