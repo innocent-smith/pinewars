@@ -361,7 +361,7 @@ export class UI {
     if (!this.told.has(sp)) {
       this.told.add(sp);
       const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
-      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
+      const tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
       clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, sp === 'fox' ? 5200 : 4200), 1500);
     }
   }

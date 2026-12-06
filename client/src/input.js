@@ -21,9 +21,9 @@ export class Input {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       this.keys[e.code] = true; this.mode = 'kbm';
       if (!this.enabled) return;
-      // Each press of a skill key is a press of its own, even with another skill key held (Shift is one of them) or
-      // a tap quicker than one step.
-      if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
+      // Each press of a skill key is a press of its own, even with the other skill key held or a tap quicker than one
+      // step. (Q isn't one: it blocks, for anyone on a trackpad with no easy right click.)
+      if (!e.repeat && (e.code === 'KeyE' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
       if (e.code === 'Tab') { e.preventDefault(); this.onBoard && this.onBoard(true); }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
@@ -161,7 +161,7 @@ export class Input {
     const k = this.keys;
     let mx = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
     let mz = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
-    let attack = this.mouseL, block = this.mouseR, jump = !!k.Space, ability = false, build = !!k.KeyF;
+    let attack = this.mouseL, block = this.mouseR || !!k.KeyQ, jump = !!k.Space, ability = false, build = !!k.KeyF;
     const abSrc = [];
     const S = this.settings;
     let dyaw = -(this.lookX * S.sensMouse + this.touchX * S.sensTouch) * 0.0022;
