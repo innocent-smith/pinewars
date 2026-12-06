@@ -1,6 +1,6 @@
 // Pine Wars client entry: boots the scene, runs menus and lobby, and hands off to the match.
 import { World } from '../../shared/physics.js';
-import { MAP } from './map-instance.js';
+import { MAP, setMap } from './map-instance.js';
 import { Renderer } from './render/renderer.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
@@ -24,7 +24,7 @@ const settings = Object.assign({ sens: 1, invertY: false, fov: 78, vol: 0.7, mus
 
 // ---------- boot ----------
 $('#paper').style.backgroundImage = `url(${paperCanvas(256, 2).toDataURL()})`;
-const world = new World(MAP);
+let world = new World(MAP);
 const canvas = $('#view');
 let renderer;
 try { renderer = new Renderer(canvas, world, settings.quality); }
@@ -55,6 +55,17 @@ addEventListener('pointerdown', wake); addEventListener('keydown', wake);
 ui.onReady = () => { if (game.active && game.pred) play('ready', null, 0.7); };
 ui.onTap = () => play('ui');
 ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); voice(sp, 'attack', null, -2, 0.6); };
+// Conquest: where to come back (a banner's number, or -1 for the camp).
+ui.onSpawnAt = (i) => { game.spawnAt = i; net.send({ t: 'spawnat', f: i }); play('ui'); };
+
+// A battle on another map: its world and scenery replace this one's (and Pinehold comes back for the title).
+function switchMap(id) {
+  if (!id || world.map.id === id) return;
+  setMap(id);
+  world = new World(MAP);
+  renderer.buildWorld(world);
+  game.setWorld(world);
+}
 
 // This page's own id, so the server knows it's the same player coming back after a dropped connection.
 const SID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -240,17 +251,22 @@ function handle(m) {
       if (!$('#switch').hidden) ui.drawSwitch(room, game);
       break;
     }
-    case 'init':
-      ui.overlay('results', false);
-      if (!game.active) {
-        ui.show('game');
-        paused = false; ui.overlay('pause', false);
-        input.enabled = true;
-        if (coarse) goFullscreen(); else input.lock();
-        stopMusic(); startAmbience();
+    case 'init': {
+      // Another map's world takes a moment to build: put up the loading card first, so it isn't a frozen screen.
+      const id = m.map || 'pinehold';
+      if (id !== world.map.id) {
+        const first = !pendingInit;
+        pendingInit = m;
+        if (first) {
+          $('#loading p').textContent = id === 'brackenford' ? 'Painting the river…' : 'Painting the forest…';
+          $('#loading').classList.remove('gone');
+          requestAnimationFrame(() => requestAnimationFrame(() => { const mm = pendingInit; pendingInit = null; beginInit(mm); $('#loading').classList.add('gone'); }));
+        }
+        break;
       }
-      game.init(m);
+      beginInit(m);
       break;
+    }
     case 's': if (game.active) game.onSnapshot(m); break;
     case 'over':
       endMatchView();
@@ -265,8 +281,23 @@ function handle(m) {
   }
 }
 
+let pendingInit = null;
+function beginInit(m) {
+  ui.overlay('results', false);
+  if (!game.active) {
+    ui.show('game');
+    paused = false; ui.overlay('pause', false);
+    input.enabled = true;
+    if (coarse) goFullscreen(); else input.lock();
+    stopMusic(); startAmbience();
+  }
+  switchMap(m.map || 'pinehold');
+  game.init(m);
+}
+
 function endMatchView() {
   if (game.active) { stopAmbience(); startMusic(); }
+  switchMap('pinehold');
   renderer.setTimeOfDay(TITLE_TOD, true);
   renderer.setWeather('fair');
   game.stop(); input.enabled = false; input.unlock();
@@ -302,12 +333,13 @@ function leaveRoom() {
 
 // ---------- buttons ----------
 const click = (sel, fn) => $(sel).addEventListener('click', (e) => { play('ui'); fn(e); });
-click('#btn-quick', () => { $('#title-err').textContent = ''; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf'); input.padPressed(); });
+click('#btn-quick', () => { $('#title-err').textContent = ''; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf', store.get('battle', 'siege') === 'conquest' ? 'conquest' : 'siege'); input.padPressed(); });
 const musterGo = () => {
   if ($('#btn-mu-go').disabled) return;
   store.set('side', ui.muster.team); store.set('species', ui.muster.sp);
   ui.musterBusy('Connecting…');
-  connect({ mode: 'quick', team: ui.muster.team });
+  store.set('battle', ui.muster.mode);
+  connect({ mode: 'quick', team: ui.muster.team, battle: ui.muster.mode });
 };
 const musterBack = () => { if (net.merge) { leaving = true; net.close(); } $('#title-err').textContent = ''; ui.show('title'); };
 click('#btn-mu-go', musterGo);
@@ -332,6 +364,8 @@ click('#btn-leave', leaveRoom);
 click('#btn-switch', () => { const me = room && room.roster.find((p) => p.id === room.you); if (me) net.send({ t: 'team', team: 1 - me.team }); });
 $$('#seg-size button').forEach((b) => b.addEventListener('click', () => { play('ui'); net.send({ t: 'settings', size: +b.dataset.size }); }));
 $$('#seg-bots button').forEach((b) => b.addEventListener('click', () => { play('ui'); net.send({ t: 'settings', bots: !!+b.dataset.bots }); }));
+$$('#seg-mode button').forEach((b) => b.addEventListener('click', () => { play('ui'); net.send({ t: 'settings', mode: b.dataset.mode }); }));
+$$('#mu-mode button').forEach((b) => b.addEventListener('click', () => { play('ui'); ui.setMusterMode(b.dataset.mode); }));
 click('#btn-start', () => net.send({ t: 'start' }));
 click('#btn-res-close', () => ui.overlay('results', false));
 
@@ -418,6 +452,8 @@ addEventListener('keydown', (e) => {
   if (!game.active || $('#dead').hidden || ui.anyOverlay()) return;
   const n = /^Digit([1-5])$/.exec(e.code);
   if (n) { net.send({ t: 'species', sp: ORDER[+n[1] - 1] }); play('ui'); }
+  // Conquest: Q and E step through where to come back.
+  if (game.mode === 'conquest' && (e.code === 'KeyQ' || e.code === 'KeyE')) ui.cycleSpawn(e.code === 'KeyE' ? 1 : -1, game.spawnAt ?? -1);
 });
 $('#clickplay').addEventListener('click', () => { initAudio(); input.lock(); });
 
@@ -494,4 +530,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && gam
 setInterval(() => { if (game.active) game.report(Math.max(0, ...(net.merge ? [...net.merge.lines.values()].map((L) => L.late) : [0]))); }, 20000);
 
 // Hooks for automated testing.
-window.__pw = { cast, game, renderer, input, ui, world, net, get room() { return room; }, SPECIES, audio: { made, renderLive, initAudio, play, peak, SOUND_NAMES, startMusic, stopMusic, startAmbience, voice, setRush, setOccluder } };
+window.__pw = { cast, game, renderer, input, ui, get world() { return world; }, net, get room() { return room; }, SPECIES, audio: { made, renderLive, initAudio, play, peak, SOUND_NAMES, startMusic, stopMusic, startAmbience, voice, setRush, setOccluder } };

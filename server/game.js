@@ -1,14 +1,17 @@
-// A match of Pine Wars: two siege rounds on Pinehold, sides swap between them.
-import { buildMap } from '../shared/map.js';
+// A match of Pine Wars. Siege: two rounds on Pinehold, sides swap between them. Conquest: one battle on Brackenford
+// for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
+import { mapFor, MODE_MAP } from '../shared/maps.js';
 import { World, circleRect } from '../shared/physics.js';
 import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, lungeFor } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
-import { groundHeight } from '../shared/terrain.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
 
-export const MAP = buildMap();
+export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
+// Conquest: seconds for one creature to take a neutral banner (twice that from the other side), tickets a side starts
+// with, tickets a second lost per banner short, how long the battle may last, the wait to come back.
+export const CQ = { capture: 9, tickets: (size) => Math.round(60 + size * 18), bleed: 0.3, time: 720, prep: 10, respawn: 6, crowd: 0.3, crowdMax: 2.2 };
 
 const r2 = (v) => Math.round(v * 100);
 // How squarely someone is facing a spot: 1 dead ahead, -1 directly behind.
@@ -19,8 +22,10 @@ const REWIND = 350; // ms: the furthest back a blow or an arrow is judged agains
 export class Game {
   constructor(room) {
     this.room = room;
-    this.map = MAP;
-    this.world = new World(MAP);
+    this.mode = room.settings && room.settings.mode === 'conquest' ? 'conquest' : 'siege';
+    this.cq = this.mode === 'conquest';
+    this.map = mapFor(MODE_MAP[this.mode]);
+    this.world = new World(this.map);
     this.nav = new Nav(this.world);
     this.players = new Map();
     this.projectiles = [];
@@ -37,20 +42,29 @@ export class Game {
     this.tickN = 0;
     this.over = false;
     this.brokenSince = []; // piece ids broken since the round began (sent to late joiners)
-    this.doors = MAP.pieces.filter((p) => p.k === 'door');
+    this.doors = this.map.pieces.filter((p) => p.k === 'door');
+    if (this.cq) {
+      this.phaseT = CQ.prep;
+      // Each banner: who holds it (-1 nobody), how far toward a side it's been pulled (-1 all Russet .. 1 all Bluebell),
+      // whether it's in dispute, and who's on it.
+      this.flags = this.map.flags.map(() => ({ own: -1, c: 0, cont: false, n: [0, 0], by: -1 }));
+      const size = (room.settings && room.settings.size) || 6;
+      this.tickets = [CQ.tickets(size), CQ.tickets(size)];
+      this.ticketsStart = this.tickets[0];
+    }
     this.work = new Map();  // broken wall pieces being raised: id -> how far along (0..1)
     this.struck = new Map(); // piece id -> when it was last hit
     this.mended = new Set(); // pieces whose repair has moved on since the last snapshot
   }
 
-  attackers() { return this.round === 0 ? 0 : 1; }
+  attackers() { return this.cq ? -1 : this.round === 0 ? 0 : 1; }
   isAttacker(P) { return P.team === this.attackers(); }
 
   addPlayer({ id, name, team, species, bot }) {
     const P = {
       id, name, team, bot: bot ? new Bot(this, id) : null, want: species || 'wolf',
       st: null, hp: 0, alive: false, respawnT: 0.5, cmds: [], lastSeq: 0, wait: 0, idle: 0, lastCmd: null,
-      hist: [], viewLag: 0,
+      hist: [], viewLag: 0, spawnAt: -1, // spawnAt: the banner to come back at in Conquest (-1 the camp)
       stats: { k: 0, d: 0, wreck: 0, cap: 0, mend: 0, up: 0 }, chargeHit: new Set(), lastHitBy: null,
       downAt: -9, downT: 0, downHp: 0, revive: 0, helpAt: -9, helper: 0, // knocked down: time left, what it can still take, how far it's been helped up, and by whom
     };
@@ -61,12 +75,25 @@ export class Game {
 
   removePlayer(id) { this.players.delete(id); }
 
+  // Conquest: can this side come back at that banner? It must be theirs, with no foe on it or close by.
+  canSpawnAt(team, i) {
+    const f = this.flags && this.flags[i], m = this.map.flags[i];
+    if (!f || f.own !== team || f.n[1 - team] > 0) return false;
+    for (const Q of this.players.values()) if (Q.alive && !Q.st.down && Q.team !== team && Math.hypot(Q.st.x - m.x, Q.st.z - m.z) < m.r + 5) return false;
+    return true;
+  }
+
   spawn(P) {
     const sp = SPECIES_IDS.includes(P.want) ? P.want : 'wolf';
-    const list = this.isAttacker(P) ? this.map.spawns.attack : this.map.spawns.defend;
+    let list;
+    if (this.cq) {
+      if (P.bot) P.spawnAt = P.bot.spawnChoice();
+      list = P.spawnAt >= 0 && this.phase === 'live' && this.canSpawnAt(P.team, P.spawnAt) ? this.map.spawns.flags[P.spawnAt] : this.map.spawns.base[P.team];
+    } else list = this.isAttacker(P) ? this.map.spawns.attack : this.map.spawns.defend;
     const s = list[Math.floor(Math.random() * list.length)];
-    const x = s.x + (Math.random() - 0.5) * 1.5, z = s.z + (Math.random() - 0.5) * 1.5;
-    P.st = newPlayerState(sp, x, groundHeight(x, z) + 0.5, z, s.yaw);
+    const j = this.cq && list !== this.map.spawns.base[P.team] ? 0.5 : 1.5;
+    const x = s.x + (Math.random() - 0.5) * j, z = s.z + (Math.random() - 0.5) * j;
+    P.st = newPlayerState(sp, x, this.world.ground(x, z) + 0.5, z, s.yaw);
     P.hp = SPECIES[sp].hp;
     P.alive = true;
     P.cmds.length = 0; P.hist.length = 0;
@@ -138,6 +165,11 @@ export class Game {
         }
       }
       if (P.alive && P.st.y < -20) this.kill(P, null, 'fall');
+      // In over your head out in the river: swept away. Whoever knocked you in gets the credit.
+      if (P.alive && this.world.water && this.world.inRiver(P.st)) {
+        const by = P.lastHitBy && this.time - (P.lastHitAt ?? -9) < 6 ? this.players.get(P.lastHitBy) : null;
+        this.kill(P, by && by.team !== P.team ? by : null, 'river');
+      }
     }
     this.stepFallen(dt);
 
@@ -152,7 +184,8 @@ export class Game {
   runCmd(P, cmd) {
     const st = P.st;
     // Before the battle starts attackers are held at their camp; their own pages know the line too.
-    cmd.pen = this.phase === 'prep' && this.isAttacker(P) ? this.map.pen : null;
+    cmd.pen = this.phase !== 'prep' ? null : this.cq ? this.map.pens[P.team] : this.isAttacker(P) ? this.map.pen : null;
+    cmd.out = this.cq && this.phase === 'live' ? this.map.pens[1 - P.team] : null;
     cmd.defend = !this.isAttacker(P) && this.phase !== 'end';
     cmd.help = (cmd.b & BTN.build) && !st.down && this.fallen[P.team].length ? helpTarget({ x: st.x, y: st.y, z: st.z, yaw: cmd.yaw }, this.fallen[P.team], this.world) : 0;
     const ev = stepPlayer(st, cmd, this.world, SIM_DT);
@@ -230,8 +263,8 @@ export class Game {
     }
     // Also strike whatever wood is in front of us.
     const hit = this.world.raycast(ex, ey, ez, f[0], f[1], f[2], range + 0.4, { noTrees: true });
-    if (hit && hit.kind === 'piece') this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
-    else if (!landed && hit && hit.kind === 'terrain') this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]);
+    if (hit && hit.kind === 'piece' && !this.world.pieces[hit.id].fixed) this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
+    else if (!landed && hit && (hit.kind === 'terrain' || hit.kind === 'piece')) this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]);
   }
 
   // The archer's kick: whoever's nearest in front goes back, guard or no guard, with a little harm (a guard stops that).
@@ -277,7 +310,7 @@ export class Game {
       if (Q.downHp <= 0) this.kill(Q, P, cause);
       return false;
     }
-    if (P) Q.lastHitBy = P.id;
+    if (P) { Q.lastHitBy = P.id; Q.lastHitAt = this.time; }
     // A guard facing the blow stops all of it, and wears down by as much.
     if (q.blocking && sp.block && o.facing != null && o.facing > GUARD.face) {
       const was = q.guard;
@@ -347,10 +380,15 @@ export class Game {
       if (this.phase === 'live' || (cause !== 'swap' && cause !== 'change')) Q.stats.d++;
       if (P && P !== Q) P.stats.k++;
     }
+    // Conquest: every creature knocked out of the battle costs its side a ticket (one got back up costs nothing).
+    if (this.cq && this.phase === 'live' && cause !== 'swap' && cause !== 'change') this.tickets[Q.team] = Math.max(0, this.tickets[Q.team] - 1);
     this.events.push(['die', Q.id, P ? P.id : 0, cause, r2(Q.st.x), r2(Q.st.y), r2(Q.st.z), was ? 1 : 0]);
   }
 
-  wait(P) { return this.phase === 'prep' ? RESPAWN.prep : this.isAttacker(P) ? RESPAWN.attack : RESPAWN.defend; }
+  wait(P) { return this.phase === 'prep' ? RESPAWN.prep : this.cq ? CQ.respawn : this.isAttacker(P) ? RESPAWN.attack : RESPAWN.defend; }
+
+  // Conquest: where a player wants to come back (a banner's number, or -1 for the camp).
+  setSpawn(P, i) { P.spawnAt = Number.isInteger(i) && i >= 0 && i < (this.map.flags || []).length ? i : -1; }
 
   // A player becoming another creature (P.want), or changing sides: it knocks out the one they are, and they
   // come back after the usual wait for the side they're on now.
@@ -368,7 +406,7 @@ export class Game {
 
   damagePiece(id, dmg, P, x, y, z) {
     const w = this.world;
-    if (!w.alive[id]) return;
+    if (!w.alive[id] || w.pieces[id].fixed) return; // (rock and bridges can't be broken)
     w.hp[id] -= dmg;
     this.struck.set(id, this.time);
     if (P) P.stats.wreck += Math.min(dmg, w.hp[id] + dmg);
@@ -516,6 +554,8 @@ export class Game {
 
   stepKeg(pr, dt) {
     pr.fuse -= dt;
+    // In over its head in the river, the fuse drowns: no bang, just a fizz.
+    if (this.world.water && pr.y < this.world.water.level - 0.1 && this.world.deep(pr.x, pr.z)) { this.events.push(['fizz', r2(pr.x), r2(this.world.water.level), r2(pr.z)]); return false; }
     if (pr.fuse <= 0) { this.explode(pr); return false; }
     pr.vy -= 18 * dt;
     const nx = pr.x + pr.vx * dt, nz = pr.z + pr.vz * dt;
@@ -566,6 +606,7 @@ export class Game {
 
   // ---- rounds ----
   stepRound(dt) {
+    if (this.cq) return this.stepConquest(dt);
     if (this.phase === 'prep' && this.phaseT <= 0) { this.phase = 'live'; this.phaseT = ROUND.live; this.events.push(['phase', 'live']); }
     else if (this.phase === 'live') {
       const o = this.map.objective;
@@ -591,6 +632,61 @@ export class Game {
     }
   }
 
+  // ---- conquest ----
+  stepConquest(dt) {
+    if (this.phase === 'prep') { if (this.phaseT <= 0) { this.phase = 'live'; this.phaseT = CQ.time; this.events.push(['phase', 'live']); } return; }
+    if (this.phase === 'end') { if (this.phaseT <= 0 && !this.over) { this.over = true; this.room.onMatchOver(this.winner()); } return; }
+    const held = [0, 0];
+    this.map.flags.forEach((m, i) => {
+      const f = this.flags[i];
+      f.n[0] = f.n[1] = 0;
+      const on = [[], []];
+      for (const P of this.players.values()) {
+        if (!P.alive || P.st.down) continue;
+        if (Math.hypot(P.st.x - m.x, P.st.z - m.z) > m.r || Math.abs(P.st.y - m.y) > (m.cave ? 2.2 : 2.8)) continue;
+        f.n[P.team]++; on[P.team].push(P);
+      }
+      const d = f.n[1] - f.n[0];
+      f.cont = f.n[0] > 0 && f.n[1] > 0;
+      const was = f.own, wasC = f.c;
+      if (d !== 0) {
+        // The side with more creatures on it pulls the banner its way, faster the more of them there are.
+        const team = d > 0 ? 1 : 0, dir = team === 1 ? 1 : -1;
+        const k = Math.min(CQ.crowdMax, 1 + CQ.crowd * (Math.abs(d) - 1)) / CQ.capture;
+        f.c = Math.max(-1, Math.min(1, f.c + dir * k * dt));
+        f.by = f.c !== wasC ? team : -1;
+        if (f.c !== wasC) for (const P of on[team]) P.stats.cap += dt;
+      } else if (!f.cont) {
+        // Left alone, a held banner creeps back up its pole; one nobody holds drifts back to the middle.
+        f.by = -1;
+        const home = f.own === 1 ? 1 : f.own === 0 ? -1 : 0;
+        f.c += Math.max(-0.06 * dt, Math.min(0.06 * dt, home - f.c));
+      } else f.by = -1;
+      if (f.c >= 1 - 1e-6) { f.c = 1; f.own = 1; }
+      else if (f.c <= -1 + 1e-6) { f.c = -1; f.own = 0; }
+      else if ((f.own === 0 && f.c > 0) || (f.own === 1 && f.c < 0)) f.own = -1;
+      if (f.own !== was) this.events.push(['flag', i, f.own, was]);
+      if (f.own >= 0) held[f.own]++;
+    });
+    // Short of banners: that side's tickets drain away.
+    if (held[0] !== held[1]) { const lose = held[0] > held[1] ? 1 : 0; this.tickets[lose] = Math.max(0, this.tickets[lose] - CQ.bleed * Math.abs(held[0] - held[1]) * dt); }
+    // How the tickets went, every five seconds, for the results.
+    if (!this.cqHist) this.cqHist = [];
+    if (this.tickN % 150 === 0) this.cqHist.push([Math.round(CQ.time - this.phaseT), Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])]);
+    this.held = held;
+    const out = this.tickets[0] <= 0 ? 0 : this.tickets[1] <= 0 ? 1 : -1;
+    if (out >= 0 || this.phaseT <= 0) this.endConquest(out >= 0 ? 1 - out : this.tickets[0] > this.tickets[1] + 0.5 ? 0 : this.tickets[1] > this.tickets[0] + 0.5 ? 1 : -1);
+  }
+
+  endConquest(winner) {
+    this.phase = 'end';
+    this.phaseT = ROUND.matchEnd;
+    this.cqWinner = winner;
+    this.results = [Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])];
+    (this.cqHist ||= []).push([Math.round(CQ.time - this.phaseT), this.results[0], this.results[1]]);
+    this.events.push(['round', 0, winner]);
+  }
+
   endRound(took) {
     this.results[this.round] = took;
     this.phase = 'end';
@@ -610,6 +706,7 @@ export class Game {
 
   // Team 0 attacked in round 0, team 1 in round 1.
   winner() {
+    if (this.cq) return this.cqWinner ?? -1;
     const [a, b] = this.results;
     if (a !== false && a != null && (b === false || b == null)) return 0;
     if (b !== false && b != null && (a === false || a == null)) return 1;
@@ -621,7 +718,14 @@ export class Game {
 
   // ---- network views ----
   initFor() {
-    return { broken: this.brokenSince.slice(), damaged: this.damagedList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase };
+    return { broken: this.brokenSince.slice(), damaged: this.damagedList(), work: [...this.work].map(([id, k]) => [id, Math.round(k * 100)]), round: this.round, attackers: this.attackers(), phase: this.phase,
+      mode: this.mode, map: this.map.id, cq: this.cq ? this.cqView() : undefined, tickets0: this.ticketsStart };
+  }
+  // Conquest at a glance: [tickets Russet, tickets Bluebell, then per banner: holder, pull (-100..100), in dispute, pulling side].
+  cqView() {
+    const out = [Math.ceil(this.tickets[0]), Math.ceil(this.tickets[1])];
+    for (const f of this.flags) out.push(f.own, Math.round(f.c * 100), f.cont ? 1 : 0, f.by);
+    return out;
   }
   damagedList() {
     const out = [];
@@ -655,6 +759,7 @@ export class Game {
       t: 's', tm: Math.round(this.time * 1000), p: ps, pr, ev,
       sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
       g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0],
+      cq: this.cq ? this.cqView() : undefined,
       sb: this.tickN % 30 === 0 ? [...this.players.values()].map((P) => [P.id, P.stats.k, P.stats.d, Math.round(P.stats.wreck), Math.round(P.stats.cap), Math.round(P.stats.mend), P.stats.up]) : undefined,
     };
   }

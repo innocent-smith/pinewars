@@ -48,7 +48,7 @@ function strokeTexture() {
 const BANK = new THREE.Color('#b88f5d'), BANK_DARK = new THREE.Color('#8e6842'), LIP = new THREE.Color('#6f8440');
 
 // near: [{ x, z, r, k, c }] spots where the ground is worn, shaded or strewn (round trees, under walls).
-export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = []) {
+export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [], tintFn = null) {
   const g = new THREE.PlaneGeometry(size, size, seg, seg);
   g.rotateX(-Math.PI / 2);
   const pos = g.getAttribute('position');
@@ -79,7 +79,7 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [])
   const nrm = g.getAttribute('normal');
   for (let i = 0; i < pos.count; i++) {
     const slope = 1 - nrm.getY(i);
-    if (slope < 0.02) continue;
+    if (slope < 0.02 && !tintFn) continue;
     const y = pos.getY(i), x = pos.getX(i), z = pos.getZ(i);
     c.setRGB(col[i * 3], col[i * 3 + 1], col[i * 3 + 2]);
     const lip = Math.min(1, Math.max(0, (slope - 0.015) / 0.035)) * (1 - Math.min(1, Math.max(0, (slope - 0.05) / 0.04)));
@@ -90,6 +90,7 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [])
       const earth = BANK.clone().lerp(BANK_DARK, strata * 0.55 + (N(x * 0.5 + 3, z * 0.5) - 0.5) * 0.4);
       c.lerp(earth, k * 0.92);
     }
+    if (tintFn) tintFn(x, z, y, c, slope);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -159,6 +160,65 @@ function birchGeometry(seed, hues = ['#d99a3a', '#e8bd55', '#c9772f'], fine = tr
     const m = mergeVertices((g.deleteAttribute('normal'), g.deleteAttribute('uv'), g), 1e-3); m.computeVertexNormals();
     const hue = hues[i % hues.length];
     parts.push(tint(m, (x, yy) => mixHex(mixHex(hue, '#6e3a1c', 0.42), mixHex(hue, '#ffe9a6', 0.22), 0.5 + yy * 0.55), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+}
+
+// A weeping willow: a stout, leaning trunk forking low, an airy crown, and a curtain of long, thin tresses that sweep
+// down nearly to the ground, paler at their tips.
+export function willowGeometry(seed, fine = true, part = 'body') {
+  const r = rng(seed);
+  const hang = [];
+  const parts = [trunk(0.18, 0.36, 2.4, 9, '#6e5843', '#4b392a')];
+  // Boughs arching up and out, then over.
+  const boughs = [];
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.26 + r() * 0.5, out = 0.9 + r() * 0.5;
+    boughs.push([Math.cos(a) * out * 1.4, 4.1 + r() * 0.5, Math.sin(a) * out * 1.4]);
+    parts.push(painted(new THREE.CylinderGeometry(0.06, 0.13, 2.3, 6), '#5d4836', trs(Math.cos(a) * 0.55, 3.2, Math.sin(a) * 0.55, Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55)));
+  }
+  // The crown: small soft clumps spread wide and thin, not one heavy dome.
+  const blobs = fine ? 11 : 6;
+  for (let i = 0; i < blobs; i++) {
+    const a = i * 2.39 + r() * 0.4, rad = i === 0 ? 0.2 : 0.8 + r() * 1.5, y = 4.3 + r() * 0.9 - rad * 0.12, sz = 0.75 + r() * 0.35;
+    const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
+    for (let k = 0; k < p.count; k++) { const q = 0.82 + N(p.getX(k) * 2.4 + i * 9 + seed, p.getZ(k) * 2.4 + p.getY(k) * 2) * 0.34; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.62, p.getZ(k) * q); }
+    m.computeVertexNormals();
+    parts.push(tint(m, (x, yy) => mixHex('#6a8a3c', '#b9c96e', 0.42 + yy * 0.6), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
+  }
+  // Tresses: thin ribbons hanging in a ring under the crown's edge and a few inside, swaying with the tree.
+  const n = fine ? 64 : 30;
+  for (let i = 0; i < n; i++) {
+    const inner = i % 4 === 3;
+    const a = (i / n) * 6.283 * (inner ? 3 : 1) + r() * 0.3, R = inner ? 0.9 + r() * 0.7 : 1.7 + r() * 0.8, top = 4.4 + r() * 0.6, len = (inner ? 2.2 : 2.7) + r() * 1.3;
+    const w = 0.13 + r() * 0.08;
+    const g = new THREE.PlaneGeometry(w, len, 1, fine ? 3 : 2);
+    const p = g.getAttribute('position');
+    // Taper to a point and curve outward as it falls.
+    for (let k = 0; k < p.count; k++) { const u = 0.5 - p.getY(k) / len; p.setX(k, p.getX(k) * (1 - u * 0.75)); p.setZ(k, u * u * 0.35); }
+    g.translate(0, -len / 2, 0);
+    hang.push(tint(g, (x, yy) => mixHex('#a7bb62', '#5e7c35', Math.max(0, Math.min(1, 1 + yy / len))), trs(Math.cos(a) * R, top, Math.sin(a) * R, 0, -a + Math.PI / 2, 0)));
+  }
+  // (The tresses are drawn on their own, two-sided and without ink: an outline round a thin ribbon is a black stick.)
+  if (part === 'tresses') return mergeGeometries(hang, false);
+  return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+}
+
+// A great old oak: a thick trunk forking into boughs, and a broad, lumpy crown.
+export function oakGeometry(seed, fine = true) {
+  const r = rng(seed);
+  const parts = [trunk(0.34, 0.62, 3.2, 10, '#6a5440', '#4a3828')];
+  for (let i = 0; i < 5; i++) { const a = i * 1.26 + r() * 0.4, l = 2.4 + r(); parts.push(painted(new THREE.CylinderGeometry(0.1, 0.24, l, 7), '#5b4634', trs(Math.cos(a) * 0.7, 3.4, Math.sin(a) * 0.7, Math.sin(a) * 0.85, 0, -Math.cos(a) * 0.85))); }
+  const blobs = fine ? 11 : 6;
+  for (let i = 0; i < blobs; i++) {
+    const a = i * 2.4 + r(), rad = i === 0 ? 0 : 1.4 + r() * 1.6, y = 5.2 + r() * 1.6 - rad * 0.25, sz = 1.4 + r() * 0.6;
+    const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
+    for (let k = 0; k < p.count; k++) { const q = 0.84 + N(p.getX(k) * 2.2 + i * 5 + seed, p.getZ(k) * 2.2 + p.getY(k) * 2) * 0.34; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.8, p.getZ(k) * q); }
+    m.computeVertexNormals();
+    const hue = mixHex('#4c6a33', '#7e9b48', r());
+    parts.push(tint(m, (x, yy) => mixHex(mixHex(hue, '#24391f', 0.4), mixHex(hue, '#d4dc8a', 0.25), 0.5 + yy * 0.5), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
   }
   return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
 }
@@ -261,8 +321,11 @@ export function makeBanner(teamId, w = 1.0, h = 1.5) {
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const geo = new THREE.PlaneGeometry(w, h, 6, 4);
   geo.translate(w / 2, -h / 2, 0);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, alphaTest: 0.5, fog: true });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, alphaTest: 0.5, fog: true });
   const mesh = new THREE.Mesh(geo, mat);
+  // The back shows the picture turned round, so the emblem isn't mirrored from behind.
+  const back = tex.clone(); back.wrapS = THREE.RepeatWrapping; back.repeat.x = -1; back.offset.x = 1; back.needsUpdate = true;
+  mesh.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: back, side: THREE.BackSide, alphaTest: 0.5, fog: true })));
   const base = geo.getAttribute('position').array.slice();
   mesh.userData.wave = (t, amp = 1) => {
     const p = geo.getAttribute('position');
@@ -292,7 +355,7 @@ function tuftTexture() {
 
 // Plants in painted clumps: crossed cards lit as the ground under them is (so they darken in shade and at dusk),
 // swaying, and pushed aside by whoever walks through. spots: [x, z, size].
-function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#fffdf2', cards = 2, lit = true } = {}) {
+export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#fffdf2', cards = 2, lit = true, yOf = null } = {}) {
   const list = [];
   for (let i = 0; i < cards; i++) { const p = new THREE.PlaneGeometry(w, h); p.translate(0, h / 2, 0); p.rotateY((i / cards) * Math.PI); list.push(p); }
   const geo = mergeGeometries(list, false);
@@ -328,7 +391,7 @@ function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
   const m = new THREE.Matrix4(), c = new THREE.Color();
   spots.forEach(([x, z, s], i) => {
-    m.copy(trs(x, groundHeight(x, z) - 0.04, z, 0, (i * 2.399) % 6.283, 0, s));
+    m.copy(trs(x, (yOf ? yOf(x, z) : groundHeight(x, z)) - 0.04, z, 0, (i * 2.399) % 6.283, 0, s));
     mesh.setMatrixAt(i, m);
     const v = 0.9 + ((i * 37) % 23) / 110; mesh.setColorAt(i, c.setRGB(v, v, v * 0.97));
   });
@@ -338,15 +401,15 @@ function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#
   return mesh;
 }
 
-function plantTexture(w, h, draw) {
+export function plantTexture(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d');
   draw(x, new Pen(x, 77));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
-const stemLine = (x, x0, y0, x1, y1, w, col) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, y0); x.quadraticCurveTo((x0 + x1) / 2 + (x1 - x0) * 0.1, (y0 + y1) / 2, x1, y1); x.stroke(); };
-const blade = (x, bx, by, tx, ty, w, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(bx - w, by); x.quadraticCurveTo(bx - w * 0.6 + (tx - bx) * 0.35, (by + ty) / 2, tx, ty); x.quadraticCurveTo(bx + w + (tx - bx) * 0.45, (by + ty) / 2 + 4, bx + w, by); x.fill(); };
+export const stemLine = (x, x0, y0, x1, y1, w, col) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, y0); x.quadraticCurveTo((x0 + x1) / 2 + (x1 - x0) * 0.1, (y0 + y1) / 2, x1, y1); x.stroke(); };
+export const blade = (x, bx, by, tx, ty, w, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(bx - w, by); x.quadraticCurveTo(bx - w * 0.6 + (tx - bx) * 0.35, (by + ty) / 2, tx, ty); x.quadraticCurveTo(bx + w + (tx - bx) * 0.45, (by + ty) / 2 + 4, bx + w, by); x.fill(); };
 
 export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [] } = {}) {
   const r = rng(seed);

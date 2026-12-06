@@ -24,7 +24,7 @@ export class CampRibbons {
     this.at = [];
     for (let i = 0; i < N; i++) {
       const a = (i / N) * Math.PI * 2, h = Math.sin(i * 12.9898) * 43758.5453, r = h - Math.floor(h);
-      const x = pen.x + Math.sin(a) * pen.r, z = pen.z - Math.cos(a) * pen.r, y = groundHeight(x, z);
+      const x = pen.x + Math.sin(a) * pen.r, z = pen.z + (pen.face ?? -1) * Math.cos(a) * pen.r, y = groundHeight(x, z);
       const tx = (r - 0.5) * 0.14, tz = (((r * 7) % 1) - 0.5) * 0.14;
       sticks.mesh.setMatrixAt(i, trs(x, y, z, tx, r * 6, tz));
       this.at.push({ x, y, z, tx, tz, front: Math.min(i, N - i) });

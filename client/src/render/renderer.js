@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, tickToon, initToon, shared, outlineMaterial } from '../art/toon.js';
-import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush } from '../art/world.js';
+import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush } from '../art/world.js';
 import { setCreatureDetail } from '../art/creature3d.js';
 import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, strideOff } from '../art/motion.js';
 import { Pen } from '../art/paint2d.js';
@@ -16,7 +16,7 @@ import { Viewmodel } from './viewmodel.js';
 import { Butterflies } from './butterflies.js';
 import { SwingTrail } from './trail.js';
 import { swingPhase } from '../art/creature3d.js';
-import { play, setAmbienceMood, setRain, setWindGust, setRainCover } from '../audio.js';
+import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
 
 // Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -28,6 +28,7 @@ const TAU = Math.PI * 2;
 const SHADE = 38; // how far the sun's shadows reach, in metres, each way
 export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1], fox: [0.85, 1.12], hare: [0.7, 1.3] };
 import { rng } from '../art/rng.js';
+import { buildConquest } from './conquest.js';
 
 export class Renderer {
   constructor(canvas, world, quality) {
@@ -68,14 +69,88 @@ export class Renderer {
     this.light = { sun, hemi };
     this.tod = 0; this.todTarget = 0;
 
-    // Ground: a worn dirt road from camp to gate and a trampled yard inside the fort.
-    const road = (x, z) => {
-      if (x > FORT.x0 && x < FORT.x1 && z > FORT.z0 && z < FORT.z1) return 0.35 + Math.max(0, 1 - Math.hypot(x, z + 21) / 7) * 0.6;
-      if (z > FORT.z1 - 0.5 && z < 56) { const dx = Math.abs(x + Math.sin(z * 0.12) * 1.8); return Math.max(0, 1 - dx / 3.2) * 0.9; }
-      if (z < FORT.z0 + 0.5 && z > FORT.z0 - 13) return Math.max(0, 1 - Math.abs(x) / 2.6) * 0.8;
-      if (Math.hypot(x, z - (FORT.z0 - 12)) < 6) return 0.5;
-      return 0;
+    // Effects, drifting motes and the like belong to no map in particular.
+    this.fx = new Effects(scene);
+    setCreatureDetail(quality === 'high');
+    this.glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,200,110,0.9)'); g.addColorStop(0.4, 'rgba(255,160,70,0.35)'); g.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+    // Pollen and seeds drifting in the light around the viewer.
+    {
+      const n = quality === 'high' ? 160 : 60;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i++) pos[i] = (Math.random() - 0.5) * 30;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const c = document.createElement('canvas'); c.width = c.height = 32;
+      const x = c.getContext('2d'); const gr = x.createRadialGradient(16, 16, 0, 16, 16, 15);
+      gr.addColorStop(0, 'rgba(255,250,225,1)'); gr.addColorStop(1, 'rgba(255,250,225,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+      this.motes = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.09, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.75, fog: true }));
+      // (One drifting right past your eye is still only a speck.)
+      this.motes.material.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = min(gl_PointSize, scale * 0.016);\n#include <logdepthbuf_vertex>'); };
+      this.motes.frustumCulled = false;
+      if (quality === 'high') this.butterflies = new Butterflies(scene);
+      this.moteSeed = Array.from({ length: n }, () => Math.random() * 6.28);
+      scene.add(this.motes);
+    }
+    // Draw the hit-flash material once, out of sight, so the first hit doesn't stall on a shader compile.
+    this._warm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), flashMat());
+    this._warm.position.set(0, -80, 0); this._warm.frustumCulled = false; scene.add(this._warm);
+    // (And as worn by a creature, with its red outline.)
+    this._warmUp = () => {
+      const c = makeCreature('wolf', 0); c.root.position.y = -80; scene.add(c.root);
+      const ms = c.root.children.filter((o) => o.isSkinnedMesh); ms.forEach((o) => { o.frustumCulled = false; }); if (this.shadows) { ms[0].castShadow = ms[0].receiveShadow = true; }
+      // (The archer's bow and the paws of the first person too.)
+      try { this.viewmodel.set('wolf', 0); this.renderer.compile(this.vmScene, this.vmCam); } catch {}
+      const b = ms[0].clone(), k = ms[1].clone(); b.material = flashMat(); k.material = outlineMaterial(0.0026, FLASH_INK); b.frustumCulled = k.frustumCulled = false; c.root.add(b, k);
+      this._warmC = c;
     };
+    // Firelight: at dusk the nearest torches (and camp fires) really light what's round them. High only.
+    if (quality === 'high') this.lamps = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff9f4a', 0, 11, 1.4); l.userData = { at: null, k: 0 }; scene.add(l); return l; });
+    this.buildWorld(world);
+
+    // First-person hands live in their own little scene drawn over the world.
+    this.vmScene = new THREE.Scene();
+    this.vmCam = new THREE.PerspectiveCamera(72, 1, 0.01, 10);
+    const vs = new THREE.DirectionalLight('#fff1d2', 2.2); vs.position.set(-2, 4, 3);
+    const vh = new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.3);
+    this.vmScene.add(vs, vh);
+    this.vmLights = [[vs, 2.2], [vh, 1.3]];
+    this.viewmodel = new Viewmodel(this.vmScene);
+
+    // What casts and takes shadows: everything solid, but not its ink.
+    if (this.shadows) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
+    this.avatars = new Map();
+    this.t = 0;
+    this.resize();
+    // Phones change the picture's size without saying so (bars sliding away), or say so before it has happened (a
+    // turn), so the canvas itself is watched; it's resized as the next frame is drawn.
+    this.sizeStale = false;
+    const stale = () => { this.sizeStale = true; };
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(stale).observe(canvas);
+    addEventListener('resize', stale);
+    for (const [t, e] of [[window, 'orientationchange'], [document, 'fullscreenchange']]) t.addEventListener(e, () => { stale(); for (const ms of [100, 400, 1000]) setTimeout(stale, ms); });
+  }
+
+  // Everything that belongs to the map: ground, trees, pieces, camps, banners. Built again for another map.
+  buildWorld(world) {
+    const quality = this.quality;
+    if (this.mapRoot) {
+      // Free everything the old map owned. (Anything shared that's drawn again is simply sent to the GPU again.)
+      this.scene.remove(this.mapRoot);
+      const mats = new Set();
+      this.mapRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) mats.add(m); });
+      for (const m of mats) { for (const k of ['map', 'alphaMap']) if (m[k] && m[k].isTexture && m[k] !== this.glowTex && m[k] !== this.fx.fireTex) m[k].dispose(); m.dispose(); }
+      this.cq = null;
+    }
+    this.world = world;
+    this.fx.world = world;
+    this.fx.clearStuck?.();
+    shared.caveBox.value.w = 0; // (Conquest's caves turn it back on)
+    setRiver(0);
+    this._fires = null;
+    for (const l of this.lamps || []) { l.userData.at = null; l.userData.k = 0; l.intensity = 0; }
+    const map = world.map, scene = (this.mapRoot = new THREE.Group());
+    this.scene.add(scene);
+    // Ground: worn paths, yards and camps (the map says where).
+    const road = map.road || (() => 0);
     {
       // Needles and shade under the trees, earth round the rocks, and bare trodden ground along the foot of the walls.
       const needles = new THREE.Color('#8f7546'), earth = new THREE.Color('#9d8a56'), worn = new THREE.Color('#b09058'), shady = new THREE.Color('#6f7f42');
@@ -83,14 +158,26 @@ export class Renderer {
       for (const t of map.trees) near.push({ x: t.x, z: t.z, r: 3.4 * t.s, k: 0.5, c: shady }, { x: t.x, z: t.z, r: 2 * t.s, k: 0.75, c: needles });
       for (const q of map.rocks) near.push({ x: q.x, z: q.z, r: 1.9 * q.s, k: 0.5, c: earth });
       for (const p of world.pieces) if (['log', 'post', 'panel', 'crate', 'barrel', 'stakes', 'door'].includes(p.k) && p.y < groundHeight(p.x, p.z) + 0.6) near.push({ x: p.x, z: p.z, r: 1.7, k: 0.4, c: worn });
-      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near);
+      // By a river: dark wet mud along the waterline, pale stones in the shallows, a mossy lip above.
+      const W = map.water, mud = new THREE.Color('#5e4a36'), stones = new THREE.Color('#9b9483'), bed = new THREE.Color('#6d6a58');
+      const wetBank = W ? (x, z, y, c) => {
+        const d = y - W.level;
+        if (d < -0.5) c.lerp(bed, 0.7);
+        else if (d < 0.05) c.lerp(stones, 0.55 + Math.sin(x * 3.1 + z * 2.3) * 0.15);
+        else if (d < 0.45) c.lerp(mud, (1 - (d - 0.05) / 0.4) * 0.75);
+      } : null;
+      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near, wetBank);
       t.receiveShadow = true; scene.add(t);
     }
     this.road = road;
     // What a footfall sounds like here: boards, wet ground, the bare earth of the road, the yard and steep banks, or grass.
+    const wl = map.water ? map.water.level : -1e9;
+    const stoneDecks = (map.bridges || []).filter((b) => b.kind !== 'wood');
     this.stepSound = (x, y, z) => {
       const h = groundHeight(x, z);
-      if (y > h + 0.3) return 'stepWood';
+      // (A stone bridge sounds like stone, not boards.)
+      if (y > h + 0.3) return stoneDecks.some((b) => Math.abs(x - b.x) < b.w / 2 && z > b.z0 - 0.2 && z < b.z1 + 0.2) ? 'step' : 'stepWood';
+      if (h < wl + 0.02) return 'stepWet'; // (wading in the shallows)
       if (this.weather === 'drizzle') return 'stepWet';
       if (road(x, z) > 0.3) return 'step';
       const gx = groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z), gz = groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5);
@@ -102,8 +189,12 @@ export class Renderer {
     const treeMat = toonMaterial({ vertexColors: true, sway: true, wet: true });
     // Mostly pines, of two shapes, and here and there a birch turned gold.
     this.treeSpots = map.trees;
-    const fine = quality === 'high', kinds = [pineGeometry(7, { fine }), pineGeometry(23, { fine, tiers: fine ? 6 : 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' }), birchGeometry(5, undefined, fine), birchGeometry(9, ['#b9592c', '#d98537', '#c46a2a'], fine)];
-    const kindOf = map.trees.map((t, i) => { const h = ((i * 2654435761) >>> 0) / 4294967296; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
+    // (By the river it's high summer: birches still green, willows over the water, an old oak on the isle.)
+    const summer = map.mode === 'conquest';
+    const fine = quality === 'high', kinds = [pineGeometry(7, { fine }), pineGeometry(23, { fine, tiers: fine ? 6 : 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' }),
+      birchGeometry(5, summer ? ['#8fae4f', '#a9c062', '#7a9a43'] : undefined, fine), birchGeometry(9, summer ? ['#c8a33e', '#9bb257', '#6c8a3c'] : ['#b9592c', '#d98537', '#c46a2a'], fine),
+      ...(summer ? [willowGeometry(13, fine), oakGeometry(17, fine)] : [])];
+    const kindOf = map.trees.map((t, i) => { if (t.kind === 'willow') return 4; if (t.kind === 'oak') return 5; const h = ((i * 2654435761) >>> 0) / 4294967296; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
     // Sink each trunk to the lowest ground around it so nothing floats on a slope.
     const low = (x, z, r) => Math.min(groundHeight(x - r, z - r), groundHeight(x + r, z - r), groundHeight(x - r, z + r), groundHeight(x + r, z + r), groundHeight(x, z));
     kinds.forEach((geo, k) => {
@@ -118,6 +209,13 @@ export class Renderer {
       trees.mesh.instanceMatrix.needsUpdate = true;
       trees.mesh.computeBoundingSphere(); trees.line.computeBoundingSphere();
       scene.add(trees.mesh, trees.line);
+      // A willow's hanging tresses, as their own two-sided, unlined mesh in the same places.
+      if (k === 4) {
+        const hang = new THREE.InstancedMesh(willowGeometry(13, fine, 'tresses'), toonMaterial({ vertexColors: true, sway: true, wet: true, side: THREE.DoubleSide }), list.length);
+        list.forEach(([t, i], j) => { const mm = new THREE.Matrix4(); trees.mesh.getMatrixAt(j, mm); hang.setMatrixAt(j, mm); });
+        hang.instanceMatrix.needsUpdate = true; hang.computeBoundingSphere(); hang.name = 'plants';
+        scene.add(hang);
+      }
     });
     const rocks = outlinedInstanced(rockGeometry(5, fine ? 2 : 1), worldMat, map.rocks.length, 0.0024);
     map.rocks.forEach((r, i) => rocks.mesh.setMatrixAt(i, trs(r.x, low(r.x, r.z, 0.6 * r.s) - 0.1, r.z, 0, i, 0, r.s, r.s * 1.2, r.s)));
@@ -140,7 +238,7 @@ export class Renderer {
       // In little gatherings, a big one or two with smaller ones round them, as loose stones lie.
       // (A share kept for the road and the yard, the bare ground fought over most, which the banks would outnumber.)
       for (let i = 0; i < 24000 && spots.length < (fine ? 1500 : 600); i++) {
-        const lane = spots.length < (fine ? 420 : 170), x = lane ? (rnd() - 0.5) * 16 : (rnd() - 0.5) * 150, z = lane ? FORT.z0 - 14 + rnd() * (70 - FORT.z0) : (rnd() - 0.5) * 150;
+        const lane = !!map.fort && spots.length < (fine ? 420 : 170), x = lane ? (rnd() - 0.5) * 16 : (rnd() - 0.5) * 150, z = lane ? FORT.z0 - 14 + rnd() * (70 - FORT.z0) : (rnd() - 0.5) * 150;
         if (!bare(x, z)) continue;
         for (let k = 0, n = 2 + Math.floor(rnd() * 5); k < n; k++) {
           const a2 = rnd() * 6.28, r = k ? 0.15 + rnd() * 0.8 : 0, sx = x + Math.cos(a2) * r, sz2 = z + Math.sin(a2) * r;
@@ -171,29 +269,17 @@ export class Renderer {
       sh.renderOrder = 1;
       scene.add(sh);
     }
-    // Pollen and seeds drifting in the light around the viewer.
-    {
-      const n = quality === 'high' ? 160 : 60;
-      const pos = new Float32Array(n * 3);
-      for (let i = 0; i < n * 3; i++) pos[i] = (Math.random() - 0.5) * 30;
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const c = document.createElement('canvas'); c.width = c.height = 32;
-      const x = c.getContext('2d'); const gr = x.createRadialGradient(16, 16, 0, 16, 16, 15);
-      gr.addColorStop(0, 'rgba(255,250,225,1)'); gr.addColorStop(1, 'rgba(255,250,225,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
-      this.motes = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.09, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.75, fog: true }));
-      // (One drifting right past your eye is still only a speck.)
-      this.motes.material.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = min(gl_PointSize, scale * 0.016);\n#include <logdepthbuf_vertex>'); };
-      this.motes.frustumCulled = false;
-      if (quality === 'high') this.butterflies = new Butterflies(scene);
-      this.moteSeed = Array.from({ length: n }, () => Math.random() * 6.28);
-      scene.add(this.motes);
-    }
     const R = rng(8);
     const bushes = [];
     for (let i = 0; i < 70; i++) {
       const x = (R() - 0.5) * 140, z = (R() - 0.5) * 140;
-      if (x > FORT.x0 - 3 && x < FORT.x1 + 3 && z > FORT.z0 - 3 && z < FORT.z1 + 3) continue;
-      if (Math.abs(x) < 6 && z > -6 && z < 58) continue;
+      if (map.fort) {
+        if (x > FORT.x0 - 3 && x < FORT.x1 + 3 && z > FORT.z0 - 3 && z < FORT.z1 + 3) continue;
+        if (Math.abs(x) < 6 && z > -6 && z < 58) continue;
+      } else {
+        if (road(x, z) > 0.05 || (map.water && groundHeight(x, z) < map.water.level + 0.5) || world.boxesIn(x - 2, z - 2, x + 2, z + 2).length) continue;
+        if ((map.flags || []).some((f) => Math.hypot(f.x - x, f.z - z) < f.r + 2)) continue;
+      }
       bushes.push([x, z]);
     }
     const bm = outlinedInstanced(bushGeometry(3, quality === 'high' ? 1 : 0), worldMat, bushes.length, 0.0022);
@@ -211,153 +297,96 @@ export class Renderer {
     grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks });
 
     this.pieces = new PieceRenderer(scene, world, quality === 'high');
-    // Draw the hit-flash material once, out of sight, so the first hit doesn't stall on a shader compile.
-    this._warm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), flashMat());
-    this._warm.position.set(0, -80, 0); this._warm.frustumCulled = false; scene.add(this._warm);
-    // (And as worn by a creature, with its red outline.)
-    this._warmUp = () => {
-      const c = makeCreature('wolf', 0); c.root.position.y = -80; scene.add(c.root);
-      const ms = c.root.children.filter((o) => o.isSkinnedMesh); ms.forEach((o) => { o.frustumCulled = false; }); if (this.shadows) { ms[0].castShadow = ms[0].receiveShadow = true; }
-      // (The archer's bow and the paws of the first person too.)
-      try { this.viewmodel.set('wolf', 0); this.renderer.compile(this.vmScene, this.vmCam); } catch {}
-      const b = ms[0].clone(), k = ms[1].clone(); b.material = flashMat(); k.material = outlineMaterial(0.0026, FLASH_INK); b.frustumCulled = k.frustumCulled = false; c.root.add(b, k);
-      this._warmC = c;
-    };
     // A falling piece hitting the ground kicks up dust and thumps.
     this.pieces.onLand = (x, y, z, size) => {
       this.fx.puff(x, y + 0.2, z, { size: 0.45 * size, grow: 1.7 * size, life: 1, vy: 0.3, drag: 2.5 });
       this.fx.puff(x + (Math.random() - 0.5), y + 0.15, z + (Math.random() - 0.5), { size: 0.35 * size, grow: 1.3 * size, life: 0.8, vy: 0.15, drag: 2.5 });
       if (this.t - (this._thumpT ?? -1) > 0.08) { this._thumpT = this.t; play('thump', [x, y, z], 0.35 + size * 0.3); }
     };
-    this.fx = new Effects(scene);
-    this.fx.world = world;
-    setCreatureDetail(quality === 'high');
 
-    // The banner on its pole in the middle of the yard, and pennants on the gate towers.
-    const o = map.objective;
-    const pole = outlined(mergeGeometries([
-      painted(new THREE.CylinderGeometry(0.08, 0.1, 6.5, 7), MAT.woodDark, trs(0, 3.25, 0)),
-      painted(new THREE.SphereGeometry(0.16, 8, 6), MAT.brass, trs(0, 6.55, 0)),
-    ]), worldMat, 0.0022);
-    pole.position.set(o.x, o.y, o.z);
-    scene.add(pole);
-    this.flags = [0, 1].map((t) => { const b = makeBanner(t, 1.5, 2.2); b.visible = false; scene.add(b); return b; });
-    // Pennants stand on the tower roofs (map.decor says which piece holds each one up).
-    this.pennants = [];
-    for (const d of map.decor.filter((q) => q.kind === 'pennant')) {
-      const group = new THREE.Group();
-      group.position.set(d.x, d.y, d.z);
-      const stick = outlined(painted(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 5), MAT.woodDark, trs(0, 0.8, 0)), worldMat, 0.002);
-      const pair = [0, 1].map((t) => { const b = makeBanner(t, 0.8, 1.2); b.position.set(0, 1.25, 0); b.visible = false; group.add(b); return b; });
-      group.add(stick);
-      scene.add(group);
-      this.pennants.push({ group, pair, on: d.on, home: group.position.clone(), state: 'up', t: 0, vy: 0, spin: 0 });
-    }
-    // Torches: a post with a flame and a warm glow, lit at dusk.
-    {
-      const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,200,110,0.9)'); g.addColorStop(0.4, 'rgba(255,160,70,0.35)'); g.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-      this.torches = []; this.glowTex = glowTex;
-      const spots = [[-2.9, FORT.z1 + 0.6], [2.9, FORT.z1 + 0.6], [-3, -21], [3, -21], [0, FORT.z0 - 0.8]];
-      for (const [x, z] of spots) {
-        const g = new THREE.Group();
-        g.add(outlined(painted(new THREE.CylinderGeometry(0.05, 0.06, 2.2, 6), MAT.woodDark, trs(0, 1.1, 0)), worldMat, 0.002));
-        const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
-        flame.position.y = 2.35; flame.scale.setScalar(0.45);
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-        glow.position.y = 2.35; glow.scale.setScalar(3.2);
-        g.add(flame, glow);
-        g.position.set(x, groundHeight(x, z), z);
-        g.userData = { flame, glow, ph: Math.random() * 6 };
-        g.visible = false;
-        scene.add(g); this.torches.push(g);
+    this.fx.darkAt = null;
+    if (map.mode === 'conquest') {
+      this.flags = []; this.pennants = []; this.ring = null; this.capArc = null;
+      this.cq = buildConquest(this, scene, map, worldMat);
+      this.fx.darkAt = (x, z, y) => this.cq.caveAt(x, z, y);
+    } else {
+      // The banner on its pole in the middle of the yard, and pennants on the gate towers.
+      const o = map.objective;
+      const pole = outlined(mergeGeometries([
+        painted(new THREE.CylinderGeometry(0.08, 0.1, 6.5, 7), MAT.woodDark, trs(0, 3.25, 0)),
+        painted(new THREE.SphereGeometry(0.16, 8, 6), MAT.brass, trs(0, 6.55, 0)),
+      ]), worldMat, 0.0022);
+      pole.position.set(o.x, o.y, o.z);
+      scene.add(pole);
+      this.flags = [0, 1].map((t) => { const b = makeBanner(t, 1.5, 2.2); b.visible = false; scene.add(b); return b; });
+      // Pennants stand on the tower roofs (map.decor says which piece holds each one up).
+      this.pennants = [];
+      for (const d of map.decor.filter((q) => q.kind === 'pennant')) {
+        const group = new THREE.Group();
+        group.position.set(d.x, d.y, d.z);
+        const stick = outlined(painted(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 5), MAT.woodDark, trs(0, 0.8, 0)), worldMat, 0.002);
+        const pair = [0, 1].map((t) => { const b = makeBanner(t, 0.8, 1.2); b.position.set(0, 1.25, 0); b.visible = false; group.add(b); return b; });
+        group.add(stick);
+        scene.add(group);
+        this.pennants.push({ group, pair, on: d.on, home: group.position.clone(), state: 'up', t: 0, vy: 0, spin: 0 });
       }
-    }
-    // Capture ring drawn on the ground with ink dashes.
-    const ringTex = (() => {
-      const c = document.createElement('canvas'); c.width = c.height = 512;
-      const pen = new Pen(c.getContext('2d'), 3);
-      const x = c.getContext('2d');
-      x.lineCap = 'round';
-      for (let i = 0; i < 48; i++) {
-        const a0 = (i / 48) * Math.PI * 2, a1 = a0 + 0.08;
-        pen.line([[256 + Math.cos(a0) * 236, 256 + Math.sin(a0) * 236], [256 + Math.cos((a0 + a1) / 2) * 238, 256 + Math.sin((a0 + a1) / 2) * 238], [256 + Math.cos(a1) * 236, 256 + Math.sin(a1) * 236]], 7, '#3a2a1e');
+      // Torches: a post with a flame and a warm glow, lit at dusk.
+      {
+        const glowTex = this.glowTex;
+        this.torches = [];
+        const spots = [[-2.9, FORT.z1 + 0.6], [2.9, FORT.z1 + 0.6], [-3, -21], [3, -21], [0, FORT.z0 - 0.8]];
+        for (const [x, z] of spots) {
+          const g = new THREE.Group();
+          g.add(outlined(painted(new THREE.CylinderGeometry(0.05, 0.06, 2.2, 6), MAT.woodDark, trs(0, 1.1, 0)), worldMat, 0.002));
+          const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
+          flame.position.y = 2.35; flame.scale.setScalar(0.45);
+          const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+          glow.position.y = 2.35; glow.scale.setScalar(3.2);
+          g.add(flame, glow);
+          g.position.set(x, groundHeight(x, z), z);
+          g.userData = { flame, glow, ph: Math.random() * 6 };
+          g.visible = false;
+          scene.add(g); this.torches.push(g);
+        }
       }
-      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-    })();
-    const ring = new THREE.Mesh(new THREE.PlaneGeometry(o.r * 2, o.r * 2), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-    ring.rotation.x = -Math.PI / 2; ring.position.set(o.x, o.y + 0.06, o.z);
-    scene.add(ring);
-    this.ring = ring;
-    // Capture progress painted on the ground inside the ring, in the attackers' colour.
-    this.capArc = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
-    this.capArc.rotation.x = -Math.PI / 2; this.capArc.position.set(o.x, o.y + 0.07, o.z);
-    scene.add(this.capArc);
-    this.capK = -1;
+      // Capture ring drawn on the ground with ink dashes.
+      const ringTex = (() => {
+        const c = document.createElement('canvas'); c.width = c.height = 512;
+        const pen = new Pen(c.getContext('2d'), 3);
+        const x = c.getContext('2d');
+        x.lineCap = 'round';
+        for (let i = 0; i < 48; i++) {
+          const a0 = (i / 48) * Math.PI * 2, a1 = a0 + 0.08;
+          pen.line([[256 + Math.cos(a0) * 236, 256 + Math.sin(a0) * 236], [256 + Math.cos((a0 + a1) / 2) * 238, 256 + Math.sin((a0 + a1) / 2) * 238], [256 + Math.cos(a1) * 236, 256 + Math.sin(a1) * 236]], 7, '#3a2a1e');
+        }
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+      })();
+      const ring = new THREE.Mesh(new THREE.PlaneGeometry(o.r * 2, o.r * 2), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      ring.rotation.x = -Math.PI / 2; ring.position.set(o.x, o.y + 0.06, o.z);
+      scene.add(ring);
+      this.ring = ring;
+      // Capture progress painted on the ground inside the ring, in the attackers' colour.
+      this.capArc = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+      this.capArc.rotation.x = -Math.PI / 2; this.capArc.position.set(o.x, o.y + 0.07, o.z);
+      scene.add(this.capArc);
+      this.capK = -1;
 
-    // The attackers' camp: tents around a fire pit.
-    const tentGeo = mergeGeometries([
-      // Canvas in strips, sagging a little between the poles, the flap laced open on the dark inside.
-      ...[0, 1, 2].map((i) => {
-        const y0 = i * 0.8, R0 = 1.8 * (1 - y0 / 2.4), R1 = Math.max(0.02, 1.8 * (1 - (y0 + 0.8) / 2.4));
-        const g = new THREE.CylinderGeometry(R1, R0, 0.8, 12, 1, true), p = g.getAttribute('position');
-        for (let k = 0; k < p.count; k++) { const x = p.getX(k), z = p.getZ(k), a = Math.atan2(x, z), q = ((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2), f = (Math.cos(Math.PI / 4) / Math.cos(q - Math.PI / 4)) * (1 - 0.05 * Math.sin(q * 2) * (i < 2 || p.getY(k) < 0 ? 1 : 0)); p.setX(k, x * f); p.setZ(k, z * f); }
-        g.computeVertexNormals();
-        return painted(g, ['#d9caa6', '#e6dabb', '#efe5cb'][i], trs(0, y0 + 0.4, 0, 0, Math.PI / 4, 0));
-      }),
-      painted(new THREE.TorusGeometry(1.27, 0.045, 4, 4), TEAMS[0].main, trs(0, 0.03, 0, Math.PI / 2, 0, Math.PI / 4, 1.42, 1.42, 1)),
-      painted(new THREE.ConeGeometry(0.46, 1.25, 3), '#3a2c22', trs(0, 0.62, 0.86, -0.5, 0, 0, 1, 1, 0.35)),
-      painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(-0.36, 0.6, 1.04, -0.5, 0.5, 0.12, 1, 1, 0.3)),
-      painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(0.36, 0.6, 1.04, -0.5, -0.5, -0.12, 1, 1, 0.3)),
-      painted(new THREE.CylinderGeometry(0.05, 0.06, 3.1, 6), MAT.woodDark, trs(0, 1.5, 0)),
-      painted(new THREE.SphereGeometry(0.09, 8, 6), MAT.brass, trs(0, 3.05, 0)),
-      painted(new THREE.ConeGeometry(0.22, 0.5, 3), TEAMS[0].main, trs(0.24, 2.72, 0, 0, 0, -Math.PI / 2, 1, 1, 0.12)),
-      ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].flatMap(([x, z]) => [painted(new THREE.CylinderGeometry(0.012, 0.012, 1.35, 4), MAT.rope, trs(x * 1.5, 0.42, z * 1.5, z * 0.78, 0, -x * 0.78)), painted(new THREE.CylinderGeometry(0.035, 0.02, 0.35, 5), MAT.woodDark, trs(x * 1.92, 0.1, z * 1.92, z * -0.25, 0, x * 0.25))]),
-    ].map((g) => (g.index ? g : g)));
-    const tents = outlinedInstanced(tentGeo, worldMat, 6, 0.0022);
-    // Pitched inside the ring of ribbons that holds the attackers until the battle starts.
-    [[-11, 57.5], [11, 57.5], [-10.5, 48], [10.5, 48], [-5, 63], [5, 63]].forEach(([x, z], i) => tents.mesh.setMatrixAt(i, trs(x, groundHeight(x, z) - 0.05, z, 0, i * 0.7, 0)));
-    tents.mesh.instanceMatrix.needsUpdate = true;
-    scene.add(tents.mesh, tents.line);
-    // Logs leaning together in a ring of stones, on a bed of ash and embers.
-    const fire = outlined(mergeGeometries([
-      ...[0, 1, 2, 3, 4, 5].map((i) => { const a = (i / 6) * Math.PI * 2 + 0.3; return painted(new THREE.CylinderGeometry(0.055, 0.085, 0.95, 7), i % 2 ? MAT.woodDark : '#6b4730', trs(Math.cos(a) * 0.27, 0.36, Math.sin(a) * 0.27, Math.sin(a) * -0.62, 0, Math.cos(a) * 0.62)); }),
-      ...Array.from({ length: 11 }, (_, i) => { const a = (i / 11) * Math.PI * 2, q = 0.16 + ((i * 7) % 5) * 0.018; return painted(new THREE.IcosahedronGeometry(q, 0), ['#8b8a84', '#77766f', '#9b988f'][i % 3], trs(Math.cos(a) * 0.74, 0.06, Math.sin(a) * 0.74, i, i * 2, 0, 1.15, 0.8, 1)); }),
-      painted(new THREE.CylinderGeometry(0.62, 0.66, 0.05, 14), '#4a3c34', trs(0, 0.02, 0)),
-    ].map((g) => { const o = g.index ? g.toNonIndexed() : g; return o; })), worldMat, 0.002);
-    fire.position.set(0, groundHeight(0, 56), 56); scene.add(fire);
-    this.fireSpot = [0, groundHeight(0, 56) + 0.3, 56];
-    // Flames dancing on the logs, and a warm glow that shows at dusk.
-    this.campFlames = [[0, 0.82, 0, 1.25], [-0.2, 0.62, 0.14, 0.85], [0.2, 0.6, -0.12, 0.8]].map(([x, y, z, sc], i) => {
-      const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
-      f.position.set(x, y, z); f.scale.setScalar(sc); f.userData = { sc, ph: i * 2.1, y };
-      fire.add(f); return f;
-    });
-    // Firelight: at dusk the nearest torches (and the camp fire) really light what's round them. High only.
-    if (quality === 'high') this.lamps = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff9f4a', 0, 11, 1.4); l.userData = { at: null, k: 0 }; scene.add(l); return l; });
-    this.campGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: '#ffb46a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
-    this.campGlow.position.set(0, 0.6, 0); this.campGlow.scale.setScalar(6); fire.add(this.campGlow);
-
-    this.ribbons = new CampRibbons(scene, world.map.pen, worldMat);
-
-    // First-person hands live in their own little scene drawn over the world.
-    this.vmScene = new THREE.Scene();
-    this.vmCam = new THREE.PerspectiveCamera(72, 1, 0.01, 10);
-    const vs = new THREE.DirectionalLight('#fff1d2', 2.2); vs.position.set(-2, 4, 3);
-    this.vmScene.add(vs, new THREE.HemisphereLight('#d9dcef', '#8a7a62', 1.3));
-    this.viewmodel = new Viewmodel(this.vmScene);
-
-    // What casts and takes shadows: everything solid, but not its ink.
-    if (this.shadows) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
-    this.avatars = new Map();
-    this.t = 0;
-    this.resize();
-    // Phones change the picture's size without saying so (bars sliding away), or say so before it has happened (a
-    // turn), so the canvas itself is watched; it's resized as the next frame is drawn.
-    this.sizeStale = false;
-    const stale = () => { this.sizeStale = true; };
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(stale).observe(canvas);
-    addEventListener('resize', stale);
-    for (const [t, e] of [[window, 'orientationchange'], [document, 'fullscreenchange']]) t.addEventListener(e, () => { stale(); for (const ms of [100, 400, 1000]) setTimeout(stale, ms); });
+      // The attackers' camp: tents around a fire pit.
+      const tents = outlinedInstanced(tentGeometry(0), worldMat, 6, 0.0022);
+      // Pitched inside the ring of ribbons that holds the attackers until the battle starts.
+      [[-11, 57.5], [11, 57.5], [-10.5, 48], [10.5, 48], [-5, 63], [5, 63]].forEach(([x, z], i) => tents.mesh.setMatrixAt(i, trs(x, groundHeight(x, z) - 0.05, z, 0, i * 0.7, 0)));
+      tents.mesh.instanceMatrix.needsUpdate = true;
+      scene.add(tents.mesh, tents.line);
+      const { fire, spot: fireSpot, flames: campFlames } = campFire(this, scene, 0, 56, worldMat);
+      const campGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: '#ffb46a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
+      campGlow.position.set(0, 0.6, 0); campGlow.scale.setScalar(6); fire.add(campGlow);
+      this.camps = [{ spot: fireSpot, flames: campFlames, glow: campGlow }];
+      this.ribbons = ribbonSet([new CampRibbons(scene, world.map.pen, worldMat)], false);
+    }
+    // (On a second build the shadow flags are set here; the first is done with everything else in the constructor.)
+    if (this.shadows && this.builtOnce) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
+    this.builtOnce = true;
+    if (this.shadows) this.renderer.shadowMap.needsUpdate = true;
   }
 
   // How tall a view (degrees) to use for one that is `fov` on an ordinary 16:9 screen. On a phone held sideways the
@@ -410,15 +439,19 @@ export class Renderer {
   // Lend the few lamps there are to whichever fires are nearest, fading as they change hands.
   lightLamps(dt) {
     const dusk = Math.max(0, Math.min(1, (this.tod - 0.35) / 0.5)), c = this.camera.position;
-    if (!this._fires) { this._fires = this.torches.map((t) => ({ x: t.position.x, y: t.position.y + 2.3, z: t.position.z, k: 1, ph: t.userData.ph })); this._fires.push({ x: this.fireSpot[0], y: this.fireSpot[1] + 0.7, z: this.fireSpot[2], k: 0.62, ph: 2 }); }
-    if (dusk > 0 && !(this._lampAt > this.t)) {
+    if (!this._fires) {
+      this._fires = this.torches.map((t) => ({ x: t.position.x, y: t.position.y + (t.userData.lampY ?? 2.3), z: t.position.z, k: t.userData.lampK ?? 1, ph: t.userData.ph, always: !!t.userData.always }));
+      for (const c of this.camps) this._fires.push({ x: c.spot[0], y: c.spot[1] + 0.7, z: c.spot[2], k: 0.62, ph: 2 });
+    }
+    const lit = dusk > 0 ? this._fires : this._fires.filter((f) => f.always);
+    if (lit.length && !(this._lampAt > this.t)) {
       this._lampAt = this.t + 0.4;
-      const near = [...this._fires].sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z)).slice(0, this.lamps.length);
+      const near = [...lit].sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z)).slice(0, this.lamps.length);
       for (const l of this.lamps) if (l.userData.at && !near.includes(l.userData.at)) l.userData.go = true;
       for (const f of near) if (!this.lamps.some((l) => l.userData.at === f)) { const l = this.lamps.find((q) => !q.userData.at || (q.userData.go && q.userData.k < 0.05)); if (l) { l.userData.at = f; l.userData.go = false; l.position.set(f.x, f.y, f.z); } }
     }
     for (const l of this.lamps) {
-      const u = l.userData, f = u.at, want = f && !u.go ? dusk : 0;
+      const u = l.userData, f = u.at, want = f && !u.go ? (f.always ? Math.max(0.55, dusk) : dusk) : 0;
       u.k += (want - u.k) * Math.min(1, dt * 5);
       l.intensity = f && u.k > 0.01 ? u.k * f.k * 14 * (0.88 + Math.sin(this.t * 13 + f.ph) * 0.07 + Math.sin(this.t * 7.3 + f.ph * 2) * 0.06) : 0;
     }
@@ -476,7 +509,8 @@ export class Renderer {
     for (const c of this.sky.clouds) { c.material.color.copy(L('#ffffff', '#f6c0a0')); const o = (c.userData.o ??= c.material.opacity) * (wx === 'mist' ? 0.4 : wx === 'drizzle' ? 0.7 : 1); c.material.opacity = o; if (c.material.premultipliedAlpha) c.material.color.multiplyScalar(o); }
     this.sky.hills.material.color.copy(L('#ffffff', '#b89aa6')); this.sky.hills.material.opacity = wx === 'mist' ? 0.12 : wx === 'drizzle' ? 0.5 : 0.9;
     if (this.fx) this.fx.tint.copy(L('#ffffff', '#c79f90')).multiplyScalar(wx === 'drizzle' ? 0.86 : 1);
-    for (const t of this.torches || []) t.visible = k > 0.4;
+    for (const t of this.torches || []) t.visible = !!t.userData.always || k > 0.4;
+    if (this.cq) this.cq.timeOfDay(k, wx);
     // At dusk the drifting motes become fireflies.
     if (this.motes) {
       const m = this.motes.material;
@@ -490,6 +524,7 @@ export class Renderer {
 
   setDefenders(team) {
     this.defenders = team;
+    if (this.cq) return;
     this.flags.forEach((f, i) => { f.visible = i === team; });
     this.pennants.forEach((pn) => pn.pair.forEach((b, i) => { b.visible = i === team; }));
   }
@@ -497,6 +532,7 @@ export class Renderer {
   setCapture(k, attackers, contested = false) {
     // The banner slides down the pole as the attackers hold the ring.
     const o = this.world.map.objective;
+    if (!o) return;
     const kk = Math.round(Math.min(1, Math.max(0, k)) * 240) / 240;
     if (kk !== this.capK) {
       this.capK = kk; this.capArc.geometry.dispose();
@@ -532,6 +568,13 @@ export class Renderer {
   stepPrint(x, y, z, yaw, side, sp) {
     const gy = groundHeight(x, z);
     if (y > gy + 0.3) return;
+    // Wading: a ring on the water and a little spray, no print.
+    const W = this.world.map.water;
+    if (W && gy < W.level + 0.02) {
+      this.fx.puff(x, W.level + 0.08, z, { size: 0.16, grow: 2.2, life: 0.5, vy: 0.5, drag: 3 });
+      if (this.fx.footprint) this.fx.footprint(x, W.level + 0.005, z, yaw, side, 0.32, 0.25, 1.2);
+      return;
+    }
     const k = Math.min(1, this.road(x, z));
     const str = this.weather === 'drizzle' ? 0.3 + 0.35 * k : k > 0.25 ? 0.15 + 0.25 * k : 0;
     if (str <= 0) return;
@@ -565,6 +608,10 @@ export class Renderer {
 
   nameTag(name, team) { return nameTag(name, team, true); }
   dropAvatar(id) { const a = this.avatars.get(id); if (a) { if (a.trail) { a.trail.clear(); a.trail.owner = null; } this.scene.remove(a.group); a.c.skeleton.dispose(); this.avatars.delete(id);
+    // Its own bow and mallet are built for it alone (the body shares its model with others of its kind).
+    const own = new Set(a.c.meshes);
+    a.c.root.traverse((o) => { if (o.isMesh && !own.has(o) && o.geometry) o.geometry.dispose(); });
+    if (a.c.meshes[0] && a.c.meshes[0].material && !a.c.meshes[0].material.uniforms) a.c.meshes[0].material.dispose();
     // What was drawn just for this one (its name, health bar and glow) goes with it; models are shared.
     for (const o of [a.tag, a.hpBar, a.rally]) { const m = o && (o.material || o.sp?.material); if (m) { m.map?.dispose(); m.dispose(); } if (o && o === a.rally) o.geometry.dispose(); } } }
 
@@ -593,6 +640,15 @@ export class Renderer {
     const fl = !s.alive ? 0 : ht < 0.07 ? 2 : ht < 0.18 ? 1 : 0;
     if (fl !== (a.flash || 0)) { this.setFlash(a, fl); a.flash = fl; }
     a.group.position.set(s.x, s.y, s.z);
+    // Knocked into the river: carried off downstream on your back, bobbing, before you're gone.
+    if (a.drift && !s.alive) {
+      const W = this.world.map.water, R = this.world.map.river, u = this.t - a.drift.at;
+      if (W && R) {
+        const x = a.drift.x + (W.flow || -1) * (1.5 * u - 0.5 * Math.min(u, 1));
+        a.group.position.set(x, W.level - 0.42 + Math.sin(u * 2.6) * 0.06 - Math.max(0, u - 3.2) * 0.25, R.zAt(x, a.drift.v));
+        a.group.rotation.y = a.drift.yaw + Math.sin(u * 0.9) * 0.6;
+      }
+    } else if (s.alive && a.drift && this.t - a.drift.at > 1.5) a.drift = null; // (back in the field; just after, it's only the drawing catching up)
     // How it's really moving, in its own frame: worked out from where it's drawn, smoothed over the steps between messages.
     if (a.px == null || dt <= 0 || Math.hypot(s.x - a.px, s.z - a.pz) > 2.5) { if (dt > 0 || a.px == null) { a.vx = a.vz = a.vy = 0; } }
     else { const k = 1 - Math.exp(-dt * 16); a.vx += ((s.x - a.px) / dt - a.vx) * k; a.vz += ((s.z - a.pz) / dt - a.vz) * k; a.vy += ((s.y - a.py) / dt - a.vy) * (1 - Math.exp(-dt * 22)); }
@@ -768,8 +824,8 @@ export class Renderer {
       a.hpBar.sp.position.y = down ? 1.0 : a.c.height + 0.25;
     }
     // Knocked out: topple, then vanish in a puff of stars.
-    const gone = !s.alive && this.t - a.deadAt > (lying ? 1.4 : 2.2);
-    if (gone && !a.poofed) { a.poofed = true; this.fx.poof(s.x, s.y, s.z); }
+    const gone = !s.alive && this.t - a.deadAt > (a.drift ? 4.6 : lying ? 1.4 : 2.2);
+    if (gone && !a.poofed) { a.poofed = true; if (a.drift) { const p = a.group.position; this.fx.puff(p.x, this.world.map.water.level + 0.1, p.z, { size: 0.4, grow: 1.6, life: 0.6, vy: 0.4 }); } else this.fx.poof(s.x, s.y, s.z); }
     if (s.alive) a.poofed = false;
     if (gone) a.downAt = -1;
     a.group.visible = !gone;
@@ -907,6 +963,14 @@ export class Renderer {
   }
 
   // Which way a knocked-out creature falls, from where the blow came.
+  // Swept away by the river (see poseAvatar).
+  setDrift(id, x, z) {
+    const a = this.avatars.get(id), R = this.world.map.river;
+    if (!a || !R) return;
+    a.drift = { at: this.t, x, v: R.riverV(x, z), yaw: a.group.rotation.y };
+    a.fall = 'back';
+  }
+
   setFall(id, from) {
     const a = this.avatars.get(id);
     if (!a) return;
@@ -940,8 +1004,10 @@ export class Renderer {
       if ((this._gustN = (this._gustN || 0) + 1) % 15 === 0) setWindGust(g);
       // The banner snaps in the wind when you're near it, faster in a gust.
       {
-        const ob = this.world.map.objective, c = this.camera.position, bd = Math.hypot(ob.x - c.x, ob.z - c.z);
-        if (bd < 16 && this.t > (this._flapAt || 0)) { play('flap', [ob.x, ob.y + 5, ob.z], 0.45 + g * 0.6, 0.9 + Math.random() * 0.2); this._flapAt = this.t + Math.max(0.3, 1.2 - g * 0.8) * (0.7 + Math.random() * 0.6); }
+        const c = this.camera.position;
+        let ob = this.world.map.objective, bd = ob ? Math.hypot(ob.x - c.x, ob.z - c.z) : 1e9;
+        for (const f of this.world.map.flags || []) { const d = Math.hypot(f.x - c.x, f.z - c.z); if (d < bd && !f.cave) { bd = d; ob = f; } }
+        if (ob && bd < 16 && this.t > (this._flapAt || 0)) { play('flap', [ob.x, ob.y + 5, ob.z], 0.45 + g * 0.6, 0.9 + Math.random() * 0.2); this._flapAt = this.t + Math.max(0.3, 1.2 - g * 0.8) * (0.7 + Math.random() * 0.6); }
       }
       // Leaves blow past in a gust.
       if (g > 0.45 && Math.random() < dt * 7 * g) this.fx.windLeaf(this.camera.position, g);
@@ -1002,7 +1068,7 @@ export class Renderer {
           d.t = Math.random() * 0.1;
           const a = yaw + (Math.random() - 0.5) * 2.6, r = 1.5 + Math.random() * 11;
           d.x = c.x + Math.sin(a) * r; d.z = c.z + Math.cos(a) * r;
-          d.y = groundHeight(d.x, d.z) + 0.03; d.s = 0.7 + Math.random() * 0.6;
+          d.y = Math.max(groundHeight(d.x, d.z), this.world.map.water ? this.world.map.water.level : -1e9) + 0.03; d.s = 0.7 + Math.random() * 0.6;
           // No splashes under a roof.
           if (this.world.raycast(d.x, d.y + 0.2, d.z, 0, 1, 0, 12, { noTrees: true })) d.y = -99;
         }
@@ -1049,11 +1115,11 @@ export class Renderer {
         this.fx.puff(pn.group.position.x, Math.max(floor, pn.group.position.y) + 0.3, pn.group.position.z, { size: 0.7, grow: 1.8, life: 0.8 });
       }
     }
-    if (Math.random() < dt * 4) this.fx.puff(this.fireSpot[0], this.fireSpot[1] + 1.0, this.fireSpot[2], { vy: 1.2, vx: 0.2, vz: 0, size: 0.4, grow: 1.4, life: 1.8, tex: this.fx.smokeTex[0] });
-    {
-      const [fx0, fy0, fz0] = this.fireSpot, c = this.camera.position, fd = Math.hypot(c.x - fx0, c.z - fz0);
+    for (const camp of this.camps) {
+      const [fx0, fy0, fz0] = camp.spot, c = this.camera.position, fd = Math.hypot(c.x - fx0, c.z - fz0);
+      if (Math.random() < dt * 4 && fd < 120) this.fx.puff(fx0, fy0 + 1.0, fz0, { vy: 1.2, vx: 0.2, vz: 0, size: 0.4, grow: 1.4, life: 1.8, tex: this.fx.smokeTex[0] });
       if (fd < 70) {
-        for (const f of this.campFlames) {
+        for (const f of camp.flames) {
           const u = f.userData, k = 0.85 + Math.sin(this.t * 11 + u.ph) * 0.1 + Math.sin(this.t * 6.7 + u.ph * 1.7) * 0.08;
           f.scale.set(u.sc * k * 0.85, u.sc * k * (1.05 + Math.sin(this.t * 9 + u.ph) * 0.1), 1);
           f.position.y = u.y + (k - 0.85) * 0.3;
@@ -1063,10 +1129,20 @@ export class Renderer {
         // A crackle now and then when you're close enough to hear it.
         if (fd < 22 && this.t > (this._crackleAt || 0)) { play('crackle', [fx0, fy0 + 0.4, fz0], 0.8, 0.9 + Math.random() * 0.25); this._crackleAt = this.t + 0.25 + Math.random() * 0.9; }
       }
-      // The ring turns slowly while a capture is under way; the progress arc throbs when it's contested.
-    if (this.capK > 0 && !this.capContested) this.ring.rotation.z += dt * 0.3;
-    this.capArc.material.opacity = this.capContested ? 0.4 + 0.35 * Math.abs(Math.sin(this.t * 7)) : 0.72;
-    this.campGlow.material.opacity = Math.max(0, (this.tod - 0.25) / 0.75) * (0.55 + Math.sin(this.t * 13) * 0.05);
+      camp.glow.material.opacity = Math.max(0, (this.tod - 0.25) / 0.75) * (0.55 + Math.sin(this.t * 13) * 0.05);
+    }
+    // The ring turns slowly while a capture is under way; the progress arc throbs when it's contested.
+    if (this.ring) {
+      if (this.capK > 0 && !this.capContested) this.ring.rotation.z += dt * 0.3;
+      this.capArc.material.opacity = this.capContested ? 0.4 + 0.35 * Math.abs(Math.sin(this.t * 7)) : 0.72;
+    }
+    if (this.cq) this.cq.update(dt, this.t, shared.gust.value);
+    // Your own paws are as dim as wherever you're standing (in a cave, mostly).
+    {
+      const c = this.camera.position, dark = this.cq ? this.cq.caveAt(c.x, c.z, c.y - 1.2) : 0;
+      this.vmDark = (this.vmDark || 0) + (dark - (this.vmDark || 0)) * Math.min(1, dt * 4);
+      for (const [l, base] of this.vmLights) l.intensity = base * (1 - 0.62 * this.vmDark);
+      setCave(Math.round(this.vmDark * 20) / 20);
     }
     const r = this.renderer;
     if (this.shadows) {
@@ -1086,6 +1162,56 @@ export class Renderer {
     if (showVm && this.viewmodel.cur) { r.clearDepth(); r.render(this.vmScene, this.vmCam); }
   }
 }
+
+// A camp tent (canvas in strips, laced flap, a pennant in the side's colour), standing on its own feet.
+export function tentGeometry(team = 0) {
+  return mergeGeometries([
+    // Canvas in strips, sagging a little between the poles, the flap laced open on the dark inside.
+    ...[0, 1, 2].map((i) => {
+      const y0 = i * 0.8, R0 = 1.8 * (1 - y0 / 2.4), R1 = Math.max(0.02, 1.8 * (1 - (y0 + 0.8) / 2.4));
+      const g = new THREE.CylinderGeometry(R1, R0, 0.8, 12, 1, true), p = g.getAttribute('position');
+      for (let k = 0; k < p.count; k++) { const x = p.getX(k), z = p.getZ(k), a = Math.atan2(x, z), q = ((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2), f = (Math.cos(Math.PI / 4) / Math.cos(q - Math.PI / 4)) * (1 - 0.05 * Math.sin(q * 2) * (i < 2 || p.getY(k) < 0 ? 1 : 0)); p.setX(k, x * f); p.setZ(k, z * f); }
+      g.computeVertexNormals();
+      return painted(g, ['#d9caa6', '#e6dabb', '#efe5cb'][i], trs(0, y0 + 0.4, 0, 0, Math.PI / 4, 0));
+    }),
+    painted(new THREE.TorusGeometry(1.27, 0.045, 4, 4), TEAMS[team].main, trs(0, 0.03, 0, Math.PI / 2, 0, Math.PI / 4, 1.42, 1.42, 1)),
+    painted(new THREE.ConeGeometry(0.46, 1.25, 3), '#3a2c22', trs(0, 0.62, 0.86, -0.5, 0, 0, 1, 1, 0.35)),
+    painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(-0.36, 0.6, 1.04, -0.5, 0.5, 0.12, 1, 1, 0.3)),
+    painted(new THREE.ConeGeometry(0.2, 1.2, 3), '#f3ead2', trs(0.36, 0.6, 1.04, -0.5, -0.5, -0.12, 1, 1, 0.3)),
+    painted(new THREE.CylinderGeometry(0.05, 0.06, 3.1, 6), MAT.woodDark, trs(0, 1.5, 0)),
+    painted(new THREE.SphereGeometry(0.09, 8, 6), MAT.brass, trs(0, 3.05, 0)),
+    painted(new THREE.ConeGeometry(0.22, 0.5, 3), TEAMS[team].main, trs(0.24, 2.72, 0, 0, 0, -Math.PI / 2, 1, 1, 0.12)),
+    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].flatMap(([x, z]) => [painted(new THREE.CylinderGeometry(0.012, 0.012, 1.35, 4), MAT.rope, trs(x * 1.5, 0.42, z * 1.5, z * 0.78, 0, -x * 0.78)), painted(new THREE.CylinderGeometry(0.035, 0.02, 0.35, 5), MAT.woodDark, trs(x * 1.92, 0.1, z * 1.92, z * -0.25, 0, x * 0.25))]),
+  ].map((g) => (g.index ? g : g)));
+}
+
+// Logs leaning together in a ring of stones, with flames dancing on them and a glow for dusk.
+export function campFire(r, scene, x, z, worldMat) {
+  const fire = outlined(mergeGeometries([
+    ...[0, 1, 2, 3, 4, 5].map((i) => { const a = (i / 6) * Math.PI * 2 + 0.3; return painted(new THREE.CylinderGeometry(0.055, 0.085, 0.95, 7), i % 2 ? MAT.woodDark : '#6b4730', trs(Math.cos(a) * 0.27, 0.36, Math.sin(a) * 0.27, Math.sin(a) * -0.62, 0, Math.cos(a) * 0.62)); }),
+    ...Array.from({ length: 11 }, (_, i) => { const a = (i / 11) * Math.PI * 2, q = 0.16 + ((i * 7) % 5) * 0.018; return painted(new THREE.IcosahedronGeometry(q, 0), ['#8b8a84', '#77766f', '#9b988f'][i % 3], trs(Math.cos(a) * 0.74, 0.06, Math.sin(a) * 0.74, i, i * 2, 0, 1.15, 0.8, 1)); }),
+    painted(new THREE.CylinderGeometry(0.62, 0.66, 0.05, 14), '#4a3c34', trs(0, 0.02, 0)),
+  ].map((g) => { const o = g.index ? g.toNonIndexed() : g; return o; })), worldMat, 0.002);
+  fire.position.set(x, groundHeight(x, z), z); scene.add(fire);
+  const spot = [x, groundHeight(x, z) + 0.3, z];
+  const flames = [[0, 0.82, 0, 1.25], [-0.2, 0.62, 0.14, 0.85], [0.2, 0.6, -0.12, 0.8]].map(([fx, fy, fz, sc], i) => {
+    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
+    f.position.set(fx, fy, fz); f.scale.setScalar(sc); f.userData = { sc, ph: i * 2.1, y: fy };
+    fire.add(f); return f;
+  });
+  return { fire, spot, flames };
+}
+
+// The ribbons round one camp (Siege) or both (Conquest, each in its own side's colours), driven as one.
+function ribbonSet(list, own) {
+  return {
+    list,
+    reset(team, down) { list.forEach((r, i) => r.reset(own ? i : team, down)); },
+    snap() { let any = false; for (const r of list) any = r.snap() || any; return any; },
+    update(...a) { for (const r of list) r.update(...a); },
+  };
+}
+export { ribbonSet };
 
 // Floating name over a creature: allies by name in team colour, foes unlabelled.
 function nameTag(name, team, isAlly) {

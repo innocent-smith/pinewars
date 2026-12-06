@@ -126,6 +126,26 @@ function kindGeometry(k, fine) {
       }
       return mergeGeometries(parts);
     }
+    case 'pillar': {
+      // A weathered column: base, a drum or two with a crack between, a worn capital on the tall ones.
+      const parts = [tint(new THREE.CylinderGeometry(0.62, 0.66, 0.12, 10), () => '#9d957f', trs(0, 0.06, 0))];
+      parts.push(tint(new THREE.CylinderGeometry(0.42, 0.46, 0.86, 10, 2), (x, y, z) => mixHex('#b8ae96', Math.sin(Math.atan2(z, x) * 5) > 0.4 ? '#a39a84' : '#c3b9a1', 0.5), trs(0, 0.55, 0)));
+      parts.push(tint(new THREE.CylinderGeometry(0.62, 0.48, 0.1, 10), () => '#a9a08a', trs(0, 0.995, 0)));
+      // Moss creeping up from the foot.
+      parts.push(tint(new THREE.CylinderGeometry(0.47, 0.5, 0.18, 10, 1, true), () => '#7b8d48', trs(0, 0.2, 0)));
+      return mergeGeometries(parts);
+    }
+    case 'ruin': {
+      // Squared stones in courses, mossy on top, a few fallen out of line.
+      const parts = [];
+      for (let row = 0; row < 3; row++) for (let i = 0; i < 4; i++) {
+        const off = row % 2 ? 0.125 : 0, x = -0.375 + i * 0.25 + off;
+        if (x > 0.45) continue;
+        const c = ['#b3a88f', '#a39882', '#bdb299', '#aa9f88'][(row * 3 + i) % 4];
+        parts.push(tint(new THREE.BoxGeometry(0.235, 0.31, 0.96), (px, y) => (y > 0.1 && row === 2 ? mixHex(c, '#7f9148', 0.55) : c), trs(x, 0.165 + row * 0.33, ((row + i) % 3 - 1) * 0.015)));
+      }
+      return mergeGeometries(parts);
+    }
     case 'stone': return tint(new THREE.DodecahedronGeometry(0.55, 0), (x, y) => mixHex(STONE, y > 0.2 ? '#98a06a' : '#7d7667', y > 0.2 ? 0.45 : Math.max(0, -y) * 0.9), trs(0, 0.5, 0, 0, 0, 0, 1, 0.9, 1));
   }
   return P(new THREE.BoxGeometry(1, 1, 1), WOOD, trs(0, 0.5, 0));
@@ -157,8 +177,8 @@ function stumpGeometry() {
 }
 const STUMPS = new Set(['log', 'post', 'stakes', 'door']);
 // How a broken piece leaves: uprights topple like felled trees, small things burst, the rest drop and tilt.
-const TOPPLE = new Set(['log', 'post', 'stakes', 'panel', 'door', 'rail']);
-const SHATTER = new Set(['crate', 'barrel', 'hay', 'stone', 'logpile']);
+const TOPPLE = new Set(['log', 'post', 'stakes', 'panel', 'door', 'rail', 'pillar']);
+const SHATTER = new Set(['crate', 'barrel', 'hay', 'stone', 'logpile', 'ruin']);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export class PieceRenderer {
@@ -172,7 +192,8 @@ export class PieceRenderer {
     this.onLand = null; // (x, y, z, size) when a falling piece hits the ground
     const mat = toonMaterial({ vertexColors: true, cracks: true, wet: true });
     const byKind = new Map();
-    world.pieces.forEach((p) => { if (!byKind.has(p.k)) byKind.set(p.k, []); byKind.get(p.k).push(p); });
+    // (Pieces the scenery draws itself, like rock and bridge decks, aren't drawn here.)
+    world.pieces.forEach((p) => { if (p.hide) return; if (!byKind.has(p.k)) byKind.set(p.k, []); byKind.get(p.k).push(p); });
     const m = new THREE.Matrix4(), c = new THREE.Color();
     for (const [k, list] of byKind) {
       const geo = kindGeometry(k, fine);
@@ -213,6 +234,7 @@ export class PieceRenderer {
   }
 
   refresh(id) {
+    if (!this.where[id]) return;
     const [k, i] = this.where[id];
     const b = this.batches.get(k), { mesh } = b;
     const p = this.world.pieces[id];
@@ -241,7 +263,7 @@ export class PieceRenderer {
     mesh.instanceColor.needsUpdate = true;
   }
 
-  hit(id) { this.shake.set(id, 0.25); this.refresh(id); }
+  hit(id) { if (!this.where[id]) return; this.shake.set(id, 0.25); this.refresh(id); }
 
   // How far along a broken wall is in being raised (0..1).
   setWork(id, k) { if (k > 0) this.work.set(id, k); else this.work.delete(id); this.refresh(id); }
@@ -251,6 +273,7 @@ export class PieceRenderer {
 
   // A piece just broke: let it fall away from the blow (call before refresh).
   fall(id, ox, oz) {
+    if (!this.where[id]) return;
     const p = this.world.pieces[id];
     let dx = p.x - ox, dz = p.z - oz;
     const d = Math.hypot(dx, dz);
@@ -314,6 +337,6 @@ export class PieceRenderer {
 
   colorOf(id) {
     const k = this.world.pieces[id].k;
-    return { log: WOOD, post: WOOD_D, door: WOOD_L, deck: WOOD_L, step: WOOD_L, rail: WOOD_L, panel: '#b07a46', roof: '#8b4a34', thatch: STRAW, crate: '#c39257', barrel: '#a8743f', hay: STRAW, stakes: WOOD, logpile: WOOD, stone: STONE }[k] || WOOD;
+    return { log: WOOD, post: WOOD_D, door: WOOD_L, deck: WOOD_L, step: WOOD_L, rail: WOOD_L, panel: '#b07a46', roof: '#8b4a34', thatch: STRAW, crate: '#c39257', barrel: '#a8743f', hay: STRAW, stakes: WOOD, logpile: WOOD, stone: STONE, pillar: '#b8ae96', ruin: '#b3a88f', crag: '#8c8272', parapet: '#aea38b', arch: '#b9ae95', span: '#a8774a', abut: '#8c8272', cavetop: '#8c8272' }[k] || WOOD;
   }
 }

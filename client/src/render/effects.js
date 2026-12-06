@@ -129,6 +129,7 @@ export class Effects {
     this.words = {
       krak: wordTexture('Krak!', '#e0a43c'), boom: wordTexture('BOOM!', '#e5602e'), thwack: wordTexture('Thwack!', '#f2d27a'),
       clang: wordTexture('Clang!', '#c9d3d8'), awoo: wordTexture('Awoooo!', '#cbd7ef'), thud: wordTexture('Thud', '#d8c29a'), oof: wordTexture('Oof!', '#f0b6a0'),
+      splosh: wordTexture('Splosh!', '#bfe0ea'),
     };
     // Comic stars for hits, sparks for parries.
     this.starTex = [['#f6d36b', '#2a1d15'], ['#ffffff', '#5f6b72']].map(([fill, ink]) => canvasTex(64, 64, (x) => {
@@ -323,6 +324,9 @@ export class Effects {
     p.s0 = o.size ?? 0.5; p.s1 = o.grow ?? p.s0 * 2.4;
     p.tex = o.tex || this.puffTex[Math.floor(Math.random() * this.puffTex.length)];
     p.s.material.map = p.tex[0]; p.stage = 0; p.s.material.color.copy(p.tex === this.blastTex ? WHITE : this.tint);
+    // In under a cave's roof, dust and smoke are in the dark too.
+    const dark = this.darkAt ? this.darkAt(x, z, y) : 0;
+    if (dark > 0.02) p.s.material.color.multiplyScalar(1 - 0.62 * dark);
     p.rot = Math.random() * 6; p.turn = (Math.random() - 0.5) * 1.6; p.s.material.rotation = p.rot;
     p.s.visible = true;
     p.drag = o.drag ?? 1.5;
@@ -338,7 +342,7 @@ export class Effects {
 
   word(kind, x, y, z, scale = 1) {
     // Keep the comic words readable: small ones only close by, and never two on the same spot at once.
-    const range = { thwack: 15, clang: 18, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30 }[kind] ?? 40;
+    const range = { thwack: 15, clang: 18, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30, splosh: 45 }[kind] ?? 40;
     const cp = this.camPos;
     const dist = cp ? Math.hypot(x - cp.x, y - cp.y, z - cp.z) : 0;
     if (dist > range) return;

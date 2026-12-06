@@ -41,7 +41,11 @@
 <!-- ================= Before a quick battle ================= -->
 <section id="muster" class="screen" hidden>
   <div class="card pick-card">
-    <h2>Choose your side and creature</h2>
+    <h2>Choose your battle, side and creature</h2>
+    <div class="seg mode-seg" id="mu-mode" role="group" aria-label="Kind of battle">
+      <button data-mode="siege"><b>Siege</b><small>Storm Pinehold's walls, then hold them</small></button>
+      <button data-mode="conquest"><b>Conquest</b><small>Five banners by the river at Brackenford</small></button>
+    </div>
     <div id="mu-pick"></div>
     <div class="pick-foot">
       <p class="note" id="mu-note">Sides swap after the first round.</p>
@@ -55,7 +59,7 @@
 <section id="lobby" class="screen" hidden>
   <header class="lobby-head card">
     <div>
-      <p class="eyebrow">Room</p>
+      <p class="eyebrow">Room <span id="room-mode"></span></p>
       <p class="room-code" id="room-code">-----</p>
     </div>
     <div class="invite-box">
@@ -77,7 +81,9 @@
         <div id="species" class="species-grid"></div>
       </div>
       <div class="card start-card">
+        <div class="map-preview"><canvas id="map-preview" width="220" height="220"></canvas><div><b id="map-name">Pinehold</b><p id="map-blurb"></p></div></div>
         <div id="host-settings">
+          <div class="setting"><span>Battle</span><div class="seg" id="seg-mode"><button data-mode="siege">Siege</button><button data-mode="conquest">Conquest</button></div></div>
           <div class="setting"><span>Creatures per side</span><div class="seg" id="seg-size"><button data-size="2">2</button><button data-size="4">4</button><button data-size="6">6</button><button data-size="8">8</button></div></div>
           <div class="setting"><span>Fill empty places with bots</span><div class="seg" id="seg-bots"><button data-bots="1">On</button><button data-bots="0">Off</button></div></div>
           <button id="btn-start" class="big primary">Start the battle</button>
@@ -93,6 +99,7 @@
   <div class="card results-card">
     <h2 id="res-title">Russet wins!</h2>
     <p id="res-sub"></p>
+    <canvas id="res-chart" width="560" height="110" hidden></canvas>
     <div id="res-awards" class="awards"></div>
     <table class="board" id="res-board"></table>
     <button id="btn-res-close" class="big primary">Back to the lobby</button>
@@ -105,6 +112,14 @@
     <div class="round-chip"><span id="hud-round">Round 1 of 2</span><span id="hud-role"></span><span id="hud-time">5:00</span></div>
     <div class="capture"><div class="capture-bar"><i id="hud-cap"></i></div><span id="hud-cap-text">Banner</span><span id="hud-gate">Gate holds</span></div>
   </div>
+  <div class="cq-top" id="cq-top" hidden>
+    <div class="cq-side t0"><b id="cq-n0">0</b><div class="cq-bar"><i id="cq-b0"></i></div></div>
+    <div class="cq-mid"><div class="cq-flags" id="cq-flags"></div><span id="cq-time">0:00</span></div>
+    <div class="cq-side t1"><div class="cq-bar"><i id="cq-b1"></i></div><b id="cq-n1">0</b></div>
+  </div>
+  <div id="cq-zone" hidden><span id="cq-zone-text">Taking A</span><div class="cq-zbar"><i id="cq-zone-bar"></i></div></div>
+  <div id="cq-marks" aria-hidden="true"></div>
+  <div id="minimap" class="card" aria-hidden="true" hidden></div>
   <div id="killfeed"></div>
   <div id="crosshair"><svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M-9 0h-5M9 0h5M0-9v-5M0 9v5" stroke="#2a1d15" stroke-width="3.4" stroke-linecap="round"/><path d="M-9 0h-5M9 0h5M0-9v-5M0 9v5" stroke="#fbf1d8" stroke-width="1.4" stroke-linecap="round"/><circle id="draw-ring" r="12" fill="none" stroke="#fbf1d8" stroke-width="2.4" stroke-dasharray="75.4" stroke-dashoffset="75.4" transform="rotate(-90)"/></svg></div>
   <div id="guard-aim"><i></i></div>
@@ -135,6 +150,7 @@
     <p id="dead-sub"></p>
     <p class="dead-pick">Come back as <span class="keys-hint">(press 1 to 5, or B to switch sides too)</span></p>
     <div class="dead-species" id="dead-species"></div>
+    <div id="dead-spawn" hidden><p class="dead-pick">Come back at <span class="keys-hint">(Q and E to choose)</span></p><div class="spawn-row" id="spawn-row"></div></div>
   </div>
   <!-- touch controls -->
   <div id="touch" hidden>
@@ -197,7 +213,8 @@
 <section id="howto" class="screen overlay" hidden>
   <div class="card menu-card howto">
     <h2>How to play</h2>
-    <p>Each battle is two rounds. One side <b>attacks</b> Pinehold, the other <b>defends</b> it. Attackers win the round by holding the ring around the banner in the yard, with no defenders inside it, until the banner comes down. Defenders win by lasting until the clock runs out. Then you swap sides. You can switch to another creature or the other side at any time: it knocks you out, and you come back as your new pick.</p>
+    <p>There are two kinds of battle. In a <b>Siege</b>, each battle is two rounds. One side <b>attacks</b> Pinehold, the other <b>defends</b> it. Attackers win the round by holding the ring around the banner in the yard, with no defenders inside it, until the banner comes down. Defenders win by lasting until the clock runs out. Then you swap sides. You can switch to another creature or the other side at any time: it knocks you out, and you come back as your new pick.</p>
+    <p>In <b>Conquest</b> at Brackenford, two sides camp either side of a river and fight over five banners: a mill and a cave on each bank, and a ruined shrine on the isle in the middle. Stand in a banner's ring to pull it your way; more of you pull faster, and while foes are in the ring as well it's contested. Each side starts with a store of tickets. Every creature knocked out costs one, and a side holding fewer banners than the other loses more as the clock runs. The first side out of tickets loses. Knocked out, you can come back at your camp or at any banner you hold (click, or press Q and E). The river can't be waded: three bridges cross it. Break a bridge's rail and you can knock a foe off into the water, and the river carries them away.</p>
     <p>Every wall, door, tower and hut can be broken. Badgers and moles are best at it. A mole's powder keg blows a hole in almost anything. Defenders can mend the palisade and the gate: stand by a broken or damaged piece and hold the mend button. More of you working together is quicker, but nothing goes back up while someone's standing in the gap.</p>
     <p><b>Blocking</b> stops everything that comes at you from the front, arrows included, but each blow wears the block bar down. Once it's empty you can't block until it has filled right back up. The Fox has no block: its block button is a kick that shoves back whoever is in front, hurts them a little, and can finish off someone on the ground. <b>Knocked down</b>, you can crawl, and a friend who stands by you and holds the mend button gets you back up. Another blow or two while you're down puts you out for good.</p>
     <div class="controls">

@@ -38,6 +38,19 @@ export function initAudio() {
   verb.buffer = ir;
   const wet = ctx.createGain(); wet.gain.value = 0.22;
   verb.connect(wet); wet.connect(master);
+  // Under rock: a stone echo, close and hard at first, then a long hollow ring. Fed from every sound, but only as
+  // loud as you are deep in a cave.
+  {
+    const cl = Math.round(rate * 2.4), cir = ctx.createBuffer(2, cl, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = cir.getChannelData(ch); let y = 0;
+      for (let i = Math.round(rate * 0.008); i < cl; i++) { const u = i / cl; y += ((Math.random() * 2 - 1) - y) * (0.35 - 0.25 * u); d[i] = y * Math.pow(1 - u, 2.2) * 1.4; }
+      for (let i = 0; i < 22; i++) { const t = 0.012 + 0.09 * Math.random(), at = Math.round(t * rate), g = (0.9 - t * 5) * (Math.random() < 0.5 ? -1 : 1); for (let j = 0; j < 30; j++) d[at + j] += g * (1 - j / 30) * 0.6; }
+    }
+    caveVerb = ctx.createConvolver(); caveVerb.buffer = cir;
+    caveSend = ctx.createGain(); caveSend.gain.value = 0;
+    sfx.connect(caveSend); caveSend.connect(caveVerb); caveVerb.connect(master);
+  }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -151,6 +164,15 @@ const SOUNDS = {
     o.connect(f); f.connect(g); g.connect(d); o.start(t); o.stop(t + 0.95);
     for (let i = 0; i < 3; i++) noise(d, t + 0.1 + i * 0.18 + Math.random() * 0.05, 0.05, 1600 * r, 900, 4, 'bandpass', 0.1);
   },
+  // Something going into the river: the slap on the surface, the gulp of water closing over it, spray falling back.
+  splash(d, t, r) {
+    noise(d, t, 0.09, 2600 * r, 900, 0.9, 'bandpass', 0.55, 0.003);
+    tone(d, t + 0.02, 0.22, 420 * r, 130, 'sine', 0.35, 0.004);
+    noise(d, t + 0.03, 0.55, 1800 * r, 600, 0.6, 'lowpass', 0.35, 0.02);
+    for (let i = 0; i < 9; i++) { const k = t + 0.12 + Math.random() * 0.55; noise(d, k, 0.05, 3000 + Math.random() * 3000, 1500, 2.5, 'bandpass', 0.06 + Math.random() * 0.07); }
+  },
+  // A fish, or a frog, plopping in somewhere along the bank.
+  plop(d, t, r) { tone(d, t, 0.09, 900 * r, 380, 'sine', 0.3, 0.002); noise(d, t, 0.05, 1500 * r, 700, 2, 'bandpass', 0.08); },
   thump(d, t, r) { tone(d, t, 0.24, 92 * r, 42, 'sine', 0.75); noise(d, t, 0.2, 650 * r, 140, 0.8, 'lowpass', 0.5); noise(d, t + 0.01, 0.05, 1700 * r, 900, 3, 'bandpass', 0.12); },
   collapse(d, t) {
     noise(d, t, 1.5, 700, 70, 0.7, 'lowpass', 0.55, 0.1); tone(d, t, 0.9, 52, 33, 'sine', 0.45, 0.06);
@@ -378,10 +400,40 @@ export function startAmbience() {
   };
   ambTimer = setTimeout(chirp, 1200);
 }
+// The river: running water whose loudness follows how near it you are (0 far off .. 1 on the bank), babbling as it goes.
+let riverNodes = null, riverK = 0;
+export function setRiver(k) {
+  if (!ctx) return;
+  riverK = k;
+  if (!riverNodes) {
+    if (k <= 0.001 || !ambOn) return;
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.45;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+    const g = ctx.createGain(); g.gain.value = 0;
+    // The babble: the band wanders, quickly and a little, slowly and more.
+    const l1 = ctx.createOscillator(); l1.frequency.value = 2.3; const lg1 = ctx.createGain(); lg1.gain.value = 140; l1.connect(lg1); lg1.connect(bp.frequency);
+    const l2 = ctx.createOscillator(); l2.frequency.value = 0.37; const lg2 = ctx.createGain(); lg2.gain.value = 260; l2.connect(lg2); lg2.connect(bp.frequency);
+    src.connect(bp); bp.connect(lp); lp.connect(g); g.connect(amb);
+    const sv = ctx.createGain(); sv.gain.value = 0.25; g.connect(sv); sv.connect(verb);
+    src.start(); l1.start(); l2.start();
+    riverNodes = { src, g, l1, l2 };
+  }
+  const t = ctx.currentTime;
+  riverNodes.g.gain.setTargetAtTime(ambOn ? 0.16 * k * k : 0, t, 0.4);
+  // (Plops now come with a fish you can see: conquest.js.)
+  if (k <= 0.001 && riverNodes) {
+    const n = riverNodes; riverNodes = null;
+    n.g.gain.setTargetAtTime(0, t, 0.3);
+    setTimeout(() => { try { n.src.stop(); n.l1.stop(); n.l2.stop(); } catch {} }, 1500);
+  }
+}
+
 export function stopAmbience() {
   if (!ambOn) return;
   ambOn = false; clearTimeout(ambTimer);
   if (windNodes) { const [src, lfo, f2, g] = windNodes; g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { try { src.stop(); lfo.stop(); f2.stop(); } catch {} }, 1500); windNodes = null; }
+  setRiver(0);
 }
 
 // ---------- menu music: a gentle folk tune on a plucked lute over a drone ----------
@@ -511,6 +563,24 @@ export function voice(species, kind, pos, who = 0, gain = 1) {
   env.connect(d);
   if (V.breath) noise(d, t, dur, V.f2 * r, V.f1 * r, 1.5, 'bandpass', V.breath * 0.6, 0.02);
   o.start(t); o.stop(t + dur + 0.05);
+}
+
+// How far in under a cave's roof the listener is (0 .. 1): the stone echo follows it.
+let caveVerb = null, caveSend = null, caveK = 0;
+let dripAt = 0;
+export function setCave(k) {
+  if (!caveSend) return;
+  // Water dripping somewhere in the dark, now and then, echoing.
+  if (k > 0.5 && ambOn && ctx.currentTime > dripAt) {
+    dripAt = ctx.currentTime + 1.5 + Math.random() * 4;
+    const g = ctx.createGain(); g.gain.value = 0.12 + Math.random() * 0.1;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; g.connect(pan); pan.connect(sfx); } else g.connect(sfx);
+    SOUNDS.plop(g, ctx.currentTime + 0.02, 1.7 + Math.random() * 0.6);
+  }
+  if (Math.abs(k - caveK) < 0.02) return;
+  caveK = k;
+  caveSend.gain.setTargetAtTime(k * 0.42, ctx.currentTime, 0.25);
 }
 
 // Knocked out: the world goes dull and far away until you're back up.

@@ -67,7 +67,7 @@ function raw(x, z) {
   return h;
 }
 
-export function groundHeight(x, z) {
+export function pineholdGround(x, z) {
   let h = raw(x, z);
   // Level pads for buildings out in the field.
   for (const p of PADS) {
@@ -78,9 +78,20 @@ export function groundHeight(x, z) {
 }
 
 // Rise per metre of ground in direction (dx, dz), for slowing climbers on steep banks.
-export function grade(x, z, dx, dz) {
-  const e = 0.4;
-  const gx = (groundHeight(x + e, z) - groundHeight(x - e, z)) / (2 * e);
-  const gz = (groundHeight(x, z + e) - groundHeight(x, z - e)) / (2 * e);
-  return gx * dx + gz * dz;
+export function makeGrade(ground) {
+  return (x, z, dx, dz) => {
+    const e = 0.4;
+    const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e);
+    const gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e);
+    return gx * dx + gz * dz;
+  };
 }
+export const pineholdGrade = makeGrade(pineholdGround);
+
+// The ground of whichever map is being drawn. The server never switches it: its physics, routes and rules ask
+// the World they're given (world.ground), since rooms on different maps run side by side. The page switches it
+// when a battle on another map begins, so drawing code can keep asking groundHeight(x, z).
+let active = pineholdGround, activeGrade = pineholdGrade;
+export function groundHeight(x, z) { return active(x, z); }
+export function grade(x, z, dx, dz) { return activeGrade(x, z, dx, dz); }
+export function useTerrain(ground, gradeFn) { active = ground; activeGrade = gradeFn || makeGrade(ground); }

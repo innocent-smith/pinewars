@@ -1,7 +1,7 @@
 // Pinehold: a log palisade fort on a low rise in a pine forest. Built deterministically so the
 // server and every client agree on every piece. Each piece is a breakable axis-aligned box.
 import { rng } from './rng.js';
-import { groundHeight, FORT, BOUNDS, HILL, MUSTER, fortDistance } from './terrain.js';
+import { pineholdGround as groundHeight, pineholdGrade, FORT, BOUNDS, HILL, MUSTER, fortDistance } from './terrain.js';
 
 // Piece kinds: how they look (client) and how tough they are.
 export const KINDS = {
@@ -214,7 +214,16 @@ export function buildMap() {
   for (let i = 0; i < 10; i++) spawns.defend.push({ x: MUSTER.x - 5 + (i % 5) * 2.5, z: MUSTER.z + 1.5 - Math.floor(i / 5) * 3, yaw: 0 });
   const objective = { x: 0, z: -21, r: 5.5, y: F };
 
-  return { pieces, trees, rocks, decor, spawns, objective, fort: FORT, bounds: BOUNDS,
+  // The worn ground drawn on the map: the road from camp to gate, the yard, the sally path, the muster ground.
+  const road = (x, z) => {
+    if (x > FORT.x0 && x < FORT.x1 && z > FORT.z0 && z < FORT.z1) return 0.35 + Math.max(0, 1 - Math.hypot(x, z + 21) / 7) * 0.6;
+    if (z > FORT.z1 - 0.5 && z < 56) { const dx = Math.abs(x + Math.sin(z * 0.12) * 1.8); return Math.max(0, 1 - dx / 3.2) * 0.9; }
+    if (z < FORT.z0 + 0.5 && z > FORT.z0 - 13) return Math.max(0, 1 - Math.abs(x) / 2.6) * 0.8;
+    if (Math.hypot(x, z - (FORT.z0 - 12)) < 6) return 0.5;
+    return 0;
+  };
+  return { id: 'pinehold', mode: 'siege', name: 'Pinehold', ground: groundHeight, grade: pineholdGrade, road, water: null,
+    pieces, trees, rocks, decor, spawns, objective, fort: FORT, bounds: BOUNDS,
     // Attackers wait inside this ring, marked out with ribbons, until the battle starts.
     pen: { x: 0, z: 54, r: 14 } };
 }
