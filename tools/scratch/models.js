@@ -1,6 +1,6 @@
 // Model sheet: every species from four angles, rendered with the game's own look.
 import * as THREE from 'three';
-import { makeCreature, animateCreature } from '../../client/src/art/motion.js';
+import { makeCreature, animateCreature, setFine } from '../../client/src/art/motion.js';
 import { initToon, tickToon } from '../../client/src/art/toon.js';
 import { SPECIES_IDS, SPECIES, swingDef } from '../../shared/species.js';
 const team = +(new URLSearchParams(location.search).get('team') || 0);
@@ -22,6 +22,7 @@ const cam = new THREE.PerspectiveCamera(30, CW / CH, 0.1, 30);
 r.setScissorTest(true);
 LIST.forEach((sp, row) => {
   const c = makeCreature(sp, team);
+  if (new URLSearchParams(location.search).get('coarse')) setFine(c, false);
   scene.add(c.root);
   const st = { t: 0.35, phase: 0, speed: pose === 'walk' ? 4 : 0, swingT: -1, swingN: 0, windup: 0.2, recover: 0.5, draw: 0, relT: -1, blocking: false, stunned: false, charging: false, deadT: -1, pitch: 0, air: pose === 'air', landT: 9, hurtT: 9 };
   if (pose === 'strikeA' || pose === 'strikeB') { st.swingT = 0.2; st.swingN = pose === 'strikeB' ? 1 : 0; st.combo = pose === 'strikeB' ? 1 : 0; if (sp === 'fox') st.draw = 1; }
