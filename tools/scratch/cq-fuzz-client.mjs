@@ -3,7 +3,7 @@
 // node tools/scratch/cq-fuzz-client.mjs [seconds]   (MODE=siege drives you round Pinehold instead)
 import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
 import { spawn } from 'node:child_process';
-const SECS = +(process.argv[2] || 150), PORT = 3108, MODE = process.env.MODE || 'conquest', MAP = MODE === 'siege' ? 'pinehold' : 'brackenford';
+const SECS = +(process.argv[2] || 150), PORT = +(process.env.PORT || 3108), MODE = process.env.MODE || 'conquest', MAP = MODE === 'siege' ? 'pinehold' : 'brackenford';
 const srv = spawn('node', ['server/index.js'], { cwd: process.env.ROOT || '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
 let log = ''; srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
 await new Promise((r) => { const t = setInterval(() => { if (/listening/.test(log)) { clearInterval(t); r(); } }, 100); });
