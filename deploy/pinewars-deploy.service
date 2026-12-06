@@ -1,0 +1,8 @@
+[Unit]
+Description=Pine Wars: put GitHub's live branch live when it moves (deploy/auto-deploy.sh)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/docker/pinewars/auto-deploy.sh

@@ -41,7 +41,9 @@ ssh pve "
   pct push $LXC /tmp/pinewars-deploy.tar.gz /tmp/pinewars-deploy.tar.gz &&
   pct exec $LXC -- bash -c '
     set -e
-    mkdir -p $BASE
+    mkdir -p $BASE/auto-deploy
+    # Not while the self-deploy (deploy/auto-deploy.sh) is swapping a build in.
+    if command -v flock > /dev/null; then exec 9> $BASE/auto-deploy/lock; flock -w 600 9; fi
     # Keep one previous copy of the app to roll back to.
     rm -rf $BASE/app.old
     if [ -d $BASE/app ]; then cp -a $BASE/app $BASE/app.old; fi
