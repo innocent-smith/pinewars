@@ -699,6 +699,24 @@ export function buildConquest(r, scene, map, worldMat) {
       blooms.forEach(([x, z, s], i) => fl.mesh.setMatrixAt(i, trs(x + s * 0.2, L + 0.03, z, 0, i, 0, 1.2)));
       fl.mesh.instanceMatrix.needsUpdate = true; scene.add(fl.mesh, fl.line);
     }
+    // Frogs sitting on some of the pads: in with a plop if anyone comes near, back up a while later.
+    const P = (g, c, m) => (g = painted(g, c, m), g.index ? g.toNonIndexed() : g);
+    const frogGeo = mergeGeometries([
+      P(new THREE.SphereGeometry(0.1, 8, 6), '#8cb648', trs(0, 0.06, 0, -0.35, 0, 0, 0.95, 0.6, 1.15)),
+      P(new THREE.SphereGeometry(0.075, 7, 5), '#e8e09a', trs(0, 0.035, 0.03, 0, 0, 0, 1, 0.5, 1.1)),
+      ...[-1, 1].flatMap((sd) => [
+        P(new THREE.SphereGeometry(0.032, 6, 5), '#9cc455', trs(sd * 0.045, 0.12, 0.07)),
+        P(new THREE.SphereGeometry(0.016, 5, 4), '#2a2a1e', trs(sd * 0.05, 0.135, 0.09)),
+        P(new THREE.SphereGeometry(0.05, 6, 5), '#79a23e', trs(sd * 0.09, 0.03, -0.06, 0, 0, 0, 0.7, 0.55, 1.5)),
+      ]),
+    ]);
+    const frogPads = pads.filter((p, i) => !p[4] && i % 9 === 4).slice(0, 10);
+    out.frogs = frogPads.map(([x, z, sc, a], i) => {
+      const m = outlined(frogGeo, worldMat, 0.0016);
+      const yaw = a;
+      m.position.set(x, L + 0.025, z); m.rotation.y = yaw; m.scale.setScalar(1.6); scene.add(m);
+      return { m, x, z, yaw, state: 'sit', t: 0, back: 0, ph: i };
+    });
   }
 
   // ---------------- life on the river ----------------
@@ -978,6 +996,46 @@ export function buildConquest(r, scene, map, worldMat) {
           if (d.wings.length) { const f = fast && i === 0 ? Math.sin(t * 22) * 0.9 : 0; d.wings[0].rotation.z = f; d.wings[1].rotation.z = -f; }
         });
         if (fast && (D.splT = (D.splT || 0) - dt) <= 0) { D.splT = 0.09; r.fx.puff(lead.x, L + 0.05, lead.z, { size: 0.1, grow: 1.6, life: 0.35, vy: 0.6, drag: 3 }); }
+      }
+    }
+    // The frogs.
+    if (out.frogs) {
+      for (const f of out.frogs) {
+        f.t += dt;
+        if (f.state === 'sit') {
+          if (Math.abs(f.x - c.x) > 40) continue;
+          let near = Math.hypot(f.x - c.x, f.z - c.z);
+          for (const a of r.avatars.values()) if (a.group.visible) near = Math.min(near, Math.hypot(a.group.position.x - f.x, a.group.position.z - f.z));
+          // (A throat that puffs now and then.)
+          f.m.scale.y = 1.6 * (1 + Math.max(0, Math.sin(f.t * 1.7 + f.ph * 2)) ** 8 * 0.18);
+          if (near < 4.2) {
+            // Toward the deeper water.
+            const v = R.riverV(f.x, f.z), dir = -Math.sign(v) || 1;
+            f.to = { x: f.x + (Math.random() - 0.5) * 0.6, z: R.zAt(f.x, v + dir * (0.9 + Math.random() * 0.5)) };
+            f.yaw = Math.atan2(f.to.x - f.x, f.to.z - f.z); f.m.rotation.y = f.yaw;
+            f.state = 'jump'; f.t = 0;
+          }
+        } else if (f.state === 'jump') {
+          const u = Math.min(1, f.t / 0.42);
+          f.m.position.set(f.x + (f.to.x - f.x) * u, L + 0.025 + Math.sin(u * Math.PI) * 0.45, f.z + (f.to.z - f.z) * u);
+          f.m.rotation.x = -0.6 + u * 1.4; f.m.scale.set(1.6, 1.6, 1.6 * (1 + 0.6 * Math.sin(u * Math.PI)));
+          if (u >= 1) {
+            f.state = 'gone'; f.back = 20 + Math.random() * 25; f.m.visible = false;
+            r.fx.puff(f.to.x, L + 0.06, f.to.z, { size: 0.12, grow: 2, life: 0.4, vy: 0.7, drag: 3 });
+            play('plop', [f.to.x, L, f.to.z], 0.55, 0.85 + Math.random() * 0.3);
+          }
+        } else if ((f.back -= dt) <= 0 && Math.hypot(f.x - c.x, f.z - c.z) > 12) {
+          f.state = 'sit'; f.m.visible = true; f.m.position.set(f.x, L + 0.025, f.z); f.m.rotation.x = 0; f.m.scale.setScalar(1.6);
+        }
+      }
+      // Toward evening (or in the rain) they sing from the shallows.
+      if ((r.tod > 0.6 || r.weather === 'drizzle') && (out.croakT = (out.croakT ?? 3) - dt) <= 0) {
+        out.croakT = 1.2 + Math.random() * 4;
+        const edge = Math.abs(R.riverV(c.x, c.z)) - R.halfW(c.x);
+        if (edge < 25) {
+          const x = c.x + (Math.random() - 0.5) * 40, sd = Math.random() < 0.5 ? -1 : 1, z = R.zAt(x, sd * (R.halfW(x) + 0.3));
+          play('croak', [x, L + 0.1, z], 0.5 + Math.random() * 0.3, 0.85 + Math.random() * 0.35);
+        }
       }
     }
     // The bats: is anyone in a cave that's been quiet a while? Then out they come, past them.
