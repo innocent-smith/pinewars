@@ -469,6 +469,13 @@ function padMenus() {
   if (!pressed.length) return;
   const layer = topLayer();
   if (!layer) return;
+  // Knocked out: LB and RB step through where to come back (like Q and E), and Y opens the switch screen (like B).
+  if (layer.id === 'dead') {
+    for (const b of pressed) {
+      if ((b === 4 || b === 5) && game.mode === 'conquest' && !$('#dead-spawn').hidden) ui.cycleSpawn(b === 5 ? 1 : -1, game.spawnAt ?? -1);
+      if (b === 3) { openSwitch(); return; }
+    }
+  }
   const items = [...layer.querySelectorAll('button, input')].filter((el) => !el.disabled && el.offsetParent !== null && !el.closest('[hidden]'));
   if (!items.length) return;
   let i = items.indexOf(document.activeElement);
@@ -499,7 +506,8 @@ function frame(now) {
     if (input.mode === 'pad') {
       const meta = input.padMeta();
       if (meta.pause) { if (paused) closePause(); else openPause(); }
-      if (meta.switch && !ui.anyOverlay()) openSwitch();
+      // (D-pad up moves between the buttons on the knocked-out screen, so there Y switches instead: see padMenus.)
+      if (meta.switch && !ui.anyOverlay() && $('#dead').hidden) openSwitch();
       if (meta.board !== boardHeld) { boardHeld = meta.board; ui.showBoard(boardHeld, game); }
     }
     input.paused = paused || ui.anyOverlay();
