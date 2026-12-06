@@ -5,10 +5,13 @@ export class Input {
     this.canvas = canvas;
     this.keys = Object.create(null);
     this.mouseL = false; this.mouseR = false;
-    this.lookX = 0; this.lookY = 0;
+    this.lookX = 0; this.lookY = 0; // mouse
+    this.touchX = 0; this.touchY = 0; // thumb on the look side of the screen
     this.locked = false;
     this.enabled = false;
-    this.settings = { sens: 1, invertY: false };
+    // Look speed for each way of looking, so a mouse, a controller and a thumb can each feel right; assist is aim help
+    // for sticks and thumbs (0 off, 1 light, 1.6 strong).
+    this.settings = { sensMouse: 1, sensPad: 1, sensTouch: 1, invertY: false, assist: 1 };
     this.mode = matchMedia('(pointer: coarse)').matches ? 'touch' : 'kbm';
     this.onPause = null; this.onBoard = null; this.onSwitch = null;
     this.padPrev = [];
@@ -95,11 +98,11 @@ export class Input {
           const k = d > max ? max / d : 1;
           knob.style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`;
         } else if (l && tc.identifier === l.id) {
-          this.lookX += (tc.clientX - l.x) * 2.2; this.lookY += (tc.clientY - l.y) * 2.2;
+          this.touchX += (tc.clientX - l.x) * 2.2; this.touchY += (tc.clientY - l.y) * 2.2;
           l.x = tc.clientX; l.y = tc.clientY;
         } else if (a && tc.identifier === a.id) {
           // Dragging the attack button also aims.
-          this.lookX += (tc.clientX - a.x) * 2.2; this.lookY += (tc.clientY - a.y) * 2.2;
+          this.touchX += (tc.clientX - a.x) * 2.2; this.touchY += (tc.clientY - a.y) * 2.2;
           a.x = tc.clientX; a.y = tc.clientY;
         }
       }
@@ -152,14 +155,15 @@ export class Input {
 
   // ---------- per-step sample ----------
   sample(dt) {
-    if (this.paused) { this.lookX = this.lookY = 0; this.abTaps = 0; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
+    if (this.paused) { this.lookX = this.lookY = this.touchX = this.touchY = 0; this.abTaps = 0; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
     const k = this.keys;
     let mx = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
     let mz = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
     let attack = this.mouseL, block = this.mouseR, jump = !!k.Space, ability = false, build = !!k.KeyF;
     const abSrc = [];
-    const sens = this.settings.sens;
-    let dyaw = -this.lookX * 0.0022 * sens, dpitch = -this.lookY * 0.0022 * sens;
+    const S = this.settings;
+    let dyaw = -(this.lookX * S.sensMouse + this.touchX * S.sensTouch) * 0.0022;
+    let dpitch = -(this.lookY * S.sensMouse + this.touchY * S.sensTouch) * 0.0022;
     if (!this.locked && this.mode === 'kbm') { attack = block = false; }
 
     // Touch.
@@ -178,8 +182,8 @@ export class Input {
       if (lx || ly || rx || ry || p.buttons.some((x) => x.pressed)) this.mode = 'pad';
       mx += lx; mz -= ly;
       const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
-      dyaw -= curve(rx) * 3.3 * sens * dt;
-      dpitch -= curve(ry) * 2.3 * sens * dt;
+      dyaw -= curve(rx) * 3.3 * S.sensPad * dt;
+      dpitch -= curve(ry) * 2.3 * S.sensPad * dt;
       attack = attack || b(7); block = block || b(6); jump = jump || b(0); abSrc.push(b(2), b(5), b(4)); build = build || b(3);
     }
     // The skill: a press on any one source (touch button, any of three pad buttons) counts, whatever the others are doing.
@@ -188,7 +192,7 @@ export class Input {
     this.abPrev = abSrc;
     // (The presses are handed out one per game step, by abilityStep.)
     if (this.settings.invertY) dpitch = -dpitch;
-    this.lookX = 0; this.lookY = 0;
+    this.lookX = this.lookY = this.touchX = this.touchY = 0;
     return { mx: Math.max(-1, Math.min(1, mx)), mz: Math.max(-1, Math.min(1, mz)), dyaw, dpitch, attack, block, jump, ability, build };
   }
 

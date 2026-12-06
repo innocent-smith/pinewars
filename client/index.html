@@ -198,7 +198,10 @@
 <section id="settings" class="screen overlay" hidden>
   <div class="card menu-card">
     <h2>Settings</h2>
-    <label class="field"><span>Look speed <output id="o-sens"></output></span><input type="range" id="s-sens" min="0.2" max="3" step="0.05"></label>
+    <label class="field"><span>Mouse look speed <output id="o-sens-mouse"></output></span><input type="range" id="s-sens-mouse" min="0.2" max="3" step="0.05"></label>
+    <label class="field"><span>Controller look speed <output id="o-sens-pad"></output></span><input type="range" id="s-sens-pad" min="0.2" max="3" step="0.05"></label>
+    <label class="field"><span>Touch look speed <output id="o-sens-touch"></output></span><input type="range" id="s-sens-touch" min="0.2" max="3" step="0.05"></label>
+    <div class="setting"><span>Aim assist <small>(controller and touch)</small></span><div class="seg" id="seg-assist"><button data-a="0">Off</button><button data-a="1">Light</button><button data-a="1.6">Strong</button></div></div>
     <label class="check"><input type="checkbox" id="s-invert"> Invert up and down</label>
     <label class="field"><span>Field of view <output id="o-fov"></output></span><input type="range" id="s-fov" min="60" max="100" step="1"></label>
     <label class="field"><span>Volume <output id="o-vol"></output></span><input type="range" id="s-vol" min="0" max="1" step="0.05"></label>
