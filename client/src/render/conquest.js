@@ -632,13 +632,27 @@ export function buildConquest(r, scene, map, worldMat) {
         const tall = 0.09 + RC() * 0.22, rad = 0.03 + RC() * 0.02;
         wax.push(painted(new THREE.CylinderGeometry(rad, rad * 1.08, tall, 7), ['#f1e6c8', '#e9dcb8', '#f6eed6'][k % 3], trs(x, y + tall / 2, z)));
         wax.push(painted(new THREE.CylinderGeometry(rad * 1.6, rad * 1.9, 0.02, 7), '#efe3c2', trs(x, y + 0.01, z)));
-        const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.glowTex, color: '#ffc37a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.4 }));
-        flame.position.set(x, y + tall + 0.05, z); glow.position.copy(flame.position); glow.scale.setScalar(0.8);
-        scene.add(flame, glow); out.candles.push({ flame, glow, ph: RC() * 6 });
+        out.candles.push([x, y + tall + 0.05, z, RC() * 6]);
       }
     }
     scene.add(outlined(mergeGeometries(wax.map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.0015));
+    // Their flames and glows: one cloud of points each (one draw apiece, not two dozen), flickering in the shader.
+    const pts = out.candles.flatMap((q) => q.slice(0, 3)), ph = out.candles.map((q) => q[3]);
+    const cloud = (tex, size, color, glow) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('ph', new THREE.Float32BufferAttribute(ph, 1));
+      const m = new THREE.Points(g, new THREE.ShaderMaterial({
+        uniforms: { uT: { value: 0 }, uMap: { value: tex }, uScale: { value: 300 }, uK: { value: 1 }, uCol: { value: new THREE.Color(color) } },
+        vertexShader: `attribute float ph; uniform float uT, uScale; varying float vF;
+          void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+            vF = 0.8 + 0.12 * sin(uT * 11.0 + ph) + 0.08 * sin(uT * 17.3 + ph * 3.0);
+            gl_PointSize = clamp(${size.toFixed(2)} * vF * uScale / -mv.z, 1.0, 64.0); }`,
+        fragmentShader: `uniform sampler2D uMap; uniform float uK; uniform vec3 uCol; varying float vF;
+          void main() { vec4 c = texture2D(uMap, vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y)); float a = c.a * uK * vF; if (a < 0.03) discard; gl_FragColor = vec4(c.rgb * uCol${glow ? ' * a, a' : ', a'}); }`,
+        transparent: true, depthWrite: false, blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending,
+      }));
+      m.frustumCulled = false; scene.add(m); return m;
+    };
+    out.candleFx = [cloud(r.fx.fireTex, 0.13, '#ffffff', false), cloud(r.glowTex, 0.8, '#ffc37a', true)];
   }
 
   // ---------------- the mill wheels ----------------
@@ -704,9 +718,8 @@ export function buildConquest(r, scene, map, worldMat) {
       const gear = new THREE.Group(); gear.add(outlined(mergeGeometries(gp.map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002));
       const [gx, gz] = P(0, 0.55); gear.position.set(gx, m.y, gz);
       // The upper stone turns (it's drawn apart from the frame for that).
-      const runner = outlined(faceTint(new THREE.CylinderGeometry(0.6, 0.6, 0.14, 16), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#b5ad99', '#cdc5af', N(x * 7 + 3, z * 7)) : '#948d7a')), worldMat, 0.002);
-      const eye = outlined(painted(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), '#5f584c'), worldMat, 0.0015);
-      const rg = new THREE.Group(); rg.add(runner, eye); rg.position.set(fx, by + 1.16, fz);
+      const runner = outlined(mergeGeometries([faceTint(new THREE.CylinderGeometry(0.6, 0.6, 0.14, 16), (x, y, z, nx, ny) => (ny > 0.5 ? mixHex('#b5ad99', '#cdc5af', N(x * 7 + 3, z * 7)) : '#948d7a')), painted(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), '#5f584c')].map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002);
+      const rg = new THREE.Group(); rg.add(runner); rg.position.set(fx, by + 1.16, fz);
       scene.add(gear, rg);
       W.gear = gear; W.runner = rg;
     }
@@ -875,11 +888,15 @@ export function buildConquest(r, scene, map, worldMat) {
       ]),
     ]);
     const frogPads = pads.filter((p, i) => !p[4] && i % 9 === 4).slice(0, 10);
+    // (All drawn as one: each frog's own transform is kept on a stand-in and copied in every frame.)
+    const frogIM = outlinedInstanced(frogGeo, worldMat, Math.max(1, frogPads.length), 0.0016);
+    scene.add(frogIM.mesh, frogIM.line); out.frogIM = frogIM.mesh;
+    frogIM.mesh.frustumCulled = frogIM.line.frustumCulled = false;
     out.frogs = frogPads.map(([x, z, sc, a], i) => {
-      const m = outlined(frogGeo, worldMat, 0.0016);
-      const yaw = a;
-      m.position.set(x, L + 0.025, z); m.rotation.y = yaw; m.scale.setScalar(1.6); scene.add(m);
-      return { m, x, z, yaw, state: 'sit', t: 0, back: 0, ph: i };
+      const m = new THREE.Object3D();
+      m.position.set(x, L + 0.025, z); m.rotation.y = a; m.scale.setScalar(1.6);
+      m.updateMatrix(); frogIM.mesh.setMatrixAt(i, m.matrix);
+      return { m, x, z, yaw: a, state: 'sit', t: 0, back: 0, ph: i };
     });
   }
 
@@ -982,14 +999,22 @@ export function buildConquest(r, scene, map, worldMat) {
         for (const [w, a] of [[5, 1], [3, 0.6]]) { x.globalAlpha = a; x.lineWidth = w; x.beginPath(); x.moveTo(14, 124 - (w - 3) * 14); x.quadraticCurveTo(52, 40, 64, 6); x.quadraticCurveTo(76, 40, 114, 124 - (w - 3) * 14); x.stroke(); }
         const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
       })();
+      // (The mother's wings are her own, to flap; the drake's are part of him; the ducklings are drawn as one.)
+      const kids = outlinedInstanced(duckGeo(kinds[2][0], kinds[2][1], true), worldMat, 3, 0.0018);
+      scene.add(kids.mesh, kids.line); out.ducklings = kids.mesh;
+      // (Hidden until the family is placed; never culled, as the bounds would be worked out while hidden.)
+      for (let k = 0; k < 3; k++) kids.mesh.setMatrixAt(k, new THREE.Matrix4().makeScale(0, 0, 0));
+      kids.mesh.frustumCulled = kids.line.frustumCulled = false;
       out.ducks = kinds.map(([body, head, sc, wing], i) => {
-        const g = new THREE.Group(), bodyG = new THREE.Group();
-        bodyG.add(outlined(duckGeo(body, head, sc < 1), worldMat, 0.0018));
-        const wings = wing ? [-1, 1].map((sd) => { const w = new THREE.Group(); const m = outlined(wingGeo(wing), worldMat, 0.0015); m.position.x = sd * 0.03; w.add(m); w.position.set(sd * 0.12, 0.1, -0.02); w.scale.x = sd; bodyG.add(w); return w; }) : [];
-        const wk = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), new THREE.MeshBasicMaterial({ map: wake, transparent: true, depthWrite: false, opacity: 0.5, fog: true }));
-        wk.rotation.x = -Math.PI / 2; wk.position.set(0, 0.012, -0.45);
-        g.add(bodyG, wk); g.scale.setScalar(sc * 1.4); g.visible = false; scene.add(g);
-        return { g, bodyG, wings, wk, x: 0, z: 0, yaw: 0, sp: 0, ph: i * 1.7, dab: null, dabAt: 3 + i * 2 };
+        const g = i >= 2 ? new THREE.Object3D() : new THREE.Group(), bodyG = new THREE.Group();
+        const geo = i === 1 ? mergeGeometries([duckGeo(body, head, false), ...[-1, 1].map((sd) => P(new THREE.SphereGeometry(0.1, 7, 5), wing, trs(sd * 0.15, 0.1, -0.06, 0, 0, 0, 0.55, 0.35, 1.5)))]) : duckGeo(body, head, sc < 1);
+        if (i < 2) bodyG.add(outlined(geo, worldMat, 0.0018));
+        const wings = i === 0 ? [-1, 1].map((sd) => { const w = new THREE.Group(); const m = outlined(wingGeo(wing), worldMat, 0.0015); m.position.x = sd * 0.03; w.add(m); w.position.set(sd * 0.12, 0.1, -0.02); w.scale.x = sd; bodyG.add(w); return w; }) : [];
+        let wk = null;
+        if (i < 2) { wk = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), new THREE.MeshBasicMaterial({ map: wake, transparent: true, depthWrite: false, opacity: 0.5, fog: true })); wk.rotation.x = -Math.PI / 2; wk.position.set(0, 0.012, -0.45); g.add(wk); }
+        g.add(bodyG); g.scale.setScalar(sc * 1.4); g.visible = false;
+        if (i < 2) scene.add(g);
+        return { g, bodyG, wings, wk, adult: i < 2, x: 0, z: 0, yaw: 0, sp: 0, ph: i * 1.7, dab: null, dabAt: 3 + i * 2 };
       });
       out.duck = { state: 'none', x: 0, v: 0, dir: 1, sd: 1, flee: 0, t: 0 };
     }
@@ -1003,6 +1028,7 @@ export function buildConquest(r, scene, map, worldMat) {
     };
   }
   const LM = new THREE.Matrix4(), LQ = new THREE.Quaternion(), LV = new THREE.Vector3(), LS = new THREE.Vector3(), LE = new THREE.Euler();
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   const riverLife = (dt, t) => {
     const c = r.camera.position, flow = map.water.flow || -1;
     // Leaves: ride the current near you; any that drift too far start again upstream.
@@ -1147,7 +1173,7 @@ export function buildConquest(r, scene, map, worldMat) {
           }
           d.sp = i === 0 ? sp : dist * (fast ? 6 : 2.5);
           // Bottoms up now and then, when calm.
-          if (!fast && d.wings.length && (d.dabAt -= dt) <= 0) { d.dabAt = 5 + Math.random() * 9; d.dab = 0; }
+          if (!fast && d.adult && (d.dabAt -= dt) <= 0) { d.dabAt = 5 + Math.random() * 9; d.dab = 0; }
           let tip = 0;
           if (d.dab != null) { d.dab += dt; tip = Math.sin(Math.min(1, d.dab / 1.6) * Math.PI); if (d.dab > 1.6) d.dab = null; }
           d.g.visible = Math.hypot(d.x - c.x, d.z - c.z) < 50;
@@ -1155,11 +1181,12 @@ export function buildConquest(r, scene, map, worldMat) {
           d.g.rotation.y = d.yaw;
           d.bodyG.rotation.x = tip * 1.25 + (fast ? -0.12 : 0);
           d.bodyG.position.y = tip * 0.05;
-          d.wk.material.opacity = Math.min(0.55, 0.12 + d.sp * 0.3);
-          d.wk.scale.set(1 + d.sp * 0.25, 1 + d.sp * 0.4, 1);
+          if (d.wk) { d.wk.material.opacity = Math.min(0.55, 0.12 + d.sp * 0.3); d.wk.scale.set(1 + d.sp * 0.25, 1 + d.sp * 0.4, 1); }
+          if (i >= 2) { d.g.updateMatrix(); out.ducklings.setMatrixAt(i - 2, d.g.visible ? d.g.matrix : ZERO); }
           // The mother flaps, pattering over the water, as they flee.
           if (d.wings.length) { const f = fast && i === 0 ? Math.sin(t * 22) * 0.9 : 0; d.wings[0].rotation.z = f; d.wings[1].rotation.z = -f; }
         });
+        out.ducklings.instanceMatrix.needsUpdate = true;
         if (fast && (D.splT = (D.splT || 0) - dt) <= 0) { D.splT = 0.09; r.fx.puff(lead.x, L + 0.05, lead.z, { size: 0.1, grow: 1.6, life: 0.35, vy: 0.6, drag: 3 }); }
       }
     }
@@ -1195,6 +1222,8 @@ export function buildConquest(r, scene, map, worldMat) {
           f.state = 'sit'; f.m.visible = true; f.m.position.set(f.x, L + 0.025, f.z); f.m.rotation.x = 0; f.m.scale.setScalar(1.6);
         }
       }
+      out.frogs.forEach((f, i) => { f.m.updateMatrix(); out.frogIM.setMatrixAt(i, f.m.visible ? f.m.matrix : ZERO); });
+      out.frogIM.instanceMatrix.needsUpdate = true;
       // Toward evening (or in the rain) they sing from the shallows.
       if ((r.tod > 0.6 || r.weather === 'drizzle') && (out.croakT = (out.croakT ?? 3) - dt) <= 0) {
         out.croakT = 1.2 + Math.random() * 4;
@@ -1321,7 +1350,7 @@ export function buildConquest(r, scene, map, worldMat) {
       p.needsUpdate = true;
     }
     if (out.glowMat) out.glowMat.opacity = 0.42 + Math.sin(t * 1.3) * 0.1;
-    for (const c of out.candles || []) { const f = 0.8 + Math.sin(t * 11 + c.ph) * 0.12 + Math.sin(t * 17.3 + c.ph * 3) * 0.08; c.flame.scale.set(0.07 * f, 0.11 * f, 1); c.glow.material.opacity = (0.22 + 0.4 * Math.min(1, r.tod * 1.4)) * f; }
+    if (out.candleFx) { const sc = r.renderer.domElement.height * 0.5; out.candleFx.forEach((m, i) => { const u = m.material.uniforms; u.uT.value = t; u.uScale.value = sc; if (i) u.uK.value = 0.25 + 0.45 * Math.min(1, r.tod * 1.4); }); }
     if (out.worms) { const u = out.worms.material.uniforms; u.uT.value = t; u.uScale.value = r.renderer.domElement.height * 0.5; }
     for (const F of out.flags) {
       if (F.k > 0 && !F.cont) F.ring.rotation.z += dt * 0.25;

@@ -5,7 +5,7 @@ import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-co
 import { spawn, execSync } from 'node:child_process';
 const [,, tag = 'cq', quality = 'high', only = '', tod = ''] = process.argv;
 const PORT = 3093;
-const srv = spawn('node', ['server/index.js'], { cwd: '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
+const srv = spawn('node', ['server/index.js'], { cwd: process.env.ROOT || '/home/jake/pinewars', env: { ...process.env, PORT, PW_DEV: '1' } });
 await new Promise((r) => srv.stdout.on('data', (d) => /listening/.test(d) && r()));
 process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message.slice(0, 600)); srv.kill('SIGKILL'); process.exit(1); });
 const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -83,6 +83,7 @@ for (const [n, x, y, z, tx, ty, tz] of SPOTS) {
   await shot(n);
 }
 if (process.env.DIAG) console.log(await p.evaluate(() => { const r = window.__pw.renderer, out = {}; r.scene.traverse((o) => { if (!(o.isMesh || o.isSprite || o.isPoints || o.isLine) || !o.visible) return; let p = o, vis = true; while (p) { if (!p.visible) vis = false; p = p.parent; } if (!vis) return; const k = (o.isSprite ? 'sprite:' : o.isPoints ? 'points:' : o.isInstancedMesh ? 'inst:' : 'mesh:') + (o.name || (o.parent && o.parent.name) || o.material.type); out[k] = (out[k] || 0) + 1; }); return JSON.stringify(Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 25)); }));
+if (process.env.COUNT) console.log('scenery objects', await p.evaluate(() => { let n = 0, sprites = 0; window.__pw.renderer.mapRoot.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible) { n++; if (o.isSprite) sprites++; } }); return JSON.stringify({ n, sprites }); }));
 const info = await p.evaluate(() => ({ calls: window.__pw.renderer.renderer.info.render.calls, tris: window.__pw.renderer.renderer.info.render.triangles, hud: document.querySelector('#cq-flags')?.children.length }));
 console.log('errors', [...new Set(errs)].join(' | ') || 'none', 'shots', files.length, JSON.stringify(info));
 await b.close(); srv.kill('SIGTERM');
