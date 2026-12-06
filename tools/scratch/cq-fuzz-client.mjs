@@ -19,6 +19,8 @@ await p.waitForFunction((id) => window.__pw.game.pred && window.__pw.world.map.i
 await p.evaluate(() => { window.__fr = 0; const r = window.__pw.renderer, o = r.render.bind(r); r.render = (...a) => { window.__fr++; return o(...a); }; });
 const dev = (m) => p.evaluate((m) => window.__pw.net.send({ t: 'dev', ...m }), m);
 await dev({ live: 1 });
+// WX=drizzle (or mist) forces the weather; in drizzle the lightning comes every few seconds.
+if (process.env.WX) await p.evaluate((wx) => { window.__pw.renderer.setWeather(wx); setInterval(() => { const cq = window.__pw.renderer.cq; if (cq && cq.boltT > 3) cq.boltT = 3; }, 1000); }, process.env.WX);
 const SPOTS = MODE === 'siege' ? Array.from({ length: 12 }, () => [(Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, 3]) : [[-30, 0.9, 1.2], [35, 34, 3], [36, 30, 2], [-47, -4, 3], [47, 2, 3], [0, 0, 3], [-39, 7, 2], [39, -7, 2], [-26.5, 10.5, 2], [0, 55, 3], [3, 19, 3], [-33, 15.5, 2], [60, 4.4, 4]];
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyE', 'KeyQ', 'ShiftLeft', 'KeyF', 'KeyR', 'Digit1', 'Digit3', 'KeyB', 'Tab'];
 const t0 = Date.now();
