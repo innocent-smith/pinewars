@@ -320,7 +320,10 @@ const STAND_IN = { stepGrass: 'step', hitKnife: 'hit', hitPick: 'hit', tock: 'cl
 
 // For the sound lab (soundlab.html): play these buffers in place of a sound's own takes, look at the takes, reach the context.
 const override = new Map();
-export function setOverride(name, bufs) { if (bufs && bufs.length) override.set(name, bufs); else override.delete(name); }
+export function setOverride(name, bufs) {
+  if (bufs && bufs.length) override.set(name, bufs); else override.delete(name);
+  if (BED[name]) refreshBed(name);
+}
 export const takesOf = (name) => bank.get(name) || [];
 export const audioContext = () => ctx;
 
@@ -363,30 +366,85 @@ function duck(to, pos) {
   amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime(0.55 * (1 - (1 - to) * near), t, 0.04); amb.gain.setTargetAtTime(0.55, t + 0.5, 0.7);
 }
 
+// ---------- the beds: wind, rain, the river, the evening's insects ----------
+// Each is filtered noise unless a recording stands in for it (a sound named for the bed: shipped, or picked in the sound
+// lab). A recording is one seamless loop, played twice half a loop apart, one copy on each side, so a mono file comes
+// out wide. Its file is brought to one loudness (lab-picks.js bedLoudness: an ear-weighted level of 0.025), and BED scales
+// that to where the noise version sits, so swapping one in doesn't change the balance: each is the noise version's own
+// ear-weighted level at a gain of 1 (white noise through the same filters) over 0.025. The insects have no noise version;
+// theirs puts them about as loud as a calm wind.
+const BED = { wind: 5.91, rain: 23.8, river: 9.68, evening: 4.8 };
+export const BEDS = Object.keys(BED);
+const bedBuf = (name) => override.get(name)?.[0] || null;
+function bedLoop(buf, dest) {
+  const t = ctx.currentTime, at = Math.random() * buf.duration, srcs = [];
+  const one = (off, into, ch) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(into, 0, ch); s.start(t, off % buf.duration); srcs.push(s); };
+  if (buf.numberOfChannels > 1) one(at, dest, 0);
+  else { const m = ctx.createChannelMerger(2); one(at, m, 0); one(at + buf.duration / 2, m, 1); m.connect(dest); }
+  return () => { for (const s of srcs) try { s.stop(); } catch {} };
+}
+// Fade a bed out and let it go.
+function dropBed(n) {
+  if (!n) return;
+  const t = ctx.currentTime; n.g.gain.cancelScheduledValues(t); n.g.gain.setTargetAtTime(0, t, 0.4);
+  setTimeout(n.stop, 2000);
+}
+// A bed's recording changed (picked in the lab, or the shipped ones arrived): if it's playing, cross over to the new one.
+function refreshBed(name) {
+  if (!ctx || !ambOn && name !== 'rain') return;
+  if (name === 'wind' && windNodes) { dropBed(windNodes); startWind(false); }
+  else if (name === 'rain' && rainNodes) { dropBed(rainNodes); rainNodes = null; setRain(true); }
+  else if (name === 'river' && riverNodes) { dropBed(riverNodes); riverNodes = null; setRiver(riverK); }
+  else if (name === 'evening') { dropBed(eveNodes); eveNodes = null; startEvening(); }
+}
+
 // ---------- ambience: wind through the pines, birds, the odd crow ----------
-let ambOn = false, ambTimer = null, windNodes = null, ambMood = 0;
-export function setAmbienceMood(k) { ambMood = k; }
+let ambOn = false, ambTimer = null, windNodes = null, ambMood = 0, gustK = 0, eveNodes = null;
+// Evening (k > 0.5 or so): crickets instead of songbirds, and the insects' bed if there's a recording of one.
+const eveLevel = () => 0.1 * BED.evening * Math.max(0, Math.min(1, (ambMood - 0.3) / 0.4));
+export function setAmbienceMood(k) { ambMood = k; if (eveNodes) eveNodes.g.gain.setTargetAtTime(eveLevel(), ctx.currentTime, 1.5); }
+function startEvening() {
+  const buf = bedBuf('evening');
+  if (!buf || !ambOn || eveNodes) return;
+  const g = ctx.createGain(); g.gain.value = 0; g.connect(amb);
+  eveNodes = { g, stop: bedLoop(buf, g) };
+  g.gain.setTargetAtTime(eveLevel(), ctx.currentTime, 1);
+}
 // A gust (0..1) makes the wind louder and brighter, like it's rushing through the pines.
+const windLevel = (k) => (0.06 + 0.11 * Math.min(1.3, k)) * (windNodes?.rec || 1);
 export function setWindGust(k) {
+  gustK = k;
   if (!ctx || !windNodes || ctx.currentTime < 3) return;
-  const [, , , g, f] = windNodes, t = ctx.currentTime;
-  g.gain.setTargetAtTime(0.06 + 0.11 * Math.min(1.3, k), t, 0.6);
-  f.Q.setTargetAtTime(0.6 + 0.5 * Math.min(1, k), t, 0.6);
+  const { g, f, rec } = windNodes, t = ctx.currentTime;
+  g.gain.setTargetAtTime(windLevel(k), t, 0.6);
+  if (rec) f.frequency.setTargetAtTime(8000 + 10000 * Math.min(1, k), t, 0.6);
+  else f.Q.setTargetAtTime(0.6 + 0.5 * Math.min(1, k), t, 0.6);
+}
+function startWind(first) {
+  const buf = bedBuf('wind'), g = ctx.createGain(), t = ctx.currentTime; g.gain.value = 0; g.connect(amb);
+  if (buf) {
+    // A recording: a gust opens it up as well as swelling it.
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 8000 + 10000 * Math.min(1, gustK); f.connect(g);
+    windNodes = { g, f, rec: BED.wind, stop: bedLoop(buf, f) };
+  } else {
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 450; f.Q.value = 0.6;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
+    const lg = ctx.createGain(); lg.gain.value = 0.05;
+    lfo.connect(lg); lg.connect(g.gain);
+    const f2 = ctx.createOscillator(); f2.frequency.value = 0.11; const fg = ctx.createGain(); fg.gain.value = 180; f2.connect(fg); fg.connect(f.frequency);
+    src.connect(f); f.connect(g);
+    src.start(); lfo.start(); f2.start();
+    windNodes = { g, f, rec: 0, stop: () => { try { src.stop(); lfo.stop(); f2.stop(); } catch {} } };
+  }
+  if (first) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08 * (windNodes.rec || 1), t + 3); }
+  else g.gain.setTargetAtTime(windLevel(gustK), t, 0.5);
 }
 export function startAmbience() {
   if (!ctx || ambOn) return;
   ambOn = true;
-  const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 450; f.Q.value = 0.6;
-  const g = ctx.createGain(); g.gain.value = 0.0;
-  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
-  const lg = ctx.createGain(); lg.gain.value = 0.05;
-  lfo.connect(lg); lg.connect(g.gain);
-  const f2 = ctx.createOscillator(); f2.frequency.value = 0.11; const fg = ctx.createGain(); fg.gain.value = 180; f2.connect(fg); fg.connect(f.frequency);
-  src.connect(f); f.connect(g); g.connect(amb);
-  g.gain.setValueAtTime(0, ctx.currentTime); g.gain.linearRampToValueAtTime(0.08, ctx.currentTime + 3);
-  src.start(); lfo.start(); f2.start();
-  windNodes = [src, lfo, f2, g, f];
+  startWind(true);
+  startEvening();
   const chirp = () => {
     if (!ambOn) return;
     const t = ctx.currentTime;
@@ -401,7 +459,7 @@ export function startAmbience() {
       // Evening: crickets, and now and then an owl (frogs, if it's raining).
       if (wet && r < 0.4) call('frog');
       else if (r < 0.1) { if (!call('owl')) for (const [i, f] of [[0, 392], [1, 370]]) tone(g2, t + i * 0.45 + (i ? 0.1 : 0), 0.38, f, f * 0.92, 'sine', 0.12, 0.05); }
-      else if (!wet || r < 0.5) { if (!call('cricket')) { const f = 4200 + Math.random() * 900; for (let i = 0; i < 6 + Math.floor(Math.random() * 6); i++) tone(g2, t + i * 0.055, 0.03, f, f, 'sine', 0.05, 0.004); } }
+      else if (!eveNodes && (!wet || r < 0.5)) { if (!call('cricket')) { const f = 4200 + Math.random() * 900; for (let i = 0; i < 6 + Math.floor(Math.random() * 6); i++) tone(g2, t + i * 0.055, 0.03, f, f, 'sine', 0.05, 0.004); } }
       ambTimer = setTimeout(chirp, 500 + Math.random() * 1600);
       return;
     }
@@ -422,32 +480,37 @@ export function setRiver(k) {
   riverK = k;
   if (!riverNodes) {
     if (k <= 0.001 || !ambOn) return;
-    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.45;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
-    const g = ctx.createGain(); g.gain.value = 0;
-    // The babble: the band wanders, quickly and a little, slowly and more.
-    const l1 = ctx.createOscillator(); l1.frequency.value = 2.3; const lg1 = ctx.createGain(); lg1.gain.value = 140; l1.connect(lg1); lg1.connect(bp.frequency);
-    const l2 = ctx.createOscillator(); l2.frequency.value = 0.37; const lg2 = ctx.createGain(); lg2.gain.value = 260; l2.connect(lg2); lg2.connect(bp.frequency);
-    src.connect(bp); bp.connect(lp); lp.connect(g); g.connect(amb);
+    const g = ctx.createGain(); g.gain.value = 0; g.connect(amb);
     const sv = ctx.createGain(); sv.gain.value = 0.25; g.connect(sv); sv.connect(verb);
-    src.start(); l1.start(); l2.start();
-    riverNodes = { src, g, l1, l2 };
+    const buf = bedBuf('river');
+    if (buf) riverNodes = { g, rec: BED.river, stop: bedLoop(buf, g) };
+    else {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.45;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+      // The babble: the band wanders, quickly and a little, slowly and more.
+      const l1 = ctx.createOscillator(); l1.frequency.value = 2.3; const lg1 = ctx.createGain(); lg1.gain.value = 140; l1.connect(lg1); lg1.connect(bp.frequency);
+      const l2 = ctx.createOscillator(); l2.frequency.value = 0.37; const lg2 = ctx.createGain(); lg2.gain.value = 260; l2.connect(lg2); lg2.connect(bp.frequency);
+      src.connect(bp); bp.connect(lp); lp.connect(g);
+      src.start(); l1.start(); l2.start();
+      riverNodes = { g, rec: 0, stop: () => { try { src.stop(); l1.stop(); l2.stop(); } catch {} } };
+    }
   }
   const t = ctx.currentTime;
-  riverNodes.g.gain.setTargetAtTime(ambOn ? 0.16 * k * k : 0, t, 0.4);
+  riverNodes.g.gain.setTargetAtTime(ambOn ? 0.16 * k * k * (riverNodes.rec || 1) : 0, t, 0.4);
   // (Plops now come with a fish you can see: conquest.js.)
   if (k <= 0.001 && riverNodes) {
     const n = riverNodes; riverNodes = null;
     n.g.gain.setTargetAtTime(0, t, 0.3);
-    setTimeout(() => { try { n.src.stop(); n.l1.stop(); n.l2.stop(); } catch {} }, 1500);
+    setTimeout(n.stop, 1500);
   }
 }
 
 export function stopAmbience() {
   if (!ambOn) return;
   ambOn = false; clearTimeout(ambTimer);
-  if (windNodes) { const [src, lfo, f2, g] = windNodes; g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { try { src.stop(); lfo.stop(); f2.stop(); } catch {} }, 1500); windNodes = null; }
+  dropBed(windNodes); windNodes = null;
+  dropBed(eveNodes); eveNodes = null;
   setRiver(0);
 }
 
@@ -624,27 +687,36 @@ export function setRush(k) {
 
 // Drizzle: a soft hiss of rain under the ambience while it's on. Under a roof it goes duller and quieter.
 let rainNodes = null, rainWanted = false, rainCover = 0;
+// (A recording keeps its whole top out in the open: under the roof it's cut to the same 1400 Hz.)
+const rainTop = (k) => (rainNodes?.rec ? 16000 * (1400 / 16000) ** k : 7000 - k * 5600);
+const rainLevel = (k) => 0.07 * (1 - k * 0.45) * (rainNodes?.rec || 1);
 export function setRainCover(k) {
   if (!rainNodes || Math.abs(k - rainCover) < 0.01) return;
   rainCover = k;
-  rainNodes.lp.frequency.setTargetAtTime(7000 - k * 5600, ctx.currentTime, 0.25);
-  rainNodes.g.gain.setTargetAtTime(0.07 * (1 - k * 0.45), ctx.currentTime, 0.25);
+  rainNodes.lp.frequency.setTargetAtTime(rainTop(k), ctx.currentTime, 0.25);
+  rainNodes.g.gain.setTargetAtTime(rainLevel(k), ctx.currentTime, 0.25);
 }
 export function setRain(on) {
   rainWanted = on;
   if (!ctx) return;
   if (on && !rainNodes) {
-    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
     const g = ctx.createGain(); g.gain.value = 0;
-    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(amb);
-    g.gain.setTargetAtTime(0.07, ctx.currentTime, 1.2);
-    src.start();
-    rainNodes = { src, g, lp };
+    lp.connect(g); g.connect(amb);
+    const buf = bedBuf('rain');
+    if (buf) rainNodes = { g, lp, rec: BED.rain, stop: bedLoop(buf, lp) };
+    else {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500;
+      src.connect(hp); hp.connect(lp);
+      src.start();
+      rainNodes = { g, lp, rec: 0, stop: () => { try { src.stop(); } catch {} } };
+    }
+    lp.frequency.value = rainTop(rainCover);
+    g.gain.setTargetAtTime(rainLevel(rainCover), ctx.currentTime, 1.2);
   } else if (!on && rainNodes) {
     const r = rainNodes; rainNodes = null;
     r.g.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
-    setTimeout(() => { try { r.src.stop(); } catch {} }, 2500);
+    setTimeout(r.stop, 2500);
   }
 }

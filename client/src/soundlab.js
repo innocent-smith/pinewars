@@ -4,7 +4,7 @@
 // Built only on request: `npm run lab`, then open /soundlab.html.
 import {
   initAudio, makeSounds, made, play, voice, setVolume, setMusicVolume, startMusic, stopMusic, startAmbience, stopAmbience,
-  setAmbienceMood, setRain, setRainCover, setWindGust, setMuffle, setRush, setListener, setOccluder, peak, setOverride, takesOf,
+  setAmbienceMood, setRain, setRainCover, setWindGust, setRiver, setMuffle, setRush, setListener, setOccluder, peak, setOverride, takesOf, BEDS,
 } from './audio.js';
 import { SOUNDS } from './synth.js';
 import { mono, peakOf, gainFor, scaled } from './lab-picks.js';
@@ -28,7 +28,7 @@ function h(tag, attrs = {}, ...kids) {
   return e;
 }
 const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k)) }; } catch { return d; } };
-const state = load('pw-lab', { el: 'wolf', dist: 0, side: 0, wall: false, ko: false, woods: false, evening: false, rain: false, music: false, vol: 0.7, musicVol: 0.5, walker: 'wolf', gust: 0, roof: 0, speed: 1, loop: true });
+const state = load('pw-lab', { el: 'wolf', dist: 0, side: 0, wall: false, ko: false, woods: false, evening: false, rain: false, music: false, vol: 0.7, musicVol: 0.5, walker: 'wolf', gust: 0, roof: 0, river: 0, speed: 1, loop: true });
 const notes = load('pw-lab-notes', {});
 const save = () => { localStorage.setItem('pw-lab', JSON.stringify(state)); localStorage.setItem('pw-lab-notes', JSON.stringify(notes)); };
 
@@ -43,7 +43,7 @@ const SECTIONS = [
   ['Bows', ['twang', 'creak', 'arrowOut', 'nock']],
   ['Feet, falls and bodies', ['step', 'stepGrass', 'stepWood', 'stepWet', 'jingle', 'land', 'jump', 'boing', 'thump', 'drag', 'knockout', 'charge', 'heartbeat']],
   ['Fire and powder', ['boom', 'fuse', 'smoke', 'crackle']],
-  ['The woods', ['flap', 'pineCreak', 'flutter', 'robin', 'chickadee', 'finch', 'woodpecker', 'caw', 'owl', 'cricket', 'frog']],
+  ['The woods', [...BEDS, 'flap', 'pineCreak', 'flutter', 'robin', 'chickadee', 'finch', 'woodpecker', 'caw', 'owl', 'cricket', 'frog']],
   ['Battle signals', ['drum', 'countTick', 'horn', 'contested', 'fanfare', 'cheer', 'lose', 'takedown', 'ready', 'join', 'spawn', 'gotUp', 'capTick', 'ui', 'hitmark', 'headshot']],
   ['Music', ['lute', 'flute']],
   ['Voices', ['howl', ...['wolf', 'badger', 'hare', 'fox', 'mole'].flatMap((sp) => ['attack', 'hurt', 'die', 'cry'].map((k) => `${sp}.${k}`))]],
@@ -77,6 +77,7 @@ function applyAll() {
   setVolume(state.vol); setMusicVolume(state.musicVol);
   state.woods ? startAmbience() : stopAmbience();
   setAmbienceMood(state.evening ? 1 : 0);
+  setRiver(state.woods ? state.river : 0);
   setRain(state.rain); setRainCover(state.roof);
   state.music ? startMusic() : stopMusic();
   setMuffle(state.ko);
@@ -87,7 +88,16 @@ document.addEventListener('keydown', start, { capture: true });
 
 // The listener stands at the origin looking down -z; a sound out to the right is +x.
 const where = () => { if (!state.dist) return null; const a = state.side * 0.9; return [Math.sin(a) * state.dist, 1, -Math.cos(a) * state.dist]; };
+// The beds (wind, rain, river, evening) aren't played like the others: they run under everything while their switch is on.
+const BED_ON = { wind: ['woods'], river: ['woods'], rain: ['rain'], evening: ['woods', 'evening'] };
+function bedOn(name) {
+  const off = BED_ON[name].filter((k) => !state[k]);
+  for (const k of off) state[k] = true;
+  if (name === 'river' && state.river < 0.2) { state.river = 0.8; rangeEls.river?.sync(); }
+  if (off.length || name === 'river') { save(); applyAll(); syncChecks(); }
+}
 function trigger(name, g = 1, r = null) {
+  if (BEDS.includes(name)) { bedOn(name); return; }
   const pos = where();
   if (name.includes('.')) { const [sp, k] = name.split('.'); voice(sp, k, pos, Math.random(), g); } else play(name, pos, g, r);
 }
@@ -118,6 +128,7 @@ function playTake(name, k) {
   start();
   const c = cands.get(name), buf = isYours(k) ? yourBuf(c, k) : takesOf(name)[k];
   if (!buf) return null;
+  if (BEDS.includes(name)) { bedOn(name); setOverride(name, isYours(k) ? [buf] : null); return null; }
   quiet();
   setOverride(name, [buf]);
   try { trigger(name); } finally { setOverride(name, c?.on ? c.bufs : null); }
@@ -170,10 +181,10 @@ async function setOption(name, i) {
 // One gain for all of your variants, so the differences between them stay as they were made.
 function shape(name) {
   const c = cands.get(name); if (!c) return;
-  const own = takesOf(name).filter(Boolean);
-  c.pending = c.match && !own.length;
+  const own = takesOf(name).filter(Boolean), bed = BEDS.includes(name);
+  c.pending = c.match && !bed && !own.length;
   c.n = own.length; // (matched again as more of the game's takes are made: see poll)
-  c.bufs = scaled(c.raws, gainFor(c.raws, own, c.match, c.trim));
+  c.bufs = scaled(c.raws, gainFor(c.raws, own, c.match, c.trim, bed));
   setOverride(name, c.on ? c.bufs : null);
 }
 // A whole folder at once (a render from a sound tool): each file goes to the sound its name names, and files that
@@ -306,9 +317,12 @@ function buildListen() {
   );
   drawWall();
 }
+const rangeEls = {};
 function range(label, min, max, step, key, set) {
   const i = h('input', { type: 'range', min, max, step, value: state[key] });
   i.oninput = () => { state[key] = +i.value; start(); set(+i.value); save(); };
+  i.sync = () => { i.value = state[key]; };
+  rangeEls[key] = i;
   return h('label', {}, label, i);
 }
 
@@ -379,7 +393,8 @@ function show(id) {
   if (E.walker) page.push(h('div', { class: 'ctl-row' }, h('label', {}, 'Who', seg(['wolf', 'badger', 'hare', 'fox', 'mole'].map((sp) => [sp, SPECIES[sp].name]), () => state.walker, (x) => { state.walker = x; const was = stage?.playing; show(E.id); if (was && bar?.cur) { stage.play(); bar.sync(); } }))));
   if (E.woods) page.push(h('div', { class: 'ctl-row' },
     range('Gust', 0, 1.3, 0.05, 'gust', (x) => { if (!state.woods) { state.woods = true; applyAll(); syncChecks(); } setWindGust(x); }),
-    range('Roof over the rain', 0, 1, 0.05, 'roof', (x) => { if (!state.rain) { state.rain = true; applyAll(); syncChecks(); } setRainCover(x); })));
+    range('Roof over the rain', 0, 1, 0.05, 'roof', (x) => { if (!state.rain) { state.rain = true; applyAll(); syncChecks(); } setRainCover(x); }),
+    range('Near the river', 0, 1, 0.05, 'river', (x) => { if (!state.woods) { state.woods = true; applyAll(); syncChecks(); } setRiver(x); })));
   if (E.music) page.push(h('div', { class: 'ctl-row' }, range('Music volume', 0, 1, 0.01, 'musicVol', (x) => { if (!state.music) { state.music = true; applyAll(); syncChecks(); } setMusicVolume(x); })));
   const staged = E.cues?.some((c) => animOf(c, spOf(E))) && stagePanel();
   if (staged) page.push(staged);
@@ -492,7 +507,7 @@ function soundCard(name) {
       g.fillRect(x, mid - peaks[x * 2 + 1] * mid * 0.92, 1, Math.max(1, (peaks[x * 2 + 1] - peaks[x * 2]) * mid * 0.92));
     }
     if (at >= 0 && at <= 1) { g.fillStyle = '#c0502c'; g.fillRect(Math.round(at * W), 0, 2, H); }
-    meta.textContent = `${buf.duration.toFixed(2)} s · plays at ${db20(LEVEL[name] ?? 0.5)}`;
+    meta.textContent = BEDS.includes(name) ? `${buf.duration.toFixed(1)} s · ${isYours(card.sel) ? 'loops under play' : 'a sample of the game’s own'}` : `${buf.duration.toFixed(2)} s · plays at ${db20(LEVEL[name] ?? 0.5)}`;
   }
   function animate() { draw(); if (playing && performance.now() - playing.t0 < playing.ms) requestAnimationFrame(animate); else { playing = null; draw(); } }
   card.pick = (k, sound = true) => {
@@ -592,7 +607,7 @@ function poll() {
   bar.querySelector('span').textContent = `Making sounds: ${n} of ${total}`;
   bar.querySelector('b').style.width = `${(n / total) * 100}%`;
   for (const c of cards.values()) c.update();
-  for (const [name, c] of cands) if (c.match && takesOf(name).filter(Boolean).length > (c.n || 0)) shape(name);
+  for (const [name, c] of cands) if (c.match && !BEDS.includes(name) && takesOf(name).filter(Boolean).length > (c.n || 0)) shape(name);
   const done = Object.keys(SOUNDS).every((k) => takesOf(k).filter(Boolean).length >= wantTakes(k));
   if (!done && performance.now() - t0 < 180000) setTimeout(poll, 400);
 }

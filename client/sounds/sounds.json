@@ -1,43 +1,51 @@
 {
  "badger.attack": {
-  "gain": 1.755,
+  "gain": 1.589,
   "files": [
    "badger_attack_01.flac",
    "badger_attack_02.flac",
    "badger_attack_03.flac",
    "badger_attack_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "badger.cry": {
-  "gain": 1.557,
+  "gain": 1.669,
   "files": [
    "badger_cry_01.flac",
    "badger_cry_02.flac",
    "badger_cry_03.flac",
    "badger_cry_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "badger.die": {
-  "gain": 1.358,
+  "gain": 1.583,
   "files": [
    "badger_die_01.flac",
    "badger_die_02.flac",
    "badger_die_03.flac",
    "badger_die_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "badger.hurt": {
-  "gain": 1.466,
+  "gain": 1.552,
   "files": [
    "badger_hurt_01.flac",
    "badger_hurt_02.flac",
    "badger_hurt_03.flac",
    "badger_hurt_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
+ },
+ "capTick": {
+  "gain": 0.2169,
+  "files": [
+   "cap_tick_01.flac"
+  ],
+  "option": "harp",
+  "trim": -10
  },
  "charge": {
   "gain": 2.959,
@@ -50,6 +58,13 @@
    "charge_06.flac"
   ],
   "option": "steps"
+ },
+ "cheer": {
+  "gain": 0.6182,
+  "files": [
+   "cheer_01.flac"
+  ],
+  "option": "trumpet"
  },
  "chop": {
   "gain": 1.233,
@@ -79,6 +94,21 @@
   ],
   "option": "clips"
  },
+ "contested": {
+  "gain": 0.905,
+  "files": [
+   "contested_01.flac"
+  ],
+  "option": "horn"
+ },
+ "countTick": {
+  "gain": 1.123,
+  "files": [
+   "count_tick_01.flac",
+   "count_tick_02.flac"
+  ],
+  "option": "frame"
+ },
  "creak": {
   "gain": 0.9829,
   "files": [
@@ -93,45 +123,68 @@
   ],
   "option": "clips"
  },
+ "drum": {
+  "gain": 1.662,
+  "files": [
+   "drum_01.flac",
+   "drum_02.flac",
+   "drum_03.flac"
+  ],
+  "option": "bass"
+ },
+ "evening": {
+  "gain": 0.1034,
+  "files": [
+   "evening_01.flac"
+  ],
+  "option": "woods"
+ },
+ "fanfare": {
+  "gain": 0.8787,
+  "files": [
+   "fanfare_01.flac"
+  ],
+  "option": "horn"
+ },
  "fox.attack": {
-  "gain": 1.508,
+  "gain": 1.61,
   "files": [
    "fox_attack_01.flac",
    "fox_attack_02.flac",
    "fox_attack_03.flac",
    "fox_attack_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "fox.cry": {
-  "gain": 1.564,
+  "gain": 1.622,
   "files": [
    "fox_cry_01.flac",
    "fox_cry_02.flac",
    "fox_cry_03.flac",
    "fox_cry_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "fox.die": {
-  "gain": 1.565,
+  "gain": 1.785,
   "files": [
    "fox_die_01.flac",
    "fox_die_02.flac",
    "fox_die_03.flac",
    "fox_die_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "fox.hurt": {
-  "gain": 1.663,
+  "gain": 1.764,
   "files": [
    "fox_hurt_01.flac",
    "fox_hurt_02.flac",
    "fox_hurt_03.flac",
    "fox_hurt_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "guardBreak": {
   "gain": 2.84,
@@ -158,34 +211,34 @@
   "option": "wild"
  },
  "hare.cry": {
-  "gain": 1.665,
+  "gain": 1.759,
   "files": [
    "hare_cry_01.flac",
    "hare_cry_02.flac",
    "hare_cry_03.flac",
    "hare_cry_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "hare.die": {
-  "gain": 1.675,
+  "gain": 1.823,
   "files": [
    "hare_die_01.flac",
    "hare_die_02.flac",
    "hare_die_03.flac",
    "hare_die_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "hare.hurt": {
-  "gain": 1.571,
+  "gain": 1.919,
   "files": [
    "hare_hurt_01.flac",
    "hare_hurt_02.flac",
    "hare_hurt_03.flac",
    "hare_hurt_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "heavySwing": {
   "gain": 0.9905,
@@ -255,6 +308,13 @@
   ],
   "option": "clips"
  },
+ "horn": {
+  "gain": 1.1,
+  "files": [
+   "horn_01.flac"
+  ],
+  "option": "battle"
+ },
  "howl": {
   "gain": 1.181,
   "files": [
@@ -276,6 +336,13 @@
    "jingle_06.flac"
   ],
   "option": "keys_more"
+ },
+ "join": {
+  "gain": 1.161,
+  "files": [
+   "join_01.flac"
+  ],
+  "option": "harp"
  },
  "knock": {
   "gain": 2.233,
@@ -301,45 +368,52 @@
   ],
   "option": "clips"
  },
+ "lose": {
+  "gain": 0.5828,
+  "files": [
+   "lose_01.flac"
+  ],
+  "option": "psaltery"
+ },
  "mole.attack": {
-  "gain": 1.532,
+  "gain": 1.6,
   "files": [
    "mole_attack_01.flac",
    "mole_attack_02.flac",
    "mole_attack_03.flac",
    "mole_attack_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "mole.cry": {
-  "gain": 1.351,
+  "gain": 1.364,
   "files": [
    "mole_cry_01.flac",
    "mole_cry_02.flac",
    "mole_cry_03.flac",
    "mole_cry_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "mole.die": {
-  "gain": 1.656,
+  "gain": 1.758,
   "files": [
    "mole_die_01.flac",
    "mole_die_02.flac",
    "mole_die_03.flac",
    "mole_die_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "mole.hurt": {
-  "gain": 1.695,
+  "gain": 1.884,
   "files": [
    "mole_hurt_01.flac",
    "mole_hurt_02.flac",
    "mole_hurt_03.flac",
    "mole_hurt_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "pickSwing": {
   "gain": 1.839,
@@ -354,6 +428,45 @@
    "pick_swing_08.flac"
   ],
   "option": "clips"
+ },
+ "rain": {
+  "gain": 0.3219,
+  "files": [
+   "rain_01.flac"
+  ],
+  "option": "soft"
+ },
+ "ready": {
+  "gain": 0.5845,
+  "files": [
+   "ready_01.flac"
+  ],
+  "option": "chime"
+ },
+ "ribbon": {
+  "gain": 1.178,
+  "files": [
+   "ribbon_01.flac",
+   "ribbon_02.flac",
+   "ribbon_03.flac",
+   "ribbon_04.flac"
+  ],
+  "option": "sheet"
+ },
+ "river": {
+  "gain": 0.2496,
+  "files": [
+   "river_01.flac"
+  ],
+  "option": "brook"
+ },
+ "spawn": {
+  "gain": 0.2791,
+  "files": [
+   "spawn_01.flac"
+  ],
+  "option": "psaltery",
+  "trim": -8
  },
  "step": {
   "gain": 2.435,
@@ -467,6 +580,13 @@
   ],
   "option": "clips"
  },
+ "wind": {
+  "gain": 0.1357,
+  "files": [
+   "wind_01.flac"
+  ],
+  "option": "high"
+ },
  "wolf.attack": {
   "gain": 1.632,
   "files": [
@@ -478,33 +598,33 @@
   "option": "wild"
  },
  "wolf.cry": {
-  "gain": 1.334,
+  "gain": 1.545,
   "files": [
    "wolf_cry_01.flac",
    "wolf_cry_02.flac",
    "wolf_cry_03.flac",
    "wolf_cry_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "wolf.die": {
-  "gain": 1.402,
+  "gain": 1.454,
   "files": [
    "wolf_die_01.flac",
    "wolf_die_02.flac",
    "wolf_die_03.flac",
    "wolf_die_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  },
  "wolf.hurt": {
-  "gain": 1.447,
+  "gain": 1.548,
   "files": [
    "wolf_hurt_01.flac",
    "wolf_hurt_02.flac",
    "wolf_hurt_03.flac",
    "wolf_hurt_04.flac"
   ],
-  "option": "organic"
+  "option": "wild"
  }
 }
