@@ -710,6 +710,73 @@ export function buildConquest(r, scene, map, worldMat) {
       out.homeBanners = (out.homeBanners || []).concat(hb);
     });
     r.ribbons = ribbonSet(ribbons, true);
+    // Bunting in the side's colours, strung from tent pole to tent pole.
+    const flagsGeo = [];
+    map.pens.forEach((pen, team) => {
+      const s = team === 0 ? 1 : -1, T = TEAMS[team], cols = [T.main, '#f3ead2', T.trim || T.main];
+      const top = ([x, z]) => { const px = pen.x + x * s, pz = pen.z + z * s; return new THREE.Vector3(px, groundHeight(px, pz) - 0.05 + 2.95, pz); };
+      const poles = [[-9, 4], [-4, 8], [4, 8], [9, 4]].map(top);
+      for (let k = 0; k < poles.length - 1; k++) {
+        const a = poles[k], b = poles[k + 1], len = a.distanceTo(b), n = Math.floor(len / 0.42);
+        const at = (u) => new THREE.Vector3().lerpVectors(a, b, u).add(new THREE.Vector3(0, -Math.sin(u * Math.PI) * 0.55, 0));
+        // The cord.
+        for (let i = 0; i < 12; i++) { const p0 = at(i / 12), p1 = at((i + 1) / 12), mid = p0.clone().add(p1).multiplyScalar(0.5), d = p1.clone().sub(p0); const g = new THREE.CylinderGeometry(0.012, 0.012, d.length(), 3); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate(mid.x, mid.y, mid.z); flagsGeo.push(painted(g, '#3a2e26')); }
+        // The pennants hanging off it.
+        for (let i = 1; i < n; i++) {
+          const u0 = (i - 0.35) / n, u1 = (i + 0.35) / n, p0 = at(u0), p1 = at(u1), tip = at(i / n).add(new THREE.Vector3(0, -0.32, 0));
+          const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, tip.x, tip.y, tip.z], 3)); g.computeVertexNormals();
+          flagsGeo.push(painted(g, cols[i % 3]));
+        }
+      }
+    });
+    if (flagsGeo.length) { const m = new THREE.Mesh(mergeGeometries(flagsGeo.map((q) => (q.index ? q.toNonIndexed() : q)), false), toonMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.name = 'plants'; scene.add(m); }
+  }
+
+  // ---------------- signposts ----------------
+  // Where the paths leave each camp and come to the bridges: arms pointing the way to the banners. (Laid out from the
+  // south camp; the north's are the same turned round.)
+  {
+    const SIGNS = [
+      [4.5, 50.5, ['A', 'C', 'B']],
+      [5.2, 21.5, ['C', 'E', 'D']],
+      [-41.5, 15.5, ['D', 'A']],
+      [45.5, 19.5, ['E', 'B']],
+    ];
+    const wood = [], boards = [], faces = [];
+    const textTex = new Map();
+    const tex = (id, name) => {
+      if (textTex.has(id)) return textTex.get(id);
+      const c = document.createElement('canvas'); c.width = 256; c.height = 48;
+      const x = c.getContext('2d');
+      x.fillStyle = '#3a2a1e'; x.font = '900 30px Georgia, "Times New Roman", serif'; x.textBaseline = 'middle';
+      x.fillText(id, 16, 26); x.font = 'italic 700 25px Georgia, "Times New Roman", serif'; x.fillText(name, 50, 26);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+      textTex.set(id, t); return t;
+    };
+    for (const s of [1, -1]) for (const [lx, lz, ids] of SIGNS) {
+      const x = lx * s, z = lz * s, y = groundHeight(x, z);
+      wood.push(painted(new THREE.CylinderGeometry(0.07, 0.09, 2.35, 6), MAT.woodDark, trs(x, y + 1.1, z, 0.03, 0, -0.02)));
+      wood.push(painted(new THREE.ConeGeometry(0.1, 0.16, 6), '#5a4030', trs(x, y + 2.35, z)));
+      ids.forEach((id, k) => {
+        const f = map.flags.find((q) => q.id === id); if (!f) return;
+        const yaw = Math.atan2(f.x - x, f.z - z) - Math.PI / 2, h = y + 2.0 - k * 0.32;
+        // The board, pointed at its far end.
+        const sh = new THREE.Shape([[0.06, -0.12], [1.05, -0.12], [1.2, 0], [1.05, 0.12], [0.06, 0.12]].map(([a, b]) => new THREE.Vector2(a, b)));
+        const g = new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: false }); g.translate(0, 0, -0.025);
+        const m = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, h, z).multiply(new THREE.Matrix4().makeRotationZ((k - 1) * 0.03));
+        boards.push(painted(g, ['#b08a5a', '#a37e50', '#b99565'][k % 3]).applyMatrix4(m));
+        // Lettering on both faces, each reading the right way round.
+        for (const side of [1, -1]) {
+          const pg = new THREE.PlaneGeometry(1.0, 0.19);
+          if (side < 0) pg.rotateY(Math.PI);
+          pg.translate(0.58, 0, 0.027 * side);
+          faces.push([pg.applyMatrix4(m), tex(id, f.name)]);
+        }
+      });
+    }
+    scene.add(outlined(mergeGeometries([...wood, ...boards].map((q) => (q.index ? q.toNonIndexed() : q)), false), worldMat, 0.002));
+    // (One mesh for each name, wherever it's written.)
+    for (const t of new Set(faces.map((q) => q[1]))) scene.add(new THREE.Mesh(mergeGeometries(faces.filter((q) => q[1] === t).map((q) => q[0])), new THREE.MeshBasicMaterial({ map: t, transparent: true, fog: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
   }
 
   // ---------------- reeds and lily pads ----------------
