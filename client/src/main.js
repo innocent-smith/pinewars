@@ -264,7 +264,8 @@ function handle(m) {
         const first = !pendingInit;
         pendingInit = m;
         if (first) {
-          $('#loading p').textContent = id === 'brackenford' ? 'Painting the river…' : 'Painting the forest…';
+          const lines = id === 'brackenford' ? ['Painting the river…', 'Filling the river…', 'Teaching the ducklings to swim…', 'Hanging the bunting…', 'Waking the bats…', 'Stacking the weir stones…'] : ['Painting the forest…'];
+          $('#loading p').textContent = lines[Math.floor(Math.random() * lines.length)];
           $('#loading').classList.remove('gone');
           requestAnimationFrame(() => requestAnimationFrame(() => { const mm = pendingInit; pendingInit = null; beginInit(mm); $('#loading').classList.add('gone'); }));
         }
