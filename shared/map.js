@@ -2,6 +2,7 @@
 // server and every client agree on every piece. Each piece is a breakable axis-aligned box.
 import { rng } from './rng.js';
 import { pineholdGround as groundHeight, pineholdGrade, FORT, BOUNDS, HILL, MUSTER, fortDistance } from './terrain.js';
+import { makeTrack, NOSE as RAM_NOSE } from './ram.js';
 
 // Piece kinds: how they look (client) and how tough they are.
 export const KINDS = {
@@ -22,6 +23,9 @@ export const KINDS = {
   stone: { hp: 600, mat: 'stone' },
   sticks: { hp: 320, mat: 'wood' },   // a section of a beaver's barricade (see BAR in species.js)
 };
+// Pinehold's palisade and gate are built three times as tough as the same logs and doors elsewhere, so a fort is a
+// fort: a blow or two no longer opens it. (Mending keeps pace: see the server's mend.)
+export const FORT_HP = { log: 480, door: 1500 };
 
 export function buildMap() {
   const pieces = [];
@@ -46,19 +50,19 @@ export function buildMap() {
     if (Math.abs(x) < 2.6) continue;
     // In front of the walkways the logs are cut level, so archers can shoot down over them.
     const h = wallH(n++);
-    add('log', x, gy(x, FORT.z1) - 0.25, FORT.z1, LOG, (Math.abs(x) > 6 ? 2.72 + (n % 3) * 0.015 : h) + 0.25, LOG, { wall: true });
+    add('log', x, gy(x, FORT.z1) - 0.25, FORT.z1, LOG, (Math.abs(x) > 6 ? 2.72 + (n % 3) * 0.015 : h) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   // North wall, with an open sally port the defenders use (and bold attackers can flank through).
   for (let x = FORT.x0 + LOG / 2; x < FORT.x1; x += LOG) {
     if (Math.abs(x) < 1.6) continue;
-    add('log', x, gy(x, FORT.z0) - 0.25, FORT.z0, LOG, wallH(n++) + 0.25, LOG, { wall: true });
+    add('log', x, gy(x, FORT.z0) - 0.25, FORT.z0, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   for (let z = FORT.z0 + LOG; z < FORT.z1 - LOG / 2; z += LOG) {
-    add('log', FORT.x0, gy(FORT.x0, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true });
-    add('log', FORT.x1, gy(FORT.x1, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true });
+    add('log', FORT.x0, gy(FORT.x0, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
+    add('log', FORT.x1, gy(FORT.x1, z) - 0.25, z, LOG, wallH(n++) + 0.25, LOG, { wall: true, hp: FORT_HP.log });
   }
   // Gate doors.
-  for (const s of [-1, 1]) add('door', s * 1.3, F - 0.05, FORT.z1, 2.6, 3.05, 0.36, { wall: true });
+  for (const s of [-1, 1]) add('door', s * 1.3, F - 0.05, FORT.z1, 2.6, 3.05, 0.36, { wall: true, hp: FORT_HP.door });
 
   // ---- Gate towers (posts, floor, rails, roof) ----
   const tower = (cx, cz) => {
@@ -209,11 +213,34 @@ export function buildMap() {
 
   // ---- Spawns and the objective ----
   const spawns = {
-    attack: [], defend: [],
+    attack: [], defend: [], forecourt: [],
   };
-  for (let i = 0; i < 10; i++) spawns.attack.push({ x: -7 + (i % 5) * 3.5, z: 50 + Math.floor(i / 5) * 4, yaw: Math.PI });
-  for (let i = 0; i < 10; i++) spawns.defend.push({ x: MUSTER.x - 5 + (i % 5) * 2.5, z: MUSTER.z + 1.5 - Math.floor(i / 5) * 3, yaw: 0 });
-  const objective = { x: 0, z: -21, r: 5.5, y: F };
+  // Twenty a side, so sixteen coming back at once each find a spot of their own. In the attackers' camp they stand
+  // in rows clear of the tents and the fire pit (drawn at 0, 56); on the muster ground's level terrace in four rows of five.
+  const ATTACK = [[-6, 46], [-3, 46], [0, 46], [3, 46], [6, 46], [-7, 50], [-3.5, 50], [0, 50], [3.5, 50], [7, 50],
+    [-7, 54], [-3.5, 54], [3.5, 54], [7, 54], [-6.5, 58.5], [-3, 58.5], [3, 58.5], [6.5, 58.5], [0, 61], [0, 42.5]];
+  for (const [x, z] of ATTACK) spawns.attack.push({ x, z, yaw: Math.PI });
+  for (let i = 0; i < 20; i++) spawns.defend.push({ x: MUSTER.x - 4.4 + (i % 5) * 2.2, z: MUSTER.z + 3 - Math.floor(i / 5) * 2.3, yaw: 0 });
+  // (A wider ring than for 8 a side, so a crowd of both sides fits in it.)
+  const objective = { x: 0, z: -21, r: 6.5, y: F };
+  // Before the banner can be taken, the attackers must take two outposts in the field: the woodcutters' Lodge on the
+  // west flank (its ring takes in the whole cabin, so it can be fought for inside) and the Well on the east. Each has a
+  // pole for its banner, a garrison on its fort side where defenders come back while it's theirs, and ground on the
+  // far side, away from the fort, where attackers come back once it's been taken.
+  const spots = (list, yaw) => list.map(([sx, sz]) => ({ x: sx, z: sz, yaw }));
+  // (The signal fire the attackers light when they take one burns between it and their ground.)
+  const post = (id, name, x, z, pole, fire, garrison, back) => ({ id, name, x, z, r: 6.5, y: gy(x, z), pole: { x: pole[0], z: pole[1], y: gy(...pole) },
+    fire: { x: fire[0], z: fire[1] }, garrison: spots(garrison, Math.PI), spawns: spots(back, 0) });
+  const outposts = [
+    post('lodge', 'the Lodge', -27.5, 14, [-25.4, 17.4], [-26.5, 23],
+      [[-35, 6.5], [-32.5, 6.5], [-30, 6.5], [-27.5, 6.5], [-25, 6.5], [-36, 4], [-33.5, 4], [-31, 4], [-28.5, 4], [-26, 4]],
+      [[-33, 26.5], [-30.5, 27], [-28, 26.5], [-25.5, 26.5], [-23, 26.5], [-32, 29.5], [-29.5, 29.5], [-27, 29.5], [-24.5, 29.5], [-22, 29.5]]),
+    post('well', 'the Well', 28, 16, [29.7, 17.6], [28, 21.5],
+      [[24, 7], [26.5, 7], [29, 7], [31.5, 7], [34, 7], [27, 4.5], [29.5, 4.5], [32, 4.5], [34.5, 4.5], [37, 4.5]],
+      [[23, 24.5], [25.5, 24.5], [28, 24.5], [30.5, 24.5], [33, 24.5], [24, 27.5], [26.5, 27.5], [29, 27.5], [31.5, 27.5], [34, 27.5]]),
+  ];
+  // The defenders march out from the berm under the south wall, either side of the gate, at the start of a round.
+  for (const z of [-4.8, -3.2]) for (const x of [-14.5, -12, -9.5, -7, -4.5, 4.5, 7, 9.5, 12, 14.5]) spawns.forecourt.push({ x, z, yaw: Math.PI });
 
   // The worn ground drawn on the map: the road from camp to gate, the yard, the sally path, the muster ground.
   const road = (x, z) => {
@@ -223,8 +250,11 @@ export function buildMap() {
     if (Math.hypot(x, z - (FORT.z0 - 12)) < 6) return 0.5;
     return 0;
   };
+  // The ram's road, once the Lodge has fallen: from beside the Lodge's woodpile, round onto the road, up the causeway
+  // (over the hay bale at its foot) to the gate, where its head meets the doors.
+  const ram = makeTrack([[-12.5, 21.5], [-6, 21], [-1.5, 18.5], [0, 15.5], [0, FORT.z1 + 0.18 + RAM_NOSE]]);
   return { id: 'pinehold', mode: 'siege', name: 'Pinehold', ground: groundHeight, grade: pineholdGrade, road, water: null,
-    pieces, trees, rocks, decor, spawns, objective, fort: FORT, bounds: BOUNDS,
+    pieces, trees, rocks, decor, spawns, objective, outposts, ram, fort: FORT, bounds: BOUNDS,
     // Attackers wait inside this ring, marked out with ribbons, until the battle starts.
     pen: { x: 0, z: 54, r: 14 } };
 }

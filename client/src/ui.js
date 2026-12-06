@@ -54,7 +54,7 @@ export class UI {
   musterWords(mode) {
     return mode === 'conquest'
       ? (role, t) => (t === 0 ? { title: 'Russet', text: 'Camp on the south bank' } : { title: 'Bluebell', text: 'Camp on the north bank' })
-      : (role) => (role === 'attack' ? { title: 'Attack first', text: 'Storm the fort and take the banner' } : { title: 'Defend first', text: 'Hold the walls until time runs out' });
+      : (role) => (role === 'attack' ? { title: 'Attack first', text: 'Take the outposts, then storm the fort' } : { title: 'Defend first', text: 'Hold the outposts, then the fort' });
   }
   setMusterMode(mode) {
     this.muster.mode = mode;
@@ -293,7 +293,13 @@ export class UI {
     const cq = over.mode === 'conquest';
     const parts = cq ? [`${TEAM_NAME[0]} ended with ${Math.max(0, over.results[0])} tickets, ${TEAM_NAME[1]} with ${Math.max(0, over.results[1])}`, ...(over.held ? [`At the end ${TEAM_NAME[0]} held ${over.held.filter((h) => h === 0).length} of the banners and ${TEAM_NAME[1]} ${over.held.filter((h) => h === 1).length}`] : [])] : over.results.map((r, i) => {
       const atk = TEAM_NAME[i === 0 ? 0 : 1];
-      return r >= 0 ? `${atk} took the banner in ${fmtTime(r)}` : `${atk} didn't take the banner${over.best ? ` (got ${over.best[i]}% of the way)` : ''}`;
+      if (r >= 0) return `${atk} took the banner in ${fmtTime(r)}`;
+      // How far they got: the outposts, then how far down the banner came.
+      const n = over.posts?.[i], of = over.postsOf;
+      if (!of) return `${atk} didn't take the banner${over.best ? ` (got ${Math.round(Math.min(100, over.best[i] * 5))}% of the way)` : ''}`;
+      if (n < of) return n === 0 ? `${atk} didn't take an outpost` : `${atk} took ${n === 1 ? 'one outpost' : `${n} outposts`} of ${of}`;
+      const pct = Math.round(Math.min(100, Math.max(0, (over.best[i] - 20 * of) * 5)));
+      return pct > 0 ? `${atk} took ${of === 2 ? 'both outposts' : 'the outposts'} and got the banner ${pct}% down` : `${atk} took ${of === 2 ? 'both outposts' : 'the outposts'} but not the banner`;
     });
     $('#res-sub').textContent = parts.join('. ') + '.';
     this.ticketChart(cq ? over : null);
@@ -346,6 +352,8 @@ export class UI {
       }
     }
     table.innerHTML = html;
+    // A big battle's rows are packed closer, so both sides fit on screen together.
+    table.classList.toggle('many', roster.size > 20);
   }
 
   // ---------- HUD ----------
@@ -450,6 +458,13 @@ export class UI {
   guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
   guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
 
+  // Time is being added to the clock (an outpost taken, the fort opened): roll up to it when it arrives.
+  timeAdded() { this.rollArmed = performance.now() + 2000; }
+  // An outpost falls: its mark stamps down in the attackers' color.
+  postFell(i) { const e = $(`#hud-post-${i}`); if (!e) return; e.classList.remove('just'); void e.offsetWidth; e.classList.add('just'); setTimeout(() => e.classList.remove('just'), 950); }
+  // The fort opens: the banner's bar grows in beside the outposts' marks.
+  fortOpens() { const e = $('.capture'); e.classList.remove('opening'); void e.offsetWidth; e.classList.add('opening'); setTimeout(() => e.classList.remove('opening'), 1400); }
+
   toast(text, ms = 2200) {
     const t = $('#toast');
     t.textContent = text; t.style.opacity = '1';
@@ -499,8 +514,29 @@ export class UI {
     if (!s.cq) {
       set('#hud-round', 'round', s.round, (e, v) => { e.textContent = `Round ${v + 1} of 2`; });
       set('#hud-role', 'role', atk, (e, v) => { e.textContent = v ? 'Attacking' : 'Defending'; e.className = v ? 'atk' : 'def'; });
-      const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(s.phaseT);
+      // Time added (an outpost taken, the fort opened): the clock rolls up to it rather than jumping. In overtime it
+      // sits at nothing and throbs.
+      const now = performance.now();
+      // (Only when told time was added: the clock also jumps up after a stall in the news from the server.)
+      if (this.rollArmed > now && s.phase === 'live' && this.clockPhase === 'live' && this.clockLast != null && s.phaseT > this.clockLast + 4) {
+        this.rollArmed = 0;
+        this.clockRoll = { from: this.clockLast, at: now };
+        const t = $('#hud-time'); t.classList.remove('added'); void t.offsetWidth; t.classList.add('added');
+      }
+      this.clockLast = s.phaseT; this.clockPhase = s.phase;
+      let shown = s.phaseT;
+      if (this.clockRoll) { const k = (now - this.clockRoll.at) / 1100; if (k >= 1 || s.phase !== 'live') this.clockRoll = null; else shown = this.clockRoll.from + (s.phaseT - this.clockRoll.from) * k * k * (3 - 2 * k); }
+      const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(shown);
       set('#hud-time', 'time', label, (e, v) => { e.textContent = v; });
+      set('#hud-time', 'ot', s.overtime && s.phase === 'live', (e, v) => { e.classList.toggle('ot', v); });
+      // The outposts: a mark for each until the fort opens; then the banner's bar, with the marks small beside it.
+      const posts = s.posts?.length ? s.posts : null;
+      set('#hud-posts', 'postsOn', !!posts, (e, v) => { e.hidden = !v; });
+      set('.capture', 'capStage', posts ? s.stage : 2, (e, v) => { e.classList.toggle('stage1', v === 1); e.classList.toggle('fort', !!posts && v === 2); });
+      if (posts) posts.forEach((v, i) => {
+        const k = v < 0 ? 1 : v / 100, cont = !!(s.postCont & (1 << i));
+        set(`#hud-post-${i}`, `post${i}`, `${v}|${cont}|${s.attackers}`, (e) => { e.style.setProperty('--k', k); e.style.setProperty('--atk', TEAMS[s.attackers].main); e.classList.toggle('taken', v < 0); e.classList.toggle('cont', cont); });
+      });
       set('#hud-cap', 'cap', Math.round(s.progress * 100), (e, v) => { e.style.width = v + '%'; e.style.background = TEAMS[s.attackers].main; });
       const capText = s.contested ? 'Contested!' : s.progress > 0 ? `Banner ${Math.round(s.progress * 100)}%` : atk ? 'Take the banner' : 'Guard the banner';
       set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });

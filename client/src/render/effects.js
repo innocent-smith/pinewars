@@ -572,7 +572,8 @@ export class Effects {
     if (this.twigs.length > 100) this.twigs.splice(0, this.twigs.length - 100);
   }
 
-  stickArrow(x, y, z, yaw, pitch, piece = -1) {
+  // (ride: something that moves, which the arrow then moves with.)
+  stickArrow(x, y, z, yaw, pitch, piece = -1, ride = null) {
     const m = new THREE.Matrix4();
     this._e.set(-pitch, yaw, 0, 'YXZ');
     this._q.setFromEuler(this._e);
@@ -580,7 +581,9 @@ export class Effects {
     // Push it back so the head sits in the surface.
     const back = new THREE.Vector3(0, 0, -0.3).applyQuaternion(this._q);
     m.setPosition(x + back.x, y + back.y, z + back.z);
-    this.stuck.push({ m, t: 25, piece });
+    const s = { m, t: 25, piece };
+    if (ride) { ride.updateMatrixWorld(true); s.ride = ride; s.local = new THREE.Matrix4().copy(ride.matrixWorld).invert().multiply(m); }
+    this.stuck.push(s);
     if (this.stuck.length > 50) this.stuck.shift();
   }
 
@@ -842,6 +845,7 @@ export class Effects {
       const s = this.stuck[i];
       s.t -= dt;
       if (s.t <= 0) { this.stuck.splice(i, 1); continue; }
+      if (s.ride) s.m.multiplyMatrices(s.ride.matrixWorld, s.local);
       // Newly struck, it quivers.
       const q = 25 - s.t;
       if (ai < am.count) { if (q < 0.6) { const w = Math.sin(q * 62) * Math.exp(-q * 7) * 0.09; am.setMatrixAt(ai++, m.copy(s.m).multiply(this._tip || (this._tip = new THREE.Matrix4().makeTranslation(0, 0, 0.3))).multiply((this._wob || (this._wob = new THREE.Matrix4())).makeRotationX(w)).multiply(this._untip || (this._untip = new THREE.Matrix4().makeTranslation(0, 0, -0.3)))); } else am.setMatrixAt(ai++, s.m); }

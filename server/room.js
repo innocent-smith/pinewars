@@ -6,15 +6,23 @@ import { SIM_DT } from '../shared/sim.js';
 import { MODES } from '../shared/maps.js';
 
 const BOT_NAMES = ['Bramble', 'Thistle', 'Moss', 'Rowan', 'Hazel', 'Burdock', 'Sorrel', 'Juniper', 'Fern', 'Alder', 'Clover', 'Nettle',
-  'Briar', 'Teasel', 'Pip', 'Wren', 'Acorn', 'Tansy', 'Yarrow', 'Bracken', 'Hawthorn', 'Sloe', 'Pebble', 'Larch'];
+  'Briar', 'Teasel', 'Pip', 'Wren', 'Acorn', 'Tansy', 'Yarrow', 'Bracken', 'Hawthorn', 'Sloe', 'Pebble', 'Larch',
+  'Sedge', 'Gorse', 'Heather', 'Willow', 'Aspen', 'Burr', 'Catkin', 'Mallow', 'Lichen', 'Rush', 'Ivy', 'Hemlock'];
 
-// Build everything a first match builds (the map's routes, warm code), so the first one doesn't stall.
+// Creatures a side the host can choose, and the one a new room (and Quick play) starts with.
+export const SIZES = [2, 4, 6, 8, 12, 16];
+export const SIZE = 16;
+
+// Build everything a first match builds (each map's routes, warm code), so the first one of each kind doesn't stall.
 export function warm() {
-  const r = new Room('WARM', () => {});
-  r.settings.size = 6;
-  const c = { id: 0, name: 'warm', species: 'fox', send() {}, sendRaw() {} };
-  r.join(c); r.start(c); r.stop();
-  for (let i = 0; i < 600; i++) { r.game.step(); if (i % 2) r.sendSnapshot(); }
+  for (const mode of MODES) {
+    const r = new Room('WARM', () => {});
+    r.settings.size = 6; r.settings.mode = mode;
+    const c = { id: 0, name: 'warm', species: 'fox', send() {}, sendRaw() {} };
+    r.join(c); r.start(c); r.stop();
+    for (let i = 0; i < 600; i++) { r.game.step(); if (i % 2) r.sendSnapshot(); }
+    r.close();
+  }
 }
 
 export class Room {
@@ -24,7 +32,7 @@ export class Room {
     this.clients = new Map();
     this.bots = new Map(); // id -> { id, name, team, species }
     this.host = null;
-    this.settings = { size: 6, bots: true, mode: 'siege' };
+    this.settings = { size: SIZE, bots: true, mode: 'siege' };
     this.state = 'lobby';
     this.game = null;
     this.timer = null;
@@ -125,7 +133,7 @@ export class Room {
 
   setSettings(c, s) {
     if (c.id !== this.host) return;
-    if ([2, 4, 6, 8].includes(s.size)) this.settings.size = s.size;
+    if (SIZES.includes(s.size)) this.settings.size = s.size;
     if (typeof s.bots === 'boolean') this.settings.bots = s.bots;
     // (The kind of battle can only change between battles.)
     if (MODES.includes(s.mode) && !this.game) this.settings.mode = s.mode;
@@ -192,7 +200,7 @@ export class Room {
 
   onMatchOver(winner) {
     const g = this.game;
-    this.lastResult = { winner, mode: g.mode, results: g.results.map((r) => (r === false || r == null ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(Math.min(100, (b / 20) * 100))), board: g.scoreboard(), roster: this.roster(),
+    this.lastResult = { winner, mode: g.mode, results: g.results.map((r) => (r === false || r == null ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(b * 10) / 10), posts: g.cq ? undefined : g.taken, postsOf: g.cq ? undefined : g.posts.length, board: g.scoreboard(), roster: this.roster(),
       held: g.cq ? g.flags.map((f) => f.own) : undefined, tickets0: g.cq ? g.ticketsStart : undefined, hist: g.cq ? (g.cqHist || []).slice(-200) : undefined };
     this.broadcast({ t: 'over', ...this.lastResult });
     this.stop();

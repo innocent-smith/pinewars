@@ -6,7 +6,7 @@ import { join, normalize, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { Room, warm } from './room.js';
+import { Room, warm, SIZES, SIZE } from './room.js';
 import { loadDirect, directReady, closeDirect, sawWhoami, isHome, answer } from './direct.js';
 
 const PORT = +(process.env.PORT || 3008);
@@ -140,7 +140,7 @@ function onText(ws, data) {
           const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
           const room = rooms.get(code);
           if (!room) { tell({ t: 'err', code: 'noroom', msg: `There's no room with the code ${code || '(blank)'}. Check the code, or start your own.` }); return; }
-          if (room.clients.size >= 16) { tell({ t: 'err', code: 'full', msg: 'That room is full.' }); return; }
+          if (room.clients.size >= 2 * Math.max(...SIZES)) { tell({ t: 'err', code: 'full', msg: 'That room is full.' }); return; }
           room.join(c);
         } else {
           // Full up: a room being held open for nobody makes way.
@@ -148,7 +148,7 @@ function onText(ws, data) {
           if (rooms.size >= MAX_ROOMS) { tell({ t: 'err', code: 'busy', msg: 'The server is full right now. Try again in a few minutes.' }); return; }
           const room = new Room(makeCode(), (rm) => rooms.delete(rm.code));
           rooms.set(room.code, room);
-          if (m.mode === 'quick') { room.settings.size = 6; room.settings.bots = true; room.settings.mode = m.battle === 'conquest' ? 'conquest' : 'siege'; }
+          if (m.mode === 'quick') { room.settings.size = SIZE; room.settings.bots = true; room.settings.mode = m.battle === 'conquest' ? 'conquest' : 'siege'; }
           room.join(c, m.mode === 'quick' ? m.team : undefined);
           if (m.mode === 'quick') room.start(c);
         }
@@ -213,6 +213,8 @@ function onText(ws, data) {
           if (P && Number.isFinite(m.hurt)) { const F = [...r.game.players.values()].find((q) => q.team !== P.team && q.alive); r.game.damage(P, F || null, m.hurt, m.cause || 'wolf', { facing: m.facing, from: [P.st.x, P.st.z - 2] }); }
           if (m.away) for (const Q of r.game.players.values()) if (Q.bot && (m.away !== 'foes' || Q.team !== P.team)) { Q.st.x = 60; Q.st.z = -60; Q.bot.think = () => ({ mx: 0, mz: 0, yaw: 0, pitch: 0, b: 0 }); }
           if (m.live) r.game.phaseT = 0;
+          if (Number.isFinite(m.clock)) r.game.phaseT = m.clock;
+          if (Number.isFinite(m.ramAt) && r.game.ram) r.game.ram.s = Math.max(0, Math.min(r.game.map.ram.length, m.ramAt));
           if (Array.isArray(m.tickets) && r.game.cq) r.game.tickets = m.tickets.slice(0, 2).map((v) => Math.max(0, Number(v) || 0));
           if (Number.isFinite(m.downT)) for (const Q of r.game.players.values()) if (Q.alive && Q.st.down) Q.downT = m.downT;
           if (Number.isInteger(m.piece)) { const pc = r.game.world.pieces[m.piece]; if (pc) r.game.damagePiece(m.piece, Number.isFinite(m.frac) ? pc.hp * m.frac : 1e6, null, m.hx ?? pc.x, pc.y + pc.sy / 2, m.hz ?? pc.z); }

@@ -2,10 +2,12 @@
 
 A multiplayer browser battle game with woodland creatures, drawn in a hand-inked toon style.
 Two warbands, Russet and Bluebell, fight it out in one of two kinds of battle (Quick battle and the
-lobby let you choose). Bots fill any empty places.
+lobby let you choose). Battles are 16 a side unless the host picks fewer (2 to 16); bots fill any empty places.
 
 - **Siege of Pinehold**: the sides take turns attacking and defending a palisade fort on a hill.
-  Attackers break in and take the banner; defenders hold out until the clock runs down; then swap.
+  Attackers first take two outposts in the field (the Lodge and the Well), then break in and take the banner,
+  each by outnumbering the defenders in its ring; defenders hold out until the clock runs down; then swap.
+  See [docs/siege-stages.md](docs/siege-stages.md).
 - **Conquest at Brackenford**: a river valley with five banners (a mill and a cave on each bank, and a
   ruined shrine on an isle mid-river). Stand in a banner's ring to take it. Each side has tickets: every
   creature knocked out costs one, and a side holding fewer banners loses more as the clock runs. The
