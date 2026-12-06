@@ -848,6 +848,30 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
 
+  // ---------------- the shrine floor ----------------
+  // Worn flagstones in rings round the isle's banner, many gone, the grass between.
+  {
+    const f = map.flags.find((q) => q.id === 'C');
+    if (f) {
+      const stones = [], RF = rng(57);
+      for (let ring = 0; ring < 4; ring++) {
+        const rad = 1.0 + ring * 0.95, n = Math.round((rad * Math.PI * 2) / 0.95);
+        for (let k = 0; k < n; k++) {
+          if (RF() < 0.3 + ring * 0.08) continue;
+          const a = (k / n) * Math.PI * 2 + ring * 0.4 + (RF() - 0.5) * 0.08, x = f.x + Math.cos(a) * rad, z = f.z + Math.sin(a) * rad;
+          if (groundHeight(x, z) < L + 0.1) continue;
+          stones.push([x, groundHeight(x, z) + 0.015, z, a, 0.42 + RF() * 0.1, RF()]);
+        }
+      }
+      const g = new THREE.BoxGeometry(0.85, 0.06, 0.8);
+      const im = outlinedInstanced(faceTint(g, (x, y, z, nx, ny) => (ny > 0.5 ? '#b3aa94' : '#8f8877')), worldMat, stones.length, 0.0025);
+      const cc = new THREE.Color();
+      stones.forEach(([x, y, z, a, sc, k], i) => { im.mesh.setMatrixAt(i, trs(x, y, z, 0, -a, 0, sc / 0.42, 1, sc / 0.42 * 0.9)); im.mesh.setColorAt(i, cc.set(k < 0.3 ? '#9fa47a' : k < 0.6 ? '#c9c2ad' : '#b9b19c')); });
+      im.mesh.instanceMatrix.needsUpdate = true; if (im.mesh.instanceColor) im.mesh.instanceColor.needsUpdate = true;
+      scene.add(im.mesh, im.line);
+    }
+  }
+
   // ---------------- the mill boats ----------------
   // A little rowing boat moored a stone's throw from each mill, out in the deep, tied to a post on the bank.
   {
