@@ -104,6 +104,8 @@ function noise(dest, t, dur, f0, f1, q = 1, type = 'bandpass', vol = 1, attack =
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + (attack ?? Math.min(0.02, dur / 4))); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   src.connect(f); f.connect(g); g.connect(dest);
+  // (The noise is 2 s long: anything longer, like thunder, loops it rather than running out partway.)
+  if (dur > 1.9) src.loop = true;
   src.start(t, Math.random() * 1.5); src.stop(t + dur + 0.05);
 }
 

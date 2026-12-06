@@ -144,11 +144,13 @@ export function buildConquest(r, scene, map, worldMat) {
           vec3 V = normalize(cameraPosition - vW);
           float fres = pow(1.0 - max(V.y, 0.0), 4.0);
           col = mix(col, uSky, fres * 0.5);
+${fine ? `
           // Cat's-paws: patches of wind-ruffled water drifting across, darker and finely rippled, more in a gust.
+          // (Not on Fast, where every pixel of water counts.)
           vec2 wp = q * 0.11 + uWindT * vec2(0.9, 0.5) * 0.35;
           float paw = smoothstep(0.58, 0.78, vn(wp) * 0.7 + vn(wp * 2.7 + 3.0) * 0.3) * (0.35 + 0.65 * uGust) * deepK;
-          float fine = vn(q * 6.0 + uWindT * 2.0);
-          col = mix(col, col * 0.82 + uSky * 0.08, paw * (0.45 + 0.25 * fine));
+          float ripl = vn(q * 6.0 + uWindT * 2.0);
+          col = mix(col, col * 0.82 + uSky * 0.08, paw * (0.45 + 0.25 * ripl));` : ''}
           // Sunlight glittering on the ripples, toward the sun.
           vec3 Rf = reflect(-V, vec3(0.0, 1.0, 0.0));
           float toSun = max(dot(Rf, normalize(uSun)), 0.0);
@@ -643,7 +645,8 @@ export function buildConquest(r, scene, map, worldMat) {
       x.fillStyle = g; x.fillRect(0, 0, 64, 64);
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
       const geo = mergeGeometries(pools.map(([px, pz]) => new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI / 2).translate(px, groundHeight(px, pz) + 0.03, pz)));
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.32, fog: true, polygonOffset: true, polygonOffsetFactor: -2 }));
+      // (No fog: on light that's added, fog only tints it toward the fog's colour, grey discs in the mist.)
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.32, fog: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       scene.add(m);
     }
   }
@@ -901,7 +904,8 @@ export function buildConquest(r, scene, map, worldMat) {
       const yaw = Math.atan2(-(R.zAt(x + 1, v) - z), 1);
       gr.position.set(x, L - 0.12, z); gr.rotation.y = yaw; scene.add(gr);
       // The post on the bank, and the rope from it to the bow (sagging a little).
-      const px = x + 1.0 * -Math.sign(m.x), pz = R.zAt(px, sd * (R.halfW(px) + 1.1)), py = groundHeight(px, pz);
+      // (Both boats lie bow upstream, so the post is by the bow at both mills.)
+      const px = x + 1.0, pz = R.zAt(px, sd * (R.halfW(px) + 1.1)), py = groundHeight(px, pz);
       scene.add(outlined(painted(new THREE.CylinderGeometry(0.07, 0.09, 1.1, 6), MAT.woodDark, trs(px, py + 0.45, pz)).toNonIndexed(), worldMat, 0.002));
       const bow = new THREE.Vector3(1.25, 0.32, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(gr.position);
       const top = new THREE.Vector3(px, py + 0.85, pz), mid = top.clone().lerp(bow, 0.5); mid.y -= 0.3;
@@ -1261,7 +1265,7 @@ export function buildConquest(r, scene, map, worldMat) {
       im.mesh.frustumCulled = im.line.frustumCulled = false;
       const cc = new THREE.Color();
       out.hens = [];
-      yards.forEach((f, yi) => { for (let k = 0; k < 4; k++) { const i = yi * 4 + k, a = Math.random() * 6.28, d = 1.5 + Math.random() * 3; im.mesh.setColorAt(i, cc.set(['#fbf4e6', '#c98a4a', '#fbf4e6', '#8a5a36'][k])); out.hens.push({ cx: f.x, cz: f.z, x: f.x + Math.cos(a) * d, z: f.z + Math.sin(a) * d, yaw: a, tx: 0, tz: 0, t: Math.random() * 3, peck: 0, run: 0 }); } });
+      yards.forEach((f, yi) => { for (let k = 0; k < 4; k++) { const i = yi * 4 + k, a = Math.random() * 6.28, d = 1.5 + Math.random() * 3; im.mesh.setColorAt(i, cc.set(['#fbf4e6', '#c98a4a', '#fbf4e6', '#8a5a36'][k])); const hx = f.x + Math.cos(a) * d, hz = f.z + Math.sin(a) * d; out.hens.push({ cx: f.x, cz: f.z, x: hx, z: hz, yaw: a, tx: hx, tz: hz, t: Math.random() * 3, peck: 0, run: 0 }); } });
       if (im.mesh.instanceColor) im.mesh.instanceColor.needsUpdate = true;
       scene.add(im.mesh, im.line); out.henIM = im.mesh;
     }
@@ -1276,6 +1280,7 @@ export function buildConquest(r, scene, map, worldMat) {
   }
   const LM = new THREE.Matrix4(), LQ = new THREE.Quaternion(), LV = new THREE.Vector3(), LS = new THREE.Vector3(), LE = new THREE.Euler();
   const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+  const HM = new THREE.Matrix4(), HV = new THREE.Vector3(), HQ = new THREE.Quaternion(), HE = new THREE.Euler(), HS = new THREE.Vector3(1, 1, 1);
   const riverLife = (dt, t) => {
     const c = r.camera.position, flow = map.water.flow || -1;
     // Leaves: ride the current near you; any that drift too far start again upstream.
@@ -1533,7 +1538,9 @@ export function buildConquest(r, scene, map, worldMat) {
         if (d > 0.05) { const st = Math.min(d, sp * dt); h.x += (dx / d) * st; h.z += (dz / d) * st; let dy = Math.atan2(dx, dz) - h.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); h.yaw += dy * Math.min(1, dt * 10); }
         const moving = d > 0.05, hop = h.run > 0 ? Math.abs(Math.sin(t * 16 + i)) * 0.12 : moving ? Math.abs(Math.sin(t * 12 + i)) * 0.03 : 0;
         const pk = h.peck > 0 ? Math.max(0, Math.sin(t * 9 + i)) * 0.6 : 0;
-        out.henIM.setMatrixAt(i, trs(h.x, groundHeight(h.x, h.z) + hop, h.z, pk, h.yaw, 0));
+        // (Turned first, then tipped forward about its own side-to-side line: Euler order YXZ.)
+        HM.compose(HV.set(h.x, groundHeight(h.x, h.z) + hop, h.z), HQ.setFromEuler(HE.set(pk, h.yaw, 0, 'YXZ')), HS);
+        out.henIM.setMatrixAt(i, HM);
       });
       out.henIM.instanceMatrix.needsUpdate = true;
     }
