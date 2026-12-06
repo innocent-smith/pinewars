@@ -29,7 +29,11 @@ if (existsSync(SND + 'sounds.json')) {
   writeFileSync(root + 'dist/sounds.bin', pack);
   writeFileSync(root + 'dist/sounds.json', JSON.stringify(index));
 } else for (const f of ['sounds.bin', 'sounds.json']) rmSync(root + 'dist/' + f, { force: true });
-const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(css).update(pack).digest('hex').slice(0, 10);
+// The title theme (client/music/theme.mp3), fetched on its own so the game never waits for it.
+const THEME = root + 'client/music/theme.mp3';
+const theme = existsSync(THEME) ? readFileSync(THEME) : Buffer.alloc(0);
+if (theme.length) writeFileSync(root + 'dist/theme.mp3', theme); else rmSync(root + 'dist/theme.mp3', { force: true });
+const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(css).update(pack).update(theme).digest('hex').slice(0, 10);
 const html = readFileSync(root + 'client/index.html', 'utf8')
   .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pw-build" content="${id}">`)
   .replace('href="/style.css"', `href="/style.css?v=${id}"`)

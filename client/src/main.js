@@ -8,7 +8,7 @@ import { ClientGame } from './game.js';
 import { Merge } from './lines.js';
 import { renderPortraits } from './portraits.js';
 import { TitleCast, TITLE_TOD } from './titlecast.js';
-import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
+import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
 import { paperCanvas } from './art/paint2d.js';
 import { useRecorded } from './sound-files.js';
 import { SPECIES, SPECIES_IDS } from '../../shared/species.js';
@@ -39,6 +39,7 @@ Reflect.deleteProperty(settings, 'sens');
 for (const k of ['sensMouse', 'sensPad', 'sensTouch', 'invertY', 'assist']) input.settings[k] = settings[k];
 setVolume(settings.vol);
 setMusicVolume(settings.music);
+loadTheme(); // the title theme, fetched now so it's there by the first click
 // Up to two sockets (see lines.js). Moves go down both, and the server uses the first copy; anything else
 // goes down one.
 const net = {
@@ -296,7 +297,10 @@ function beginInit(m) {
     paused = false; ui.overlay('pause', false);
     input.enabled = true;
     if (coarse) goFullscreen(); else input.lock();
-    stopMusic(); startAmbience();
+    // The menu music plays on while everyone musters, under the woods, and fades as the horn starts the battle (game.js,
+    // 'phase'); joining a battle already under way, it stops now.
+    if (m.phase !== 'prep') stopMusic();
+    startAmbience();
   }
   switchMap(m.map || 'pinehold');
   game.init(m);

@@ -5,7 +5,7 @@ import { World } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
 import { SPECIES, SPECIES_IDS, EYE_H, DOWN, swingDef } from '../../shared/species.js';
-import { play, setListener, voice, setMuffle, setOccluder, setRush } from './audio.js';
+import { play, setListener, voice, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
 import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
@@ -544,7 +544,7 @@ export class ClientGame {
       case 'dj': { const pos = this.posOf(e[1]); if (pos) { fx.puff(pos[0], pos[1] - 1, pos[2], { size: 0.35, grow: 1, life: 0.4, vy: -0.5 }); play('boing', pos, 0.7); } break; }
       case 'phase': if (e[1] === 'live') {
         if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t;
-        play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
+        stopMusic(); play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
         if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1]; this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
       } break;
@@ -1099,7 +1099,7 @@ export class ClientGame {
         const nowT = performance.now();
         if (this.cqLead !== undefined && lead !== this.cqLead && lead !== 0 && nowT > (this.leadToldAt || 0)) {
           this.leadToldAt = nowT + 20000;
-          if (lead > 0) { this.hud.toast('We hold more banners: their tickets are draining', 2800); play('horn', null, 0.3); }
+          if (lead > 0) { this.hud.toast('We hold more banners: their tickets are draining', 2800); play('ready', null, 0.5); }
           else { this.hud.toast('They hold more banners: our tickets are draining!', 2800); play('alarm', null, 0.3); }
         }
         this.cqLead = lead;
