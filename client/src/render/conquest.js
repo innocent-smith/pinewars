@@ -836,6 +836,45 @@ export function buildConquest(r, scene, map, worldMat) {
     }
   }
 
+  // ---------------- the mill boats ----------------
+  // A little rowing boat moored a stone's throw from each mill, out in the deep, tied to a post on the bank.
+  {
+    const hull = () => {
+      // A box pinched to a point at the bow and rounded off at the stern, its sides flared out from a narrow keel.
+      const g = new THREE.BoxGeometry(2.6, 0.45, 1.0, 10, 2, 4), pp = g.getAttribute('position');
+      for (let i = 0; i < pp.count; i++) {
+        const x = pp.getX(i), y = pp.getY(i), z = pp.getZ(i), u = (x + 1.3) / 2.6, up = (y + 0.225) / 0.45;
+        const beam = Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5 + 0.35) * (u > 0.7 ? 1 - ((u - 0.7) / 0.3) ** 2 * 0.95 : 1);
+        pp.setXYZ(i, x, y + (u > 0.75 ? (u - 0.75) * 0.5 : 0), z * beam * (0.55 + 0.45 * up));
+      }
+      g.computeVertexNormals();
+      return g;
+    };
+    out.boats = [];
+    for (const m of map.mills) {
+      const sd = Math.sign(R.riverV(m.x, m.z)) || 1, x = m.x + 7 * -Math.sign(m.x), v = sd * (R.halfW(x) - 1.0), z = R.zAt(x, v);
+      const parts = [
+        painted(hull(), '#8a5a36'),
+        painted(new THREE.BoxGeometry(2.4, 0.06, 0.95), '#6d4a2c', trs(0, 0.2, 0, 0, 0, 0, 1, 1, 0.92)),
+        ...[-0.55, 0.35].map((sx) => painted(new THREE.BoxGeometry(0.16, 0.05, 0.86), '#b08a5a', trs(sx, 0.12, 0))),
+        ...[-1, 1].map((sz) => painted(new THREE.CylinderGeometry(0.025, 0.025, 2.1, 5), '#9a7a52', trs(-0.1, 0.17, sz * 0.25, 0, 0, Math.PI / 2 + sz * 0.05))),
+        ...[-1, 1].map((sz) => painted(new THREE.BoxGeometry(0.42, 0.02, 0.1), '#9a7a52', trs(-1.05, 0.17, sz * 0.25))),
+      ];
+      const boat = outlined(mergeGeometries(parts.map((q) => (q.index ? q.toNonIndexed() : q))), worldMat, 0.002);
+      const gr = new THREE.Group(); gr.add(boat);
+      const yaw = Math.atan2(-(R.zAt(x + 1, v) - z), 1);
+      gr.position.set(x, L - 0.12, z); gr.rotation.y = yaw; scene.add(gr);
+      // The post on the bank, and the rope from it to the bow (sagging a little).
+      const px = x + 1.0 * -Math.sign(m.x), pz = R.zAt(px, sd * (R.halfW(px) + 1.1)), py = groundHeight(px, pz);
+      scene.add(outlined(painted(new THREE.CylinderGeometry(0.07, 0.09, 1.1, 6), MAT.woodDark, trs(px, py + 0.45, pz)).toNonIndexed(), worldMat, 0.002));
+      const bow = new THREE.Vector3(1.25, 0.32, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(gr.position);
+      const top = new THREE.Vector3(px, py + 0.85, pz), mid = top.clone().lerp(bow, 0.5); mid.y -= 0.3;
+      const rope = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(top, mid, bow), 10, 0.015, 4), new THREE.MeshBasicMaterial({ color: '#c8b48a', fog: true }));
+      scene.add(rope);
+      out.boats.push({ gr, yaw, ph: Math.random() * 6, y: L - 0.12 });
+    }
+  }
+
   // ---------------- the yard sheds ----------------
   // Each mill yard's lean-to: hay heaped at the back, a spare cart wheel against the wall, a rake and a fork.
   {
@@ -1513,6 +1552,8 @@ export function buildConquest(r, scene, map, worldMat) {
         setTimeout(() => { if (r.weather === 'drizzle') play('thunder', null, (close ? 0.9 : 0.55) * (1 - under * 0.4), close ? 1.2 : 0.9); }, close ? 350 : 1200 + Math.random() * 2000);
       }
     }
+    // The moored boats rock on the current.
+    for (const B of out.boats || []) { B.gr.position.y = B.y + Math.sin(t * 1.3 + B.ph) * 0.025; B.gr.rotation.set(Math.sin(t * 1.1 + B.ph) * 0.04, B.yaw + Math.sin(t * 0.4 + B.ph) * 0.04, Math.sin(t * 0.9 + B.ph * 2) * 0.025, 'YXZ'); }
     // Steam off the camp pots.
     for (const q of out.pots || []) if ((q[3] = (q[3] ?? 0) - dt) <= 0) { q[3] = 0.35 + Math.random() * 0.3; const c = r.camera.position; if (Math.hypot(c.x - q[0], c.z - q[2]) < 40) r.fx.puff(q[0] + (Math.random() - 0.5) * 0.15, q[1], q[2] + (Math.random() - 0.5) * 0.15, { vy: 0.5, vx: 0.15, vz: 0, size: 0.12, grow: 2.2, life: 1.6, drag: 0.5 }); }
     // The white water over the weirs: churning, spray, and its rush when you're near.
