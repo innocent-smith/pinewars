@@ -31,6 +31,7 @@ await p.waitForFunction(() => !document.querySelector('#results').hidden, null, 
 await p.waitForTimeout(3000);
 await shot('results');
 console.log('title', await p.evaluate(() => document.querySelector('#res-title').textContent), '|', await p.evaluate(() => document.querySelector('#res-sub').textContent));
+console.log('fog after', await p.evaluate(() => { const f = window.__pw.renderer.scene.fog; return `${f.near}/${f.far}`; }));
 console.log('map after', await p.evaluate(() => window.__pw.world.map.id), 'screen', await p.evaluate(() => document.body.dataset.screen));
 console.log('errors', [...new Set(errs)].join(' | ') || 'none');
 console.log('server:', log.split('\n').filter((l) => /CRASH|Error/.test(l)).slice(0, 5).join('\n') || 'clean');
