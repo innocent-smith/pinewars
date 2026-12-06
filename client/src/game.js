@@ -638,28 +638,79 @@ export class ClientGame {
     this.r.fx.launchArrow(at, p.x + f[0] * 0.4, p.y + EYE_H + f[1] * 0.4 - 0.05, p.z + f[2] * 0.4, f[0] * v, f[1] * v, f[2] * v);
   }
 
+  // Help for aiming with a stick or a thumb (never the mouse). Two parts, both small:
+  //  - slowdown: the view turns slower while the crosshair is on or near an enemy you can see, easing in as it closes;
+  //  - tracking (controller only): while you're steering or moving, the view follows some of the enemy's drift across
+  //    the screen, so strafing past someone doesn't throw your aim off. It never turns the view on its own.
+  // With a bow the spot it helps around is where the arrow would land: above the enemy for the drop, ahead of them for
+  // the flight. The strength is the "Aim assist" setting (0 off, 1 light, 1.6 strong).
+  aimAssist(inp, dt) {
+    const none = { friction: 1, yaw: 0, pitch: 0 };
+    const mode = this.input.mode, str = this.input.settings.assist ?? 1;
+    const p = this.pred;
+    if (!p || mode === 'kbm' || str <= 0) { this.aimPrev = null; return none; }
+    const cam = this.r.camera, myTeam = this.myTeam(), w = SPECIES[p.species].weapon;
+    const bow = w.kind === 'bow', drawing = bow && p.draw > 0;
+    const range = bow ? 50 : 9;
+    // Arrow speed for the drop: the draw so far, or a full draw if the string isn't back yet.
+    const v = bow ? w.speedMin + (w.speedMax - w.speedMin) * (drawing ? Math.min(1, p.draw / w.draw) : 1) : 0;
+    const cp = Math.cos(this.pitch);
+    const vel = this.aimVel || (this.aimVel = new Map());
+    let best = null;
+    for (const [id, a] of this.r.avatars) {
+      const g = a.group.position;
+      // Smoothed on-screen velocity of each enemy, for leading arrows.
+      let mv = vel.get(id);
+      if (!mv || dt <= 0 || Math.hypot(g.x - mv.x, g.z - mv.z) > 3) { mv = { x: g.x, y: g.y, z: g.z, vx: 0, vz: 0 }; vel.set(id, mv); }
+      else { const k = Math.min(1, dt * 8); mv.vx += ((g.x - mv.x) / dt - mv.vx) * k; mv.vz += ((g.z - mv.z) / dt - mv.vz) * k; mv.x = g.x; mv.y = g.y; mv.z = g.z; }
+      if (a.team === myTeam || !a.group.visible || a.downAt >= 0) continue;
+      let tx = g.x - cam.position.x, ty = g.y + 0.9 - cam.position.y, tz = g.z - cam.position.z;
+      const d = Math.hypot(tx, ty, tz);
+      if (d > range || d < 0.6) continue;
+      if (bow) {
+        const t = Math.hypot(tx, tz) / v;
+        tx += mv.vx * t; tz += mv.vz * t; ty += 4.9 * t * t;
+      }
+      const yawT = Math.atan2(-tx, -tz), pitchT = Math.atan2(ty, Math.hypot(tx, tz));
+      let ey = yawT - this.yaw; ey -= Math.round(ey / (2 * Math.PI)) * 2 * Math.PI;
+      const ex = ey * cp, ep = pitchT - this.pitch, err = Math.hypot(ex, ep);
+      // How wide "on target" is: the body's size at that distance, a bit wider with the string drawn.
+      const cone = Math.max(0.03, Math.atan(0.55 / d)) * (drawing ? 1.5 : 1.15);
+      if (err > cone * 2.2 || (best && err / cone >= best.e)) continue;
+      // Only someone you can actually see.
+      if (this.world.raycast(cam.position.x, cam.position.y, cam.position.z, (g.x - cam.position.x) / d, ty / d, (g.z - cam.position.z) / d, d - 0.6)) continue;
+      best = { id, e: err / cone, yawT, pitchT };
+    }
+    if (!best) { this.aimPrev = null; return none; }
+    // Slowdown: full on the body, easing out to nothing at a little over twice its width.
+    const u = Math.max(0, Math.min(1, (2.2 - best.e) / 1.6)), ease = u * u * (3 - 2 * u);
+    const slow = Math.min(0.75, (mode === 'pad' ? 0.42 : 0.38) * str);
+    let friction = 1 - slow * ease;
+    if (p.down) friction *= 0.8;
+    // Tracking: follow part of the target's drift since last frame, only while you're steering or moving.
+    let yaw = 0, pitch = 0;
+    const prev = this.aimPrev;
+    const steering = Math.abs(inp.dyaw) + Math.abs(inp.dpitch) > 1e-5 || Math.abs(inp.mx) + Math.abs(inp.mz) > 0.1;
+    if (mode === 'pad' && prev && prev.id === best.id && steering) {
+      let dy = best.yawT - prev.yawT; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
+      const dp = best.pitchT - prev.pitchT;
+      if (Math.abs(dy) < 0.15 && Math.abs(dp) < 0.15) {
+        const k = Math.min(0.8, (drawing ? 0.45 : 0.3) * str) * ease;
+        yaw = dy * k; pitch = dp * k;
+      }
+    }
+    this.aimPrev = { id: best.id, yawT: best.yawT, pitchT: best.pitchT };
+    return { friction, yaw, pitch };
+  }
+
   // ---------- per frame ----------
   frame(dt) {
     if (!this.active) return;
     { const n = performance.now(), ms = n - (this.frameAt || n), s = this.stat; this.frameAt = n; s.frames++; if (ms > 50) s.slow++; if (ms > s.worst) s.worst = ms; }
     const inp = this.input.sample(dt);
-    // Controller and touch aim slows a little while the crosshair is on an enemy.
-    let friction = 1;
-    if (this.pred && this.input.mode !== 'kbm') {
-      const cam = this.r.camera, myTeam = this.myTeam();
-      const fx = -Math.sin(this.yaw) * Math.cos(this.pitch), fy = Math.sin(this.pitch), fz = -Math.cos(this.yaw) * Math.cos(this.pitch);
-      for (const a of this.r.avatars.values()) {
-        if (a.team === myTeam || !a.group.visible || a.downAt >= 0) continue;
-        const dx = a.group.position.x - cam.position.x, dy = a.group.position.y + 0.9 - cam.position.y, dz = a.group.position.z - cam.position.z;
-        const d = Math.hypot(dx, dy, dz);
-        if (d > 35 || d < 0.5) continue;
-        const cos = (dx * fx + dy * fy + dz * fz) / d;
-        if (cos > Math.cos(Math.max(0.035, 0.5 / d))) { friction = 0.55; break; }
-      }
-    }
-    if (this.pred && this.pred.down) friction *= 0.8;
-    this.yaw += inp.dyaw * friction;
-    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + inp.dpitch * friction));
+    const aim = this.aimAssist(inp, dt), friction = aim.friction;
+    this.yaw += inp.dyaw * friction + aim.yaw;
+    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + inp.dpitch * friction + aim.pitch));
     // The weapon trails behind quick turns, then catches up.
     const sw = this.vmSway || (this.vmSway = { x: 0, y: 0, vx: 0, vy: 0 });
     sw.x = Math.max(-0.09, Math.min(0.09, sw.x + inp.dyaw * friction * 0.3)); sw.y = Math.max(-0.07, Math.min(0.07, sw.y - inp.dpitch * friction * 0.3));

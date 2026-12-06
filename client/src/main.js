@@ -20,7 +20,7 @@ const store = {
 };
 const coarse = matchMedia('(pointer: coarse)').matches;
 const BUILD = (document.querySelector('meta[name="pw-build"]') || {}).content || 'dev';
-const settings = Object.assign({ sens: 1, invertY: false, fov: 78, vol: 0.7, music: 0.5, motion: 1, quality: coarse ? 'low' : 'high' }, store.get('settings', {}));
+const settings = Object.assign({ sens: 1, invertY: false, assist: 1, fov: 78, vol: 0.7, music: 0.5, motion: 1, quality: coarse ? 'low' : 'high' }, store.get('settings', {}));
 
 // ---------- boot ----------
 $('#paper').style.backgroundImage = `url(${paperCanvas(256, 2).toDataURL()})`;
@@ -32,7 +32,10 @@ catch (e) { $('#loading p').textContent = "This browser can't draw the 3D forest
 renderer.capWide = coarse;
 const ui = new UI();
 const input = new Input(canvas, $('#touch'));
-input.settings.sens = settings.sens; input.settings.invertY = settings.invertY;
+// One look speed became three (mouse, controller, touch): each starts from the old one.
+for (const k of ['sensMouse', 'sensPad', 'sensTouch']) if (settings[k] == null) settings[k] = settings.sens;
+Reflect.deleteProperty(settings, 'sens');
+for (const k of ['sensMouse', 'sensPad', 'sensTouch', 'invertY', 'assist']) input.settings[k] = settings[k];
 setVolume(settings.vol);
 setMusicVolume(settings.music);
 // Up to two sockets (see lines.js). Moves go down both, and the server uses the first copy; anything else
@@ -407,7 +410,8 @@ click('#btn-lost-home', () => { ui.overlay('lost', false); leaveRoom(); });
 
 // ---------- settings ----------
 function openSettings() {
-  $('#s-sens').value = settings.sens; $('#o-sens').textContent = settings.sens.toFixed(2);
+  for (const [id, k] of SENS) { $('#s-' + id).value = settings[k]; $('#o-' + id).textContent = settings[k].toFixed(2); }
+  $$('#seg-assist button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.a === settings.assist)));
   $('#s-invert').checked = settings.invertY;
   $('#s-fov').value = settings.fov; $('#o-fov').textContent = settings.fov + '°';
   $('#s-vol').value = settings.vol; $('#o-vol').textContent = Math.round(settings.vol * 100) + '%';
@@ -417,7 +421,12 @@ function openSettings() {
   ui.overlay('settings', true);
 }
 const saveSettings = () => store.set('settings', settings);
-$('#s-sens').addEventListener('input', (e) => { settings.sens = +e.target.value; input.settings.sens = settings.sens; $('#o-sens').textContent = settings.sens.toFixed(2); saveSettings(); });
+const SENS = [['sens-mouse', 'sensMouse'], ['sens-pad', 'sensPad'], ['sens-touch', 'sensTouch']];
+for (const [id, k] of SENS) $('#s-' + id).addEventListener('input', (e) => { settings[k] = input.settings[k] = +e.target.value; $('#o-' + id).textContent = settings[k].toFixed(2); saveSettings(); });
+$$('#seg-assist button').forEach((b) => b.addEventListener('click', () => {
+  settings.assist = input.settings.assist = +b.dataset.a; saveSettings();
+  $$('#seg-assist button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+}));
 $('#s-invert').addEventListener('change', (e) => { settings.invertY = e.target.checked; input.settings.invertY = settings.invertY; saveSettings(); });
 $('#s-fov').addEventListener('input', (e) => { settings.fov = +e.target.value; game.fovBase = settings.fov; $('#o-fov').textContent = settings.fov + '°'; saveSettings(); });
 $('#s-vol').addEventListener('input', (e) => { settings.vol = +e.target.value; setVolume(settings.vol); $('#o-vol').textContent = Math.round(settings.vol * 100) + '%'; saveSettings(); });
@@ -473,6 +482,13 @@ function padMenus() {
   if (!items.length) return;
   let i = items.indexOf(document.activeElement);
   for (const b of pressed) {
+    // Left and right nudge a slider that has focus (up and down still move between items).
+    const el = document.activeElement;
+    if ((b === 14 || b === 15) && el && el.type === 'range' && items.includes(el)) {
+      if (b === 14) el.stepDown(); else el.stepUp();
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      continue;
+    }
     if (b === 12 || b === 14) { i = i <= 0 ? items.length - 1 : i - 1; items[i].focus(); }
     if (b === 13 || b === 15) { i = (i + 1) % items.length; items[i].focus(); }
     if (b === 0 && i >= 0) items[i].click();
