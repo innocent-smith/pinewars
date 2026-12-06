@@ -55,10 +55,10 @@ const me = await p.evaluate(() => ({ x: window.__pw.game.pred.x, z: window.__pw.
 await dev({ x: me.x + 3.2, z: me.z - 4.6, y: 8 }); await p.waitForTimeout(1500);
 await p.evaluate(() => { const g = window.__pw.game; g.yaw = Math.atan2(3.2, -2.8) - 0.15 + Math.PI * 0; g.pitch = -0.12; });
 await p.waitForTimeout(1200); await p.screenshot({ path: `${S}/bvw-bar-side.png` });
-// Shoot it a few times, then smash it with... a keg isn't ours; just shoot it.
+// Shoot it a few times: it's our own, so it should stay whole.
 for (let i = 0; i < 3; i++) { await p.evaluate(() => { window.__cmd = { attack: true }; }); await p.waitForTimeout(150); await p.evaluate(() => { window.__cmd = {}; }); await p.waitForTimeout(1700); }
 await p.screenshot({ path: `${S}/bvw-bar-shot.png` });
 const hpBar = await p.evaluate(() => window.__pw.game.world.barsUp().map((u) => Math.round(u.hp)));
-console.log('barricade hp after three shots from ~4.5 m:', hpBar);
+console.log('own barricade after three of our own shots (should be whole):', hpBar);
 console.log('errors', errs.join(' | ') || 'none');
 await b.close(); srv.kill('SIGTERM'); setTimeout(() => process.exit(0), 500);
