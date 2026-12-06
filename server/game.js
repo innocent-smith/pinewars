@@ -439,6 +439,17 @@ export class Game {
     if (free < 0) { this.crumble(oldest); free = oldest; }
     this.world.placeBar(free, segs);
     const ids = this.world.barIds(free).filter((id) => this.world.alive[id]);
+    // Anyone it springs up on is shoved clear, out the side of it they were nearer.
+    const fx = -Math.sin(P.st.yaw), fz = -Math.cos(P.st.yaw);
+    const inIt = (q) => ids.some((id) => { const p = this.world.pieces[id]; return q.y < p.y + p.sy && q.y + q.h > p.y && circleRect(q.x, q.z, bodyR(q) + 0.02, p); });
+    for (const Q of this.players.values()) {
+      const q = Q.st;
+      if (!Q.alive || !inIt(q)) continue;
+      const out = (q.x - P.st.x) * fx + (q.z - P.st.z) * fz > BAR.dist ? 1 : -1;
+      for (let k = 0; k < 16 && inIt(q); k++) { q.x += fx * out * 0.1; q.z += fz * out * 0.1; }
+      q.vx = fx * out * 4.5; q.vz = fz * out * 4.5; q.vy = Math.max(q.vy, 2.5); q.onGround = false;
+      q.lungeT = 0; q.dashT = 0;
+    }
     this.nav.barricade(ids);
     this.bars[free] = { owner: P.id, at: this.time };
     this.events.push(['bar', free, P.id, ...segs.map((s) => (s ? [r2(s.x), r2(s.y), r2(s.z), Math.round(s.ry * 1000)] : 0))]);

@@ -340,7 +340,9 @@ export function animateCreature(c, s) {
   const still = speed < 0.3 && s.swingT < 0 && !(s.draw > 0) && !s.blocking && !s.lungeC && !s.nocking && !cheer && !lying;
   const fid = still ? fidgetOffsets(s.fidget, s.fidgetT) : null;
   // Each has a habit of its own: the wolf raps sword on shield, the badger stands the maul on its head and leans, the hare
-  // spins its knives, the fox looks back over a shoulder, the mole sets its goggles straight.
+  // spins its knives, the fox looks back over a shoulder, the mole sets its goggles straight, the beaver looks about and
+  // slaps its tail on the ground, twice.
+  let tailSlap = 0;
   if (still && s.fidget === 'own' && s.fidgetT >= 0 && s.fidgetT < HABIT) {
     const t = s.fidgetT, k = easeInOut(ramp(0, 0.4, t)) * (1 - easeInOut(ramp(HABIT - 0.5, HABIT, t)));
     if (c.sp === 'wolf') {
@@ -351,9 +353,13 @@ export function animateCreature(c, s) {
       const turn = easeInOut(clamp((t - 0.3) / 0.9, 0, 1)) * TAU * 2, spin = (p) => [p[0], p[1].clone().applyAxisAngle(XA, -turn), V(0, -0.2, -1).normalize()];
       r = slerpPose(r, t > 0.28 && t < 1.25 ? spin(FLIP_R) : FLIP_R, k); l = slerpPose(l, t > 0.28 && t < 1.25 ? [FLIP_L[0], FLIP_L[1].clone().applyAxisAngle(XA, -turn), V(0, -0.2, -1).normalize()] : FLIP_L, k); low += 0.02 * Math.max(0, Math.sin(t * 12)) * k;
     } else if (c.sp === 'mole') { l = slerpPose(l, GOGGLE, k); reachL = lerp(reachL, 0.82 + Math.sin(t * 17) * 0.03 * (t > 0.5 && t < 1.4 ? 1 : 0), k); headDown += 0.16 * k; lean += 0.05 * k; face = t > 0.5 && t < 1.5 ? FACE.out : face; }
+    else if (c.sp === 'beaver') {
+      habitYaw = Math.sin(clamp((t - 0.2) / 1.6, 0, 1) * TAU) * 0.6 * k; headUp += 0.08 * k;
+      for (const at of [0.7, 1.15]) { const u = (t - at) / 0.32; if (u > 0 && u < 1) tailSlap += Math.sin(u * Math.PI) * 1.1 * (u < 0.45 ? 1 : -0.6); }
+    }
     else { twist += -0.5 * k; headUp += 0.08 * k; habitYaw = -0.75 * k; }
   }
-  if (fid && fid.arm) r = [r[0].clone().applyAxisAngle(XA, fid.arm), r[1].clone().applyAxisAngle(XA, fid.arm * 1.4)];
+  if (fid && fid.arm) r = [r[0].clone().applyAxisAngle(XA, fid.arm), r[1].clone().applyAxisAngle(XA, fid.arm * 1.4), ...(r[2] ? [r[2]] : [])];
   if (dead) { const k = easeInOut(clamp(s.deadT / 0.4, 0, 1)); r = slerpPose(r, SPRAWL_R, k * 0.8); l = slerpPose(l, SPRAWL_L, k * 0.8); face = FACE.out; if (bow) twist *= 1 - k; }
   // Going down: the knees give, the body folds against the fall, and it all flops once as they land; then the limbs lie
   // where the ground lets them, not stuck up in the air.
@@ -634,7 +640,7 @@ export function animateCreature(c, s) {
     if (pad) wag *= 0.45;
     const sideways = clamp(tl.x * 1.9, -0.9, 0.9), up = clamp(tl.y * -1.2 + (w * k01) * (fox ? 0.1 : 0.32) + (air ? 0.25 : 0) + (s.blocking || s.lungeC ? 0.12 : 0) - (cheer < 0 ? 0.35 : 0) + (busyFight ? 0.1 : 0) - (lying ? 1.5 : 0), -1.5, 0.9)
       // (A beaver's paddle slaps the ground as a barricade goes up, and on a cheer.)
-      + (pad ? -0.2 + (s.abil === 'barricade' && s.abilT >= 0 && s.abilT < 0.5 ? Math.sin(Math.min(1, s.abilT / 0.5) * Math.PI) * 0.9 : 0) : 0);
+      + (pad ? -0.2 + tailSlap + (s.abil === 'barricade' && s.abilT >= 0 && s.abilT < 0.5 ? Math.sin(Math.min(1, s.abilT / 0.5) * Math.PI) * 0.9 : 0) : 0);
     for (let i = 0; i < 4; i++) {
       const b = B['tail' + i], k = 0.2 + i * 0.12;
       b.rotation.set((i === 0 ? up * 0.7 : up * 0.22) + Math.sin(T * 2.1 - i * 0.8) * 0.035 + Math.sin(ph * 2 - i * 0.9) * 0.05 * w, sideways * k * 1.4 + wag * k * 1.3 * Math.cos(i * 0.55) + (i === 0 ? -twist * 0.3 : 0), 0);

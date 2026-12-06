@@ -127,6 +127,16 @@ const build = (w, id = 1, yaw = w.p(id).st.yaw) => { const st = w.p(id).st; st.c
   ok('room the other way', standing(w).length === 1, standing(w).length);
 }
 {
+  // Put up on top of someone: they're shoved out the far side (or the near side, nearer the beaver).
+  for (const [d, side] of [[BAR.dist + 0.15, 1], [BAR.dist - 0.25, -1]]) {
+    const w = mk([[0, 'beaver'], [1, 'wolf']]);
+    put(w.p(1), X, Z); put(w.p(2), X + 0.3, Z - d, Math.PI);
+    build(w); w.step({}, 10);
+    const q = w.p(2).st, along = Z - q.z;
+    ok(`shoved clear (${side > 0 ? 'far' : 'near'} side)`, standing(w)[0]?.segs.filter(Boolean).length === BAR.segs && (side > 0 ? along > BAR.dist + 0.3 : along < BAR.dist - 0.3), [along, standing(w)[0]?.segs.filter(Boolean).length]);
+  }
+}
+{
   // A keg takes it as one blow, not one per section.
   const w = mk([[0, 'beaver'], [1, 'mole']]);
   put(w.p(1), X, Z); put(w.p(2), X + 40, Z);

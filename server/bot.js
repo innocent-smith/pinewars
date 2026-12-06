@@ -651,7 +651,8 @@ export class Bot {
   // faces out through it and puts a barricade across. Not with a foe right on it, and not where a barricade stands already.
   plug(V, cmd, dt) {
     const g = this.game, P = this.P, st = P.st, w = g.world, F = g.map.fort;
-    if (g.cq || !F || st.uses <= 0 || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 6)) { this.plugAt = null; return false; }
+    // (Not while the banner's under threat or a foe's about: then it fights, the way a mender would.)
+    if (g.cq || !F || st.uses <= 0 || g.phase !== 'live' || g.contested || g.progress > 1 || this.foeInside(16) || (V && Math.hypot(V.st.x - st.x, V.st.z - st.z) < 9)) { this.plugAt = null; return false; }
     if (!this.plugAt || (this.plugT -= dt) <= 0) {
       this.plugT = rnd(0.8, 1.4); this.plugAt = null;
       let best = null, bd = 14;

@@ -91,7 +91,7 @@ input[type=range] { width: 100%; accent-color: var(--russet); }
 .right h2 { margin-bottom: 12px; }
 .species-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .sp-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: var(--paper-2); border: 2.5px solid var(--ink); border-radius: var(--wobble-2); padding: 8px; text-align: left; box-shadow: 2px 3px 0 rgba(42,29,21,.35); min-width: 0; }
-.sp-card img { width: 100%; aspect-ratio: 1; object-fit: contain; background: radial-gradient(circle at 50% 60%, #fbf4e2, #e6d2a6); border-radius: 8px; }
+.sp-card img { width: 100%; aspect-ratio: 1; max-height: 118px; object-fit: contain; background: radial-gradient(circle at 50% 60%, #fbf4e2, #e6d2a6); border-radius: 8px; }
 .sp-card b { font-family: var(--display); font-size: 22px; line-height: 1; }
 .sp-card .role { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); }
 .sp-card .blurb { font-size: 13px; line-height: 1.3; }

@@ -415,7 +415,10 @@ export class Viewmodel {
       if (u > 1) { this.idleFrom = t; this.idleNext = 8 + ((t * 13) % 7); }
       else if (u > 0) {
         const e = easeInOut(u), env = Math.sin(u * Math.PI), V0 = r[1].clone().normalize();
-        if (c.sp === 'badger' || c.sp === 'mole') { // hefted, and let settle
+        if (c.xb) { // turned on its side for a look along it, and back
+          const q = Math.sin(u * Math.PI) * 0.55;
+          r = [r[0].clone().add(V(-0.015 * env, 0.03 * env, 0.02 * env)), r[1], r[2], (r[3] || UP).clone().applyAxisAngle(r[1].clone().normalize(), q)];
+        } else if (c.sp === 'badger' || c.sp === 'mole') { // hefted, and let settle
           r = [r[0].clone().add(V(0, 0.06 * Math.sin(u * Math.PI * 2) * env, 0.02 * env)), V0.applyAxisAngle(FWD, 0.35 * Math.sin(u * Math.PI * 2) * env), r[2]];
         } else { // twirled once round
           const q = -e * Math.PI * 2;

@@ -44,6 +44,7 @@ LIST.forEach((sp, row) => {
   if (pose === 'windA') { st.swingT = 0.12; if (sp === 'fox') st.draw = 0.4; }
   if (pose === 'walk') st.phase = 1.2;
   if (pose === 'fire') st.relT = 0.04;
+  if (/^habit/.test(pose)) { st.fidget = 'own'; st.fidgetT = +pose.slice(5) / 100; }
   if (pose === 'guard') st.blocking = true;
   if (pose === 'throw') { st.abil = { wolf: 'howl', mole: 'keg', fox: 'smoke', hare: 'dash', badger: 'charge', beaver: 'barricade' }[sp]; st.abilT = sp === 'wolf' ? 0.5 : sp === 'mole' ? 0.2 : 0.2; }
   if (pose === 'hurt') st.hurtT = 0.05;
