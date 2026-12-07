@@ -24,7 +24,7 @@ export function renderPortraits(team = 0, size = 192) {
     scene.add(c.root);
     const h = c.height;
     // Head and shoulders, a little from the side, with the ears in.
-    const back = { wolf: 0.1, badger: 0.1, hare: 0.62, fox: 0.05, mole: -0.25, beaver: -0.1 }[sp], up = { wolf: 0.69, badger: 0.74, hare: 0.71, fox: 0.7, mole: 0.74, beaver: 0.73 }[sp];
+    const back = { wolf: 0.22, badger: 0.4, hare: 0.66, fox: 0.24, mole: 0.2, beaver: 0.28 }[sp], up = { wolf: 0.69, badger: 0.74, hare: 0.71, fox: 0.7, mole: 0.74, beaver: 0.73 }[sp];
     cam.position.set(0.15, h * up + 0.05, 1.95 + back);
     cam.lookAt(0, h * up, 0);
     r.render(scene, cam);

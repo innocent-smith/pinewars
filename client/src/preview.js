@@ -94,7 +94,7 @@ export class Preview {
     animateCreature(this.c, { t: this.t, phase: this.phase, speed: this.v, vf: this.v, vs: 0, vy: 0, wx: Math.sin(this.yaw) * this.z, wz: Math.cos(this.yaw) * this.z, wy: s.y || 0, swingT: -1, swingN: 0, windup: 0.2, recover: 0.4, draw: 0, relT: -1, downT: -1, upT: 9, deadT: -1, pitch: 0, landT: 9, hurtT: 9, ...s });
     this.c.root.position.y += s.y || 0;
     this.blob.material.opacity = 1 - Math.min(0.7, (s.y || 0) * 0.8);
-    const H = this.c.height, tall = this.sp === 'hare' ? 1.78 : Math.max(1.3, H * 0.92 + 0.1);
+    const H = this.c.height, tall = this.sp === 'hare' ? 1.78 : Math.max(1.45, H * 0.92 + 0.1);
     const d = (tall * 0.56) / Math.tan((this.cam.fov * Math.PI) / 360) * Math.max(1, 0.92 / this.cam.aspect);
     this.cam.position.set(0, tall * 0.66, d); this.cam.lookAt(0, tall * 0.48, 0);
     this.r.render(this.scene, this.cam);
