@@ -48,7 +48,10 @@ export class Bot {
     this.wall = null; this.wallT = 0; this.climbT = 0;
     this.known.clear(); this.alarm = null; this.seeing = false; this.tend = 0; this.watchAt = null;
     // Now and then a bot changes species between lives.
-    if (Math.random() < 0.25) P.want = pickSpecies(this.game.isAttacker(P));
+    if (Math.random() < 0.25) {
+      const others = [...g.players.values()].filter((Q) => Q !== P && Q.team === P.team).map((Q) => Q.want || Q.st.species);
+      P.want = pickSpecies(g.isAttacker(P), others);
+    }
   }
 
   think(dt) {
@@ -60,7 +63,8 @@ export class Bot {
 
     if ((this.errT -= dt) <= 0) {
       this.errT = rnd(0.4, 0.8);
-      const k = sp.weapon.kind === 'bow' ? 0.035 : 0.07;
+      // (A bow's is wider than it was: a bot's arrows were landing six times in ten, far surer than a person's.)
+      const k = sp.weapon.kind === 'bow' ? 0.055 : 0.07;
       this.err = rnd(-k, k); this.errP = rnd(-k, k) * 0.6;
     }
     if ((this.strafeT -= dt) <= 0) { this.strafeT = rnd(0.6, 1.6); this.strafe = Math.random() < 0.5 ? -1 : 1; }
@@ -962,8 +966,13 @@ function ramCrew(g) {
   return crew;
 }
 
-export function pickSpecies(attacking) {
-  const pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf', 'beaver'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole', 'beaver'];
+// What a bot plays next. Never past a side's share of archers (one in eight, at least one): a wall lined with foxes,
+// each a surer shot than a person, made attacking a misery once battles were 16 a side. others: the creatures already
+// on that side (players' too); size: how many the side will have.
+export const FOX_SHARE = 1 / 8;
+export function pickSpecies(attacking, others = [], size = others.length + 1) {
+  let pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf', 'beaver'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole', 'beaver'];
+  if (others.filter((s) => s === 'fox').length >= Math.max(1, Math.round(size * FOX_SHARE))) pool = pool.filter((s) => s !== 'fox');
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
