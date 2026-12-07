@@ -81,8 +81,8 @@ Controllers and phone touch controls work too.
 A setting for one player (its switch is on the choosing screen, in the lobby and in Settings; it's kept on that
 device) that makes the game playable by a small child with one stick, like the easy steering in a kart game:
 
-- **Push the stick to go.** Up runs ahead, a lean curves that way, hard to the side turns on the spot, and a pull right
-  back turns you round to run the other way. Let go and you stop. Either stick on a controller, a thumb anywhere on a
+- **Push the stick to go.** Up runs ahead, a lean curves that way, hard to the side turns on the spot, and pulling back
+  walks backwards. Let go and you stop. Either stick on a controller, a thumb anywhere on a
   phone, or the arrow keys.
 - **The way is followed for you** while the stick is up: to the outpost, banner or fort being fought over, by its
   bridges, round trees and walls, over little ledges with a hop, and never off the edge of a bridge. Golden paw prints
