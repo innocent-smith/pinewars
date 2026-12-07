@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Puts whatever GitHub's `live` branch points at live, by itself, so either of us can ship without waiting for the
-# other (tools/ship.sh moves `live`). Runs in CT 105 every two minutes (pinewars-deploy.timer). Each run:
-#   1. asks GitHub where `live` is; nothing to do if that's already up, or already failed;
+# Puts GitHub's `main` live by itself: merging into main (or pushing to it) IS the go-ahead to ship (Jake, 2026-12-07).
+# Runs in CT 105 every two minutes (pinewars-deploy.timer). Each run:
+#   1. asks GitHub where `main` is; nothing to do if that's already up, or already failed;
 #   2. waits for GitHub's tests on that commit, and never deploys one they failed on;
 #   3. builds it in a throwaway node container, ready to go, even while people are playing;
 #   4. swaps it in only once nobody is playing (a deploy restarts the server), the way deploy.sh does: keeps the
 #      old copy, checks health and that the page served is the new one, and puts the old copy back if not.
+# If main moves again before a commit goes out, the newer one goes instead (it holds the older one's work too).
 # It notes what it does in /docker/pinewars/auto-deploy.log. Install or update it with deploy/install-auto-deploy.sh.
 # It never updates itself: a change to this file reaches the server only when that's run again.
 set -euo pipefail
 
 REPO=${REPO:-https://github.com/innocent-smith/pinewars.git}
 API=${API:-https://api.github.com/repos/innocent-smith/pinewars}
-BRANCH=${BRANCH:-live}
+BRANCH=${BRANCH:-main}
 BASE=${BASE:-/docker/pinewars}
 PORT=${PORT:-3008}
 NODE_IMAGE=${NODE_IMAGE:-node:24-bookworm-slim}
@@ -27,15 +28,15 @@ log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 # Waiting is said once per commit, not every two minutes.
 once() { [ "$(cat "$STATE/said" 2>/dev/null)" = "$1" ] && return 0; echo "$1" > "$STATE/said"; shift; log "$@"; }
 
-# 1. Where `live` is, and whether there's anything to do.
+# 1. Where the branch is, and whether there's anything to do.
 live=$(git ls-remote "$REPO" "refs/heads/$BRANCH" 2>/dev/null | cut -f1) || true
-[ -n "$live" ] || exit 0 # no `live` yet, or GitHub can't be reached: nothing to ship
+[ -n "$live" ] || exit 0 # GitHub can't be reached: try again next time
 short=${live:0:9}
 [ "$live" = "$(cat "$STATE/deployed" 2>/dev/null)" ] && exit 0
 [ "$live" = "$(cat "$STATE/failed" 2>/dev/null)" ] && exit 0
 
 [ -d "$STATE/src/objects" ] || git init -q --bare "$STATE/src"
-if ! git -C "$STATE/src" fetch -q "$REPO" "+refs/heads/$BRANCH:refs/heads/$BRANCH" "+refs/heads/main:refs/heads/main" 2>> "$LOG"; then
+if ! git -C "$STATE/src" fetch -q "$REPO" "+refs/heads/$BRANCH:refs/heads/$BRANCH" 2>> "$LOG"; then
   once "fetch $live" "couldn't fetch $short from GitHub; trying again"; exit 0
 fi
 
@@ -46,7 +47,9 @@ if [ -n "$running" ] && git -C "$STATE/src" merge-base --is-ancestor "$live" "$r
   echo "$live" > "$STATE/deployed"; log "$short is older than what's up (${running:0:9}, deployed by hand); leaving that"; exit 0
 fi
 
-# 2. GitHub's tests on this commit (pushing `live` starts a run of its own, so there's always one).
+# 2. GitHub's tests on this commit (every push starts a run, so there's always one). Asked once they've passed, not
+# every two minutes while it waits for players to leave (GitHub allows 60 questions an hour without a login).
+if [ "$live" != "$(cat "$STATE/passed" 2>/dev/null)" ]; then
 runs=$(curl -sf --max-time 15 -H 'Accept: application/vnd.github+json' "$API/commits/$live/check-runs?per_page=100") || {
   once "api $live" "couldn't ask GitHub about the tests on $short; trying again"; exit 0; }
 bad=$(jq -r '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required" or .conclusion == "startup_failure") | .name] | unique | join(", ")' <<< "$runs")
@@ -54,6 +57,8 @@ if [ -n "$bad" ]; then echo "$live" > "$STATE/failed"; log "tests failed on $sho
 pending=$(jq '[.check_runs[] | select(.status != "completed")] | length' <<< "$runs")
 passed=$(jq '[.check_runs[] | select(.conclusion == "success")] | length' <<< "$runs")
 if [ "$pending" != 0 ] || [ "$passed" = 0 ]; then once "tests $live" "$short: waiting for GitHub's tests"; exit 0; fi
+echo "$live" > "$STATE/passed"
+fi
 
 # 3. Build it, ready to swap in. A failed build (npm down, say) is tried again after half an hour.
 next=$STATE/next

@@ -24,4 +24,4 @@ ssh pve "
     systemctl list-timers pinewars-deploy.timer --no-pager
   '
 "
-echo "Installed. It acts once a live branch is on GitHub (tools/ship.sh makes it). Its notes: /docker/pinewars/auto-deploy.log in CT $LXC."
+echo "Installed. It puts GitHub's main live within a few minutes of each merge, once the tests pass and nobody's playing. Its notes: /docker/pinewars/auto-deploy.log in CT $LXC."

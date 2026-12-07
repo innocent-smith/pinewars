@@ -1,5 +1,5 @@
 [Unit]
-Description=Pine Wars: look for a new live branch every two minutes
+Description=Pine Wars: look for a new commit on main every two minutes
 
 [Timer]
 OnBootSec=2min
