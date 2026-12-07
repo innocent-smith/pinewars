@@ -10,6 +10,7 @@ import { buildArm, buildLeg, LEG_LEN, buildMallet, hammerAt, swingPhase, slerpDi
 import { SPECIES, LUNGE, KICK, swingDef } from '../../../shared/species.js';
 import { SIM_DT } from '../../../shared/sim.js';
 import { SwingTrail } from './trail.js';
+import { shared } from '../art/toon.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // [paw position, weapon direction, wrist bend 0..1]. With no bend the weapon sits square across the
@@ -215,6 +216,9 @@ export class Viewmodel {
     group.add(R.group, L.group);
     this.scene.add(group);
     this.cur = { sp, team, group, armR: R.group, armL: L.group, bow: L.group.getObjectByName('bow'), reach: R.reach, mallet: buildMallet() };
+    // A shield wears its guard on its planks.
+    this.cur.wear = L.group.userData.shield ? shieldWear(L.group.userData.shield) : null;
+    if (this.cur.wear) L.group.add(this.cur.wear);
     this.cur.leg = SPECIES[sp].kick ? buildLeg(sp, team) : null; // the archer's kicking leg
     if (this.cur.leg) { this.cur.leg.visible = false; group.add(this.cur.leg); }
     this.cur.mallet.visible = false; group.add(this.cur.mallet); this.buildK = 0;
@@ -297,6 +301,11 @@ export class Viewmodel {
     if (this.stopUntil > t && this.stopSwing != null && p.swing >= 0) p = { ...p, swing: this.stopSwing };
     else this.lastSwing = p.swing;
     const F = FP[c.sp], sp = SPECIES[p.species], w = sp.weapon;
+    if (c.wear && sp.block) {
+      // Cracks creep across the planks as the guard is worn down, and close up as it comes back.
+      const u = c.wear.material.uniforms.uDmg, to = p.guardOut ? 1 : 1 - Math.max(0, Math.min(1, p.guard / sp.block.guard));
+      u.value += (to - u.value) * 0.25; c.wear.visible = u.value > 0.04;
+    }
     // In the air the hands trail the jump; on landing they drop a touch and spring back.
     const airWant = p.onGround ? 0 : Math.max(-0.045, Math.min(0.04, -(p.vy || 0) * 0.006));
     this.airK = (this.airK || 0) + (airWant - (this.airK || 0)) * Math.min(1, Math.max(0, t - (this.airT ?? t)) * 12); this.airT = t;
@@ -587,4 +596,24 @@ export class Viewmodel {
     updateBow(c.bow, onString ? 0.06 + 0.94 * pullK : 0, onString ? at : null, loaded && (onString || carrying), buzz, carrying ? at : null);
     this.trail.update(t);
   }
+}
+
+// Guard, shown where it's held: ink cracks over the planked back of a shield, more of them the less guard is left.
+// (The same crack drawing the walls wear. The bar by the crosshair stays, for the creatures who block with a weapon.)
+function shieldWear({ m, r }) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uCracks: shared.cracks, uDmg: { value: 0 } },
+    vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D uCracks; uniform float uDmg; varying vec2 vUv;
+      void main() {
+        float cv = texture2D(uCracks, vUv * 0.62 + vec2(0.17, 0.23)).r;
+        float crack = 1.0 - smoothstep(uDmg - 0.06, uDmg, cv);
+        float rim = 1.0 - smoothstep(0.45, 0.5, distance(vUv, vec2(0.5)));
+        gl_FragColor = vec4(0.15, 0.10, 0.07, crack * rim * 0.92);
+      }`,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-Math.PI / 2), mat);
+  mesh.matrixAutoUpdate = false; mesh.matrix.copy(m); mesh.visible = false; mesh.renderOrder = 2;
+  return mesh;
 }

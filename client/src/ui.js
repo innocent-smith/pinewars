@@ -4,6 +4,7 @@ import { TEAMS } from './art/palette.js';
 import { Picker, TEAM_NAME } from './picker.js';
 import { Minimap } from './minimap.js';
 import { mapFor, MODE_MAP } from '../../shared/maps.js';
+import { Coach } from './coach.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -12,6 +13,11 @@ const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t /
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
 const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', cone: 'pine cone', pumpkin: 'pumpkin', fish: 'fish', hive: 'beehive', bees: 'swarm of bees', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
 const TEAM_COL = ['#c0502c', '#3d6d9b'];
+// Pictures (drawn once in index.html) for what did it, and for each creature's skill with a short name for its button.
+const CAUSE_IC = { wolf: 'sword', badger: 'hammer', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'sticks', sticks: 'sticks', kick: 'boot', keg: 'keg', charge: 'ram', fall: 'fall', river: 'drop', finish: 'sword' };
+export const SKILL = { wolf: ['horn', 'Howl'], badger: ['ram', 'Bulldoze'], hare: ['ff', 'Bound'], fox: ['cloud', 'Smoke'], mole: ['keg', 'Keg'], beaver: ['wall', 'Barricade'] };
+export const ic = (n) => `<svg class="ic"><use href="#i-${n}"/></svg>`;
+const useIc = (el, n) => { const u = el && el.querySelector('use'); if (u && u.getAttribute('href') !== '#i-' + n) u.setAttribute('href', '#i-' + n); };
 
 export class UI {
   constructor() {
@@ -20,6 +26,7 @@ export class UI {
     this.hmT = 0; this.toastT = 0; this.bannerT = 0; this.hurtT = 0;
     this.lastHud = {};
     this.mode = 'kbm';
+    this.coach = new Coach();
   }
 
   setPortraits(p, team = 0) {
@@ -44,7 +51,7 @@ export class UI {
 
   // ---------- choosing a side and a creature ----------
   openMuster(team, sp, mode = 'siege') {
-    this.muster ||= new Picker($('#mu-pick'), (s, t) => this.pic(s, t), () => this.onTap && this.onTap());
+    this.muster ||= new Picker($('#mu-pick'), (s, t) => this.pic(s, t), (what) => { this.onTap && this.onTap(); this.onPicked && this.onPicked(what, this.muster); });
     this.muster.show({ team, sp, attackers: 0, words: this.musterWords(mode) });
     this.setMusterMode(mode);
     this.musterBusy('');
@@ -53,8 +60,8 @@ export class UI {
   }
   musterWords(mode) {
     return mode === 'conquest'
-      ? (role, t) => (t === 0 ? { title: 'Russet', text: 'Camp on the south bank' } : { title: 'Bluebell', text: 'Camp on the north bank' })
-      : (role) => (role === 'attack' ? { title: 'Attack first', text: 'Take the outposts, then storm the fort' } : { title: 'Defend first', text: 'Hold the outposts, then the fort' });
+      ? (role, t) => ({ title: TEAM_NAME[t], text: t === 0 ? 'South bank' : 'North bank', icon: 'banner' })
+      : (role, t) => ({ title: role === 'attack' ? 'Attack first' : 'Defend first', text: TEAM_NAME[t] });
   }
   setMusterMode(mode) {
     this.muster.mode = mode;
@@ -64,25 +71,57 @@ export class UI {
   }
   musterBusy(text, err = false) {
     $('#btn-mu-go').disabled = !!text && !err;
-    $('#btn-mu-go').textContent = text && !err ? text : 'To battle';
-    const cq = this.muster && this.muster.mode === 'conquest';
-    $('#mu-note').textContent = err ? text : cq ? 'Take and hold the banners. Three bridges cross the river.' : 'Sides swap after the first round.';
+    $('#btn-mu-go span').textContent = text && !err ? text : 'To battle';
+    $('#mu-note').textContent = err ? text : '';
     $('#mu-note').classList.toggle('err', err);
   }
 
+  // The same screen in three places: switching in the middle of a battle (which costs a knockout, so it's confirmed),
+  // and choosing in the lobby (which takes effect at once).
+  swapPicker() {
+    return this.swap ||= new Picker($('#sw-pick'), (s, t) => this.pic(s, t), (what) => {
+      this.onTap && this.onTap(); this.onPicked && this.onPicked(what, this.swap);
+      if (this.swLobby) { this.onLobbyPick && this.onLobbyPick(what, this.swap); this.drawLobbyPick(); } else this.drawSwitch();
+    });
+  }
   openSwitch(room, game) {
     const me = room.roster.find((p) => p.id === room.you), self = game.self;
     if (!me) return false;
-    this.swap ||= new Picker($('#sw-pick'), (s, t) => this.pic(s, t), () => { this.onTap && this.onTap(); this.drawSwitch(); });
-    this.swap.team = me.team; this.swap.sp = self && !self.alive ? self.want : self ? self.species : me.sp;
+    const k = this.swapPicker();
+    this.swLobby = false;
+    k.team = me.team; k.sp = self && !self.alive ? self.want : self ? self.species : me.sp;
     this.drawSwitch(room, game);
     this.overlay('switch', true);
-    $('#sw-pick .pick[aria-pressed="true"]').focus({ preventScroll: true });
+    $('#sw-pick .face[aria-pressed="true"]').focus({ preventScroll: true });
     return true;
+  }
+  openLobbyPick(room) {
+    const me = room.roster.find((p) => p.id === room.you);
+    if (!me) return false;
+    const k = this.swapPicker();
+    this.swLobby = true;
+    k.team = me.team; k.sp = me.sp;
+    this.drawLobbyPick(room);
+    this.overlay('switch', true);
+    $('#sw-pick .face[aria-pressed="true"]').focus({ preventScroll: true });
+    return true;
+  }
+  drawLobbyPick(room = this.swRoom) {
+    this.swRoom = room;
+    const me = room.roster.find((p) => p.id === room.you), size = room.settings.size, k = this.swap;
+    if (!me) return;
+    const players = [0, 1].map((t) => room.roster.filter((p) => !p.bot && p.team === t).length);
+    const shut = [0, 1].map((t) => t !== me.team && players[t] >= size);
+    const cq = room.settings.mode === 'conquest';
+    k.team = me.team;
+    k.show({ attackers: 0, shut, words: (role, t) => ({ title: cq ? TEAM_NAME[t] : role === 'attack' ? 'Attack first' : 'Defend first', icon: cq ? 'banner' : undefined, text: t === me.team ? "You're here" : shut[t] ? 'Full' : cq ? '' : TEAM_NAME[t] }) });
+    $('#btn-sw-go').disabled = false; $('#btn-sw-go span').textContent = 'Done';
+    $('#sw-note').textContent = '';
   }
 
   // Kept up to date while it's open: places come and go, and so does the battle.
   drawSwitch(room = this.swRoom, game = this.swGame) {
+    if (this.swLobby) return this.drawLobbyPick(room);
     this.swRoom = room; this.swGame = game;
     const me = room.roster.find((p) => p.id === room.you), g = game.g, self = game.self, size = room.settings.size;
     if (!me || !g || !self) return;
@@ -94,21 +133,20 @@ export class UI {
     const cq = game.mode === 'conquest';
     const words = (role, t) => {
       const n = players[t], title = cq ? TEAM_NAME[t] : role === 'attack' ? 'Attack' : 'Defend';
-      if (cq) return { title, text: t === me.team ? `${t === 0 ? 'South' : 'North'} bank. You're here` : n >= size ? `Full: ${n} of ${size} are players` : `${t === 0 ? 'South' : 'North'} bank. ${n === 0 ? 'No players yet' : n === 1 ? '1 player' : n + ' players'}, room for ${size - n}` };
-      if (t === me.team) return { title, text: `${TEAM_NAME[t]}. You're here` };
-      return { title, text: over ? TEAM_NAME[t] : n >= size ? `${TEAM_NAME[t]}. Full: ${n} of ${size} are players` : `${TEAM_NAME[t]}. ${n === 0 ? 'No players yet' : n === 1 ? '1 player' : n + ' players'}, room for ${size - n}` };
+      return { title, icon: cq ? 'banner' : undefined, text: t === me.team ? "You're here" : over ? '' : n >= size ? 'Full' : `Room for ${size - n}` };
     };
     k.show({ attackers: atk, shut, words });
     const side = k.team !== me.team, now = self.alive ? self.species : self.want, other = k.sp !== now;
     const as = `a ${SPECIES[k.sp].name}`, where = cq ? `with ${TEAM_NAME[k.team]}` : k.team === atk ? 'attacking' : 'defending', secs = cq ? 6 : k.team === atk ? RESPAWN.attack : RESPAWN.defend;
     $('#btn-sw-go').disabled = !side && !other;
-    $('#btn-sw-go').textContent = side && other ? 'Switch both' : side ? 'Switch sides' : 'Switch creature';
-    $('#sw-note').textContent = !side && !other ? "Pick a different creature or side."
-      : over ? `The battle is over. You'd be ${as} next time.`
+    $('#btn-sw-go span').textContent = side && other ? 'Switch both' : side ? 'Switch sides' : 'Switch creature';
+    // What switching costs, in a line: it's the one thing here a picture can't say.
+    $('#sw-note').textContent = !side && !other ? ''
+      : over ? `You'd be ${as} next time.`
       : phase === 'end' ? `You'll start the next round as ${as}${side ? `, with ${TEAM_NAME[k.team]}` : ''}.`
-      : phase === 'prep' ? `The battle hasn't started, so you'll be back right away as ${as}${side ? `, ${where}` : ''}.`
+      : phase === 'prep' ? `You'll be back right away as ${as}${side ? `, ${where}` : ''}.`
       : !self.alive ? `You'll come back as ${as}${side ? `, ${where}, in ${secs} seconds` : ''}.`
-      : `This knocks you out. You'll be back in ${secs} seconds as ${as}${side ? `, ${where}` : ''}.`;
+      : `This knocks you out. Back in ${secs} seconds as ${as}${side ? `, ${where}` : ''}.`;
   }
 
   // ---------- Conquest ----------
@@ -118,7 +156,7 @@ export class UI {
     if (s.map) {
       this.minimap ||= new Minimap($('#minimap'));
       $('#minimap').hidden = false;
-      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, bars: s.bars, pick: s.out ? this.spawnPick(s) : null }, performance.now());
+      this.minimap.draw({ map: s.map, cq: v, me: s.me, team: s.myTeam, allies: s.allies, bars: s.bars, pick: s.out ? this.spawnPick(s) : null, open: s.out ? this.spawnOk : null, fell: !!s.out }, performance.now());
     }
     for (const t of [0, 1]) {
       // Each ticket lost drops off the count, and the count flinches.
@@ -139,13 +177,18 @@ export class UI {
     flags.forEach((f, i) => { const own = v[2 + i * 4]; if (own >= 0) held[own]++; });
     set('.cq-side.t0', 'cqbl0', held[0] < held[1], (e, x) => e.classList.toggle('bleed', x));
     set('.cq-side.t1', 'cqbl1', held[1] < held[0], (e, x) => e.classList.toggle('bleed', x));
-    set('#cq-time', 'cqtime', s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Battle over' : fmtTime(s.phaseT), (e, x) => { e.textContent = x; });
+    set('#cq-time', 'cqtime', s.phase === 'end' ? '' : fmtTime(s.phaseT), (e, x) => { e.textContent = x; });
+    set('#cq-time', 'cqprep', s.phase === 'prep', (e, x) => { e.classList.toggle('prep', x); });
+    const low = Math.max(10, Math.round(start * 0.25));
+    for (const t of [0, 1]) set(`.cq-side.t${t}`, 'cqlow' + t, s.phase === 'live' && v[t] <= low, (e, x) => e.classList.toggle('low', x));
     const wrap = $('#cq-flags');
     if (wrap.children.length !== flags.length) wrap.innerHTML = flags.map((f) => `<div class="cqf" title="${esc(f.name)}"><span>${f.id}</span></div>`).join('');
     flags.forEach((f, i) => {
       const own = v[2 + i * 4], c = v[3 + i * 4] / 100, cont = v[4 + i * 4], el = wrap.children[i];
       const key = `${own}|${Math.round(c * 50)}|${cont}|${s.zone === i}`;
       if (el.dataset.k === key) return;
+      // Changing hands: it stamps down in its new color.
+      if (el.dataset.own != null && el.dataset.own !== String(own) && own >= 0) { el.classList.remove('just'); void el.offsetWidth; el.classList.add('just'); setTimeout(() => el.classList.remove('just'), 950); }
       el.dataset.k = key; el.dataset.own = own;
       el.style.setProperty('--k', Math.abs(c).toFixed(2));
       el.style.setProperty('--c', c > 0 ? TEAM_COL[1] : c < 0 ? TEAM_COL[0] : 'transparent');
@@ -189,25 +232,27 @@ export class UI {
     return i >= 0 && v && v[2 + i * 4] === me && !v[4 + i * 4] && v[5 + i * 4] !== 1 - me ? i : -1;
   }
 
-  // Knocked out in Conquest: come back at the camp or at one of our banners.
+  // Knocked out in Conquest: come back at the camp or at one of our banners. The little map grows, shows which are
+  // open (the rest go faint) and rings the choice; a tap on it picks the nearest open one.
   spawnChoice(s) {
-    const v = s.cq, flags = s.flags || [], me = s.myTeam, want = s.spawnAt ?? -1;
-    const ok = flags.map((f, i) => v[2 + i * 4] === me && !v[4 + i * 4] && v[5 + i * 4] !== 1 - me);
-    const key = `${me}|${want}|${ok.join('')}`;
+    const v = s.cq, flags = s.flags || [], me = s.myTeam;
+    this.spawnOk = flags.map((f, i) => v[2 + i * 4] === me && !v[4 + i * 4] && v[5 + i * 4] !== 1 - me);
     const box = $('#dead-spawn');
     if (box.hidden) box.hidden = false;
-    if (box.dataset.k === key) return;
-    box.dataset.k = key;
-    // Built once, then updated in place, so a controller doesn't lose its place on them.
-    const row = $('#spawn-row');
-    if (row.children.length !== flags.length + 1 || row.dataset.team !== String(me)) {
-      row.dataset.team = me;
-      const btn = (i, label, name) => `<button data-i="${i}" data-team="${me}" class="${i < 0 ? 'camp' : ''}"><b>${label}</b>${esc(name)}</button>`;
-      row.innerHTML = btn(-1, '⌂', 'Camp') + flags.map((f, i) => btn(i, f.id, f.name)).join('');
-      for (const b of row.children) b.onclick = () => { if (!b.disabled && this.onSpawnAt) this.onSpawnAt(+b.dataset.i); };
+    if (!this.mapTap) {
+      this.mapTap = true;
+      $('#minimap').addEventListener('pointerdown', (e) => {
+        const last = this.spawnFrom;
+        if (!last || !document.body.classList.contains('ko') || !this.minimap) return;
+        const r = e.currentTarget.getBoundingClientRect(), [wx, wz] = this.minimap.world((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, last.map, last.team);
+        const pen = last.map.pens?.[last.team];
+        const spots = [...(pen ? [[-1, pen.x, pen.z]] : []), ...last.map.flags.map((f, i) => [i, f.x, f.z]).filter(([i]) => this.spawnOk[i])];
+        let best = null, bd = Infinity;
+        for (const [i, x, z] of spots) { const d = Math.hypot(x - wx, z - wz); if (d < bd) { bd = d; best = i; } }
+        if (best != null && this.onSpawnAt) this.onSpawnAt(best);
+      });
     }
-    for (const b of row.children) { const i = +b.dataset.i; b.setAttribute('aria-pressed', String(want === i)); b.disabled = i >= 0 && !ok[i]; }
-    this.spawnOk = ok;
+    this.spawnFrom = { map: s.map, team: me };
   }
   // Q and E (LB and RB on a controller) step through where to come back.
   cycleSpawn(dir, current) {
@@ -217,79 +262,68 @@ export class UI {
     if (next !== current && this.onSpawnAt) this.onSpawnAt(next);
   }
 
-  // ---------- species cards ----------
-  speciesCards(el, selected, onPick, compact = false, team = 0) {
+  // ---------- knocked out: who to come back as ----------
+  speciesCards(el, selected, onPick, compact = true, team = 0) {
     el.innerHTML = '';
-    for (const id of SPECIES_IDS) {
-      const s = SPECIES[id];
+    SPECIES_IDS.forEach((id, i) => {
       const b = document.createElement('button');
-      b.className = compact ? '' : 'sp-card';
-      b.dataset.sp = id;
+      b.className = 'face'; b.dataset.sp = id;
       b.setAttribute('aria-pressed', String(id === selected));
-      const pic = this.pic(id, team), img = pic ? `<img src="${pic}" alt="">` : '';
-      if (compact) b.innerHTML = `${img}<span>${s.name}</span>`;
-      else {
-        const hp = Math.round((s.hp / 180) * 100), spd = Math.round((s.speed / 6.6) * 100);
-        b.innerHTML = `${img}<b>${s.name}</b><span class="role">${s.role}</span><span class="blurb">${esc(s.blurb)}</span>
-          <span class="stat">Health<i style="--v:${hp}%"></i></span><span class="stat">Speed<i style="--v:${spd}%"></i></span>
-          <span class="abil"><b>${s.ability.name}:</b> ${esc(s.ability.desc)}</span>`;
-      }
+      const pic = this.pic(id, team);
+      b.innerHTML = `<span class="tok t${team}">${pic ? `<img src="${pic}" alt="">` : ''}</span><b>${SPECIES[id].name}</b><kbd>${i + 1}</kbd>`;
       b.addEventListener('click', () => { onPick(id); });
       el.appendChild(b);
-    }
+    });
   }
 
-  // ---------- lobby ----------
-  renderLobby(room, onPick) {
+  // ---------- lobby: two camps of faces ----------
+  renderLobby(room) {
     $('#room-code').textContent = room.code;
     // Played on the home network's own address, an invite still has to work for someone who isn't there.
     const home = /^(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(location.hostname);
-    const link = `${home ? 'https://pinewars.jrheaton.com' : location.origin}/r/${room.code}`;
-    $('#invite-link').value = link;
+    $('#invite-link').value = `${home ? 'https://pinewars.jrheaton.com' : location.origin}/r/${room.code}`;
     $('#btn-share').hidden = !navigator.share;
-    const me = room.roster.find((p) => p.id === room.you);
+    const me = room.roster.find((p) => p.id === room.you), host = room.host === room.you, lobby = room.state === 'lobby';
+    const cq = room.settings.mode === 'conquest', size = room.settings.size;
     for (const team of [0, 1]) {
-      const ul = $(`.team[data-team="${team}"] ul`);
-      const list = room.roster.filter((p) => p.team === team);
-      ul.innerHTML = list.map((p) => `<li class="${p.id === room.you ? 'me' : ''}">${this.img(p.sp, p.team)}<span class="nm">${esc(p.name)}</span>${p.host ? '<span class="tagb">Host</span>' : ''}${p.bot ? '<span class="tagb">Bot</span>' : ''}</li>`).join('')
-        || '<li><span class="empty">Nobody yet</span></li>';
-      if (room.settings.bots && room.state === 'lobby') {
-        const n = Math.max(0, room.settings.size - list.length);
-        if (n) ul.insertAdjacentHTML('beforeend', `<li><span class="empty">+ ${n} bot${n > 1 ? 's' : ''} when the battle starts</span></li>`);
-      }
+      const box = $(`.team[data-team="${team}"]`), list = room.roster.filter((p) => p.team === team);
+      const face = (p) => { const pic = this.pic(p.sp, p.team); return `<span class="tok t${p.team}">${pic ? `<img src="${pic}" alt="">` : ''}</span>`; };
+      // Everyone here, then one seat standing for the bots that will fill the rest when the battle starts.
+      const ghosts = room.settings.bots && lobby ? Math.max(0, size - list.length) : 0;
+      box.querySelector('.seats').innerHTML = list.map((p) => (p.id === room.you
+        ? `<button class="seat me" id="btn-me" aria-label="Choose your creature and side" title="Choose your creature and side">${face(p)}<b>${esc(p.name)}</b></button>`
+        : `<div class="seat${p.bot ? ' bot' : ''}${p.host ? ' host' : ''}">${face(p)}<b>${esc(p.name)}</b></div>`)).join('')
+        + (ghosts ? `<div class="seat ghost"><span class="tok">+${ghosts}</span><b>${ghosts === 1 ? 'Bot' : 'Bots'}</b></div>` : '');
+      box.classList.toggle('many', list.length + (ghosts ? 1 : 0) > 8);
+      useIc(box.querySelector('h2'), cq ? 'flag' : team === 0 ? 'swords' : 'shield');
+      box.querySelector('h2').title = cq ? (team === 0 ? 'South bank camp' : 'North bank camp') : team === 0 ? 'Attacks first' : 'Defends first';
     }
-    this.speciesCards($('#species'), me ? me.sp : 'wolf', onPick, false, me ? me.team : 0);
-    const other = me ? 1 - me.team : 1, full = room.roster.filter((p) => !p.bot && p.team === other).length >= room.settings.size;
+    const mine = $('#btn-me');
+    if (mine) mine.onclick = () => this.onLobbyToken && this.onLobbyToken();
+    const other = me ? 1 - me.team : 1, full = room.roster.filter((p) => !p.bot && p.team === other).length >= size;
     $('#btn-switch').disabled = full;
-    $('#btn-switch').textContent = full ? `${TEAM_NAME[other]} is full` : 'Switch sides';
-    const host = room.host === room.you;
-    $('#host-settings').hidden = !host;
+    $('#btn-switch').title = full ? `${TEAM_NAME[other]} is full` : 'Switch sides';
+    $('#btn-switch').setAttribute('aria-label', $('#btn-switch').title);
+    // The kind of battle: the host's to choose; everyone else sees which it is.
+    $$('#seg-mode button').forEach((b) => { const on = b.dataset.mode === (room.settings.mode || 'siege'); b.setAttribute('aria-pressed', String(on)); b.disabled = !host; b.hidden = !host && !on; });
+    $('#btn-room').hidden = !host;
+    if (!host) { $('#host-settings').hidden = true; $('#btn-room').setAttribute('aria-expanded', 'false'); }
+    $('#btn-start').hidden = !host;
     $('#wait-host').hidden = host;
     const hp = room.roster.find((p) => p.id === room.host);
     $('#host-name').textContent = hp ? hp.name : 'the host';
-    $$('#seg-size button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === room.settings.size)));
+    $$('#seg-size button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === size)));
     $$('#seg-bots button').forEach((b) => b.setAttribute('aria-pressed', String(!!+b.dataset.bots === room.settings.bots)));
-    const cq = room.settings.mode === 'conquest';
-    // A picture of the battlefield.
-    if (this.previewed !== (room.settings.mode || 'siege')) {
-      this.previewed = room.settings.mode || 'siege';
-      try { Minimap.preview($('#map-preview'), mapFor(MODE_MAP[this.previewed])); } catch {}
-      $('#map-name').textContent = cq ? 'Brackenford' : 'Pinehold';
-      $('#map-blurb').textContent = cq ? 'Five banners along a river: two mills, two caves, and a shrine on an isle. Three bridges cross the water.' : 'A log fort on a hill. One side storms it while the other holds it, then they swap.';
-    }
-    $$('#seg-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === (room.settings.mode || 'siege'))));
-    $('#room-mode').textContent = cq ? '· Conquest at Brackenford' : '· Siege of Pinehold';
-    $('.team[data-team="0"] .first').textContent = cq ? 'South bank camp' : 'Attacks first';
-    $('.team[data-team="1"] .first').textContent = cq ? 'North bank camp' : 'Defends first';
-    $('#btn-start').disabled = room.state !== 'lobby';
-    $('#btn-start').textContent = room.state === 'lobby' ? 'Start the battle' : 'Battle in progress…';
+    $('#btn-start').disabled = !lobby;
+    $('#btn-start b').textContent = lobby ? 'Start' : 'Battle in progress';
   }
 
   // ---------- results ----------
-  showResults(over, me) {
+  showResults(over, me, host = false) {
     if (!over || over.winner === null) return;
     const w = over.winner;
     $('#res-title').textContent = w === -1 ? 'A draw!' : `${TEAM_NAME[w]} wins!`;
+    $('#res-title').className = w >= 0 ? `t${w}` : '';
     const cq = over.mode === 'conquest';
     const parts = cq ? [`${TEAM_NAME[0]} ended with ${Math.max(0, over.results[0])} tickets, ${TEAM_NAME[1]} with ${Math.max(0, over.results[1])}`, ...(over.held ? [`At the end ${TEAM_NAME[0]} held ${over.held.filter((h) => h === 0).length} of the banners and ${TEAM_NAME[1]} ${over.held.filter((h) => h === 1).length}`] : [])] : over.results.map((r, i) => {
       const atk = TEAM_NAME[i === 0 ? 0 : 1];
@@ -304,15 +338,19 @@ export class UI {
     $('#res-sub').textContent = parts.join('. ') + '.';
     this.ticketChart(cq ? over : null);
     this.fillBoard($('#res-board'), over.board.map((b) => [b.id, b.k, b.d, b.w, b.c, b.m]), new Map(over.roster.map((p) => [p.id, p])), me);
-    // Awards: who fought, wrecked and held the banner the most.
+    // Three faces, each with one picture and one number: who fought, wrecked and held the banner the most.
     const who = new Map(over.roster.map((p) => [p.id, p]));
     const best = (key) => over.board.reduce((o, b) => (b[key] > (o ? o[key] : 0) ? b : o), null);
-    const award = (title, b, what) => {
-      if (!b) return '';
-      const p = who.get(b.id); if (!p) return '';
-      return `<div class="award">${this.img(p.sp, p.team)}<div><span>${title}</span><b class="t${p.team}">${esc(p.name)}</b><small>${what(b)}</small></div></div>`;
+    const medal = (title, icon, b, n) => {
+      const p = b && who.get(b.id); if (!p) return '';
+      const pic = this.pic(p.sp, p.team);
+      return `<figure class="medal" title="${title}"><span class="tok t${p.team}">${pic ? `<img src="${pic}" alt="">` : ''}</span><b>${esc(p.name)}</b><span>${ic(icon)}${n}</span></figure>`;
     };
-    $('#res-awards').innerHTML = award('Best brawler', best('k'), (b) => `${b.k} knockouts`) + award('Best wrecker', best('w'), (b) => `${b.w} wood broken`) + award('Banner bearer', best('c'), (b) => `${b.c}s on the banner`) + ((best('m')?.m || 0) > 0 ? award('Best carpenter', best('m'), (b) => `${b.m} wood mended`) : '') + ((best('u')?.u || 0) > 0 ? award('Best friend', best('u'), (b) => `${b.u} friend${b.u > 1 ? 's' : ''} got back up`) : '');
+    $('#res-awards').innerHTML = medal('Most knockouts', 'swords', best('k'), best('k')?.k) + medal('Most wood broken', 'hammer', best('w'), best('w')?.w) + medal('Longest on the banner', 'flag', best('c'), `${best('c')?.c}s`);
+    $('#results').dataset.team = w;
+    $('#btn-res-again').hidden = !host;
+    $('#btn-res-close').classList.toggle('primary', !host);
+    $('#res-scores').hidden = true; $('#btn-res-scores').setAttribute('aria-expanded', 'false');
     this.overlay('results', true);
   }
 
@@ -359,23 +397,16 @@ export class UI {
   // ---------- HUD ----------
   spawned(sp, team) {
     $('#dead').hidden = true; $('#down').hidden = true;
-    const s = SPECIES[sp];
+    const s = SPECIES[sp], [abIc, abShort] = SKILL[sp] || ['star', 'Skill'];
     $('#hud-portrait').src = this.pic(sp, team);
+    this.lastSpawn = [sp, team];
     $('#dead-species').innerHTML = '';
-    $('#hud-species').textContent = s.name;
     $('#hud-ab-name').textContent = s.ability.name;
-    // The first time out with each creature, a word on how it fights. (With Kid Gloves on, a word on that instead.)
-    this.told = this.told || new Set();
-    if (this.kid) this.kidTip();
-    else if (!this.told.has(sp)) {
-      this.told.add(sp);
-      const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
-      let tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, beaver: `${press === 'click' ? 'Click' : press} to loose a spray of sticks: deadly up close, weak far off. ${this.mode === 'touch' ? 'Skill' : this.mode === 'pad' ? 'X' : 'E'} throws up a barricade in front of you.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
-      // Anyone with a guard and a melee weapon can hit back off it (the beaver's guard is for a crossbow).
-      const rip = s.block && s.weapon.kind === 'melee';
-      if (rip) tip += ` Block a blow, then ${press} to hit straight back.`;
-      clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, (sp === 'fox' || sp === 'beaver' ? 5200 : 4200) + (rip ? 1400 : 0)), 1500);
-    }
+    useIc($('#hud-ability'), abIc);
+    const tb = $('.tb.ability'); useIc(tb, abIc); tb.querySelector('b').textContent = abShort;
+    useIc($('.tb.attack'), CAUSE_IC[sp] || 'sword');
+    // How it fights is shown a move at a time by the crosshair. (With Kid Gloves on, a word on that instead.)
+    if (this.kid) { this.coach.stop(); this.kidTip(); } else this.coach.start(sp, this.mode);
   }
 
   // Once a visit (or when it's just been switched on): how Kid Gloves plays.
@@ -394,7 +425,11 @@ export class UI {
     document.body.classList.toggle('touch', mode === 'touch');
     document.body.classList.toggle('pad', mode === 'pad');
     $('#touch').hidden = mode !== 'touch';
+    this.coach.setMode(mode);
   }
+
+  // A player's first few battles: the words ride along with the pictures.
+  setNovice(v) { this.novice = !!v; document.body.classList.toggle('novice', this.novice); }
 
   helpKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Help' : 'F'; }
   mendKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Mend' : 'F'; }
@@ -438,72 +473,91 @@ export class UI {
     this.dmgT = setTimeout(() => el.classList.remove('on'), 120);
   }
 
-  killfeed(killer, victim, cause, kt, vt, mine, ks, vs) {
+  // Knockouts you were in, or near enough to matter: two at a time. Both names stay; the weapon is a picture.
+  killfeed(killer, victim, cause, kt, vt, mine, ks, vs, near = true) {
+    if (!mine && !near) return;
+    if (['swap', 'change', 'bled', 'quit'].includes(cause) || (cause === 'finish' && !mine)) return;
     const el = document.createElement('div');
     if (mine) el.className = 'mine';
-    const how = CAUSE[cause] || 'knocked out';
-    const pic = (sp, team) => this.img(sp, team);
+    const face = (sp, team) => { const p = this.pic(sp, team); return p ? `<img class="t${team}" src="${p}" alt="">` : ''; };
+    const how = ic(CAUSE_IC[cause] || 'star');
+    el.title = CAUSE[cause] || '';
     el.innerHTML = killer && killer !== victim
-      ? `${pic(ks, kt)}<span class="t${kt}">${esc(killer)}</span><span class="how">${how}</span>${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span>`
-      : `${pic(vs, vt)}<span class="t${vt}">${esc(victim)}</span><span class="how">${cause === 'finish' ? 'is out' : cause === 'river' ? 'fell in the river' : ['swap', 'change', 'bled', 'quit'].includes(cause) ? how : 'is down'}</span>`;
+      ? `${face(ks, kt)}<span class="t${kt}">${esc(killer)}</span>${how}${face(vs, vt)}<span class="t${vt}">${esc(victim)}</span>`
+      : `${how}${face(vs, vt)}<span class="t${vt}">${esc(victim)}</span>`;
     const feed = $('#killfeed');
     feed.appendChild(el);
-    while (feed.children.length > 5) feed.firstChild.remove();
+    while (feed.children.length > 2) feed.firstChild.remove();
     setTimeout(() => el.remove(), 6000);
   }
 
-  died(killer, cause, killerSp, killerTeam, attacking) {
-    $('#dead-title').textContent = 'Knocked out';
-    $('#dead-sub').innerHTML = (killer ? this.img(killerSp, killerTeam, 'by') : '') +
-      esc(cause === 'river' ? (killer ? `${killer} knocked you into the river.` : 'The river swept you away.') : cause === 'swap' ? (this.cqMode ? 'You\'re on the other side now.' : `You're ${attacking ? 'attacking' : 'defending'} now.`) : cause === 'change' ? 'Changing creature.' : cause === 'bled' ? 'Nobody reached you in time.' : cause === 'quit' ? 'You gave up.' : cause === 'finish' ? (killer ? `${killer} finished you off.` : 'Finished off.') : killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
+  // Who got you: their face and name, what with, and yours.
+  gotBy(killer, cause, killerSp, killerTeam) {
+    const mine = this.lastSpawn ? `<img class="me" src="${this.pic(this.lastSpawn[0], this.lastSpawn[1])}" alt="">` : '';
+    const words = { swap: 'Switching sides', change: 'Changing creature', bled: 'No help came', quit: 'Gave up' }[cause];
+    if (words) return `${ic(cause === 'swap' || cause === 'change' ? 'swap' : 'heart')}<span>${words}</span>`;
+    const how = ic(CAUSE_IC[cause] || 'fall');
+    return killer ? `<img class="t${killerTeam}" src="${this.pic(killerSp, killerTeam)}" alt=""><span class="t${killerTeam}">${esc(killer)}</span>${how}${mine}` : `${how}${mine}`;
+  }
+  died(killer, cause, killerSp, killerTeam) {
+    $('#dead-sub').innerHTML = this.gotBy(killer, cause, killerSp, killerTeam);
+    $('#dead-sub').title = CAUSE[cause] || '';
     $('#dead').hidden = false; $('#down').hidden = true;
-    this.deadPick = null;
+    this.lastHud.deadT = null;
   }
 
   // On the ground: who did it, how long there is, and what can be done.
   knockedDown(killer, cause, killerSp, killerTeam) {
-    $('#down-sub').innerHTML = (killer ? this.img(killerSp, killerTeam, 'by') : '') + esc(killer ? `${killer} got you with ${withA(CAUSE[cause] === 'bulldozed' ? 'charge' : CAUSE[cause] || 'blow')}.` : 'You took a tumble.');
+    $('#down-sub').innerHTML = this.gotBy(killer, cause, killerSp, killerTeam);
     this.lastHud.downHelp = null;
   }
   backUp() { $('#down').hidden = true; }
 
-  guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
-  guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
-  // Something picked up: the first time, a word on what to do with it.
+  guardHit() { const g = $('#guard-aim'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
+  guardBroke() { this.echo('Block broken! It needs a moment to come back', 2600); }
+  // Something picked up. The prompt says what throws it; the first hive gets a word on what it does.
   picked(name) {
-    if (this.toldPick) return;
-    this.toldPick = true;
-    const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'Click';
-    this.toast(`You picked up a ${name}. ${press} to throw it${name === 'beehive' ? ': the bees sting every foe near where it breaks.' : '.'}`, 4200);
+    if (name !== 'beehive' || this.toldHive) return;
+    this.toldHive = true;
+    this.toast('The bees sting every foe near where it breaks.', 3600);
   }
   stung() { if (this.toldStung) return; this.toldStung = true; this.toast('Bees! Get out of the swarm.', 2600); }
-  // A perfect block. mine: I made it (the guard bars flash gold); otherwise it was made against my blow. Either way,
-  // the first time, a word on what just happened.
+  // A perfect block. mine: I made it (the guard by the crosshair flashes gold); otherwise it was made against my
+  // blow. Either way, the first time, a word on what just happened.
   guardPerfect(mine) {
     if (mine) {
-      const G = [$('#hud-guard'), $('#guard-aim')];
-      for (const g of G) { g.classList.remove('perfect'); void g.offsetWidth; g.classList.add('perfect'); }
-      clearTimeout(this.gpT); this.gpT = setTimeout(() => G.forEach((g) => g.classList.remove('perfect')), 700);
+      const g = $('#guard-aim');
+      g.classList.remove('perfect'); void g.offsetWidth; g.classList.add('perfect');
+      clearTimeout(this.gpT); this.gpT = setTimeout(() => g.classList.remove('perfect'), 700);
     }
     this.toldPerfect = this.toldPerfect || {};
     if (this.toldPerfect[mine]) return;
     this.toldPerfect[mine] = true;
-    this.toast(mine ? 'Perfect block! A guard raised just before the blow costs nothing and leaves them reeling. Hit back now for more.' : 'They blocked that perfectly: guard up at the last moment. You reel for a moment.', mine ? 4600 : 3600);
+    this.toast(mine ? 'Perfect block! Raised just in time: hit back now.' : 'They blocked that perfectly. You reel for a moment.', mine ? 3600 : 3200);
   }
 
   // Time is being added to the clock (an outpost taken, the fort opened): roll up to it when it arrives.
   timeAdded() { this.rollArmed = performance.now() + 2000; }
   // An outpost falls: its mark stamps down in the attackers' color.
   postFell(i) { const e = $(`#hud-post-${i}`); if (!e) return; e.classList.remove('just'); void e.offsetWidth; e.classList.add('just'); setTimeout(() => e.classList.remove('just'), 950); }
-  // The fort opens: the banner's bar grows in beside the outposts' marks.
-  fortOpens() { const e = $('.capture'); e.classList.remove('opening'); void e.offsetWidth; e.classList.add('opening'); setTimeout(() => e.classList.remove('opening'), 1400); }
+  // The fort opens: the banner's mark stamps in as the one to go for now.
+  fortOpens() { const e = $('#hud-flag'); e.classList.remove('just'); void e.offsetWidth; e.classList.add('just'); setTimeout(() => e.classList.remove('just'), 950); }
 
+  // One line of words at a time, and none while a title is up. A new one waits until the one showing has had a
+  // moment; only the latest waits (older news is stale by then).
   toast(text, ms = 2200) {
+    const now = performance.now(), hold = Math.max(this.quietUntil || 0, (this.toastAt || 0) + 1200);
+    clearTimeout(this.toastQ);
+    if (now < hold) { this.toastQ = setTimeout(() => this.toast(text, ms), hold - now + 20); return; }
     const t = $('#toast');
     t.textContent = text; t.style.opacity = '1';
+    this.toastAt = now;
+    document.body.classList.add('toasting');
     clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => { t.style.opacity = '0'; }, ms);
+    this.toastT = setTimeout(() => { t.style.opacity = '0'; document.body.classList.remove('toasting'); }, ms);
   }
+  // Words for what a picture or a sound has already said: only while a player is new.
+  echo(text, ms) { if (this.novice) this.toast(text, ms); }
 
   banner(title, sub, ms = 2800) {
     const b = $('#banner');
@@ -513,6 +567,9 @@ export class UI {
     b.style.animation = 'none'; void b.offsetWidth; b.style.animation = '';
     clearTimeout(this.bannerT);
     this.bannerT = setTimeout(() => { b.hidden = true; }, ms);
+    // The title has the floor.
+    this.quietUntil = performance.now() + Math.min(ms, 3200);
+    clearTimeout(this.toastT); $('#toast').style.opacity = '0'; document.body.classList.remove('toasting');
   }
 
   roundOver(round, took, game) {
@@ -545,8 +602,9 @@ export class UI {
     if (s.cq) this.updateCq(s, set);
     const atk = s.myTeam === s.attackers;
     if (!s.cq) {
-      set('#hud-round', 'round', s.round, (e, v) => { e.textContent = `Round ${v + 1} of 2`; });
-      set('#hud-role', 'role', atk, (e, v) => { e.textContent = v ? 'Attacking' : 'Defending'; e.className = v ? 'atk' : 'def'; });
+      // Your part (swords or a shield, in your color) and a dot for each round begun.
+      set('#hud-round', 'round', s.round, (e, v) => { [...e.children].forEach((d, i) => d.classList.toggle('on', i <= v)); });
+      set('#hud-role', 'role', `${atk}|${s.myTeam}`, (e) => { useIc(e, atk ? 'swords' : 'shield'); e.className = `role t${s.myTeam}`; e.title = atk ? 'Attacking' : 'Defending'; $('#hud-role-word').textContent = atk ? 'Attack' : 'Defend'; });
       // Time added (an outpost taken, the fort opened): the clock rolls up to it rather than jumping. In overtime it
       // sits at nothing and throbs.
       const now = performance.now();
@@ -559,27 +617,41 @@ export class UI {
       this.clockLast = s.phaseT; this.clockPhase = s.phase;
       let shown = s.phaseT;
       if (this.clockRoll) { const k = (now - this.clockRoll.at) / 1100; if (k >= 1 || s.phase !== 'live') this.clockRoll = null; else shown = this.clockRoll.from + (s.phaseT - this.clockRoll.from) * k * k * (3 - 2 * k); }
-      const label = s.phase === 'prep' ? `Get ready ${fmtTime(s.phaseT)}` : s.phase === 'end' ? 'Round over' : fmtTime(shown);
-      set('#hud-time', 'time', label, (e, v) => { e.textContent = v; });
+      set('#hud-time', 'time', s.phase === 'end' ? '' : fmtTime(shown), (e, v) => { e.textContent = v; });
+      set('#hud-time', 'prep', s.phase === 'prep', (e, v) => { e.classList.toggle('prep', v); });
       set('#hud-time', 'ot', s.overtime && s.phase === 'live', (e, v) => { e.classList.toggle('ot', v); });
-      // The outposts: a mark for each until the fort opens; then the banner's bar, with the marks small beside it.
-      const posts = s.posts?.length ? s.posts : null;
-      set('#hud-posts', 'postsOn', !!posts, (e, v) => { e.hidden = !v; });
-      set('.capture', 'capStage', posts ? s.stage : 2, (e, v) => { e.classList.toggle('stage1', v === 1); e.classList.toggle('fort', !!posts && v === 2); });
-      if (posts) posts.forEach((v, i) => {
-        const k = v < 0 ? 1 : v / 100, cont = !!(s.postCont & (1 << i));
-        set(`#hud-post-${i}`, `post${i}`, `${v}|${cont}|${s.attackers}`, (e) => { e.style.setProperty('--k', k); e.style.setProperty('--atk', TEAMS[s.attackers].main); e.classList.toggle('taken', v < 0); e.classList.toggle('cont', cont); });
+      // The way in, left to right: each outpost, the gate, the banner. A ring fills in the attackers' color as a thing
+      // is taken (or broken) and stamps solid when it falls; the one being fought over swells.
+      const posts = s.posts?.length ? s.posts : null, stage = posts ? s.stage : 2, col = TEAMS[s.attackers].main;
+      for (const i of [0, 1]) {
+        const v = posts ? posts[i] : null, cont = !!(s.postCont & (1 << i));
+        set(`#hud-post-${i}`, `post${i}`, v == null ? 'none' : `${v}|${cont}|${s.attackers}|${stage}`, (e) => {
+          e.hidden = v == null;
+          if (v == null) return;
+          e.style.setProperty('--k', v < 0 ? 1 : v / 100); e.style.setProperty('--c', col);
+          e.classList.toggle('taken', v < 0); e.classList.toggle('cont', cont); e.classList.toggle('live', stage === 1 && (v > 0 || cont));
+          if (s.postNames?.[i]) { e.title = s.postNames[i]; e.lastElementChild.textContent = s.postNames[i].replace(/^the /i, ''); }
+        });
+      }
+      // The gate: its ring is the damage done; down, it's solid; going back up, the ring unwinds.
+      const gk = s.gateUp ? 1 - s.gate : 1 - s.gateWork;
+      set('#hud-gate', 'gate', `${s.gateUp}|${Math.round(gk * 50)}|${stage}|${s.attackers}`, (e) => {
+        e.style.setProperty('--k', gk.toFixed(2)); e.style.setProperty('--c', col);
+        e.classList.toggle('taken', !s.gateUp && s.gateWork <= 0); e.classList.toggle('hurt', s.gateUp ? s.gate < 0.4 : s.gateWork > 0);
+        e.classList.toggle('dim', stage === 1 && s.gateUp && s.gate > 0.995);
+        e.title = s.gateUp ? (s.gate > 0.995 ? 'The gate holds' : `The gate: ${Math.max(1, Math.round(s.gate * 100))}%`) : 'The gate is down';
       });
-      set('#hud-cap', 'cap', Math.round(s.progress * 100), (e, v) => { e.style.width = v + '%'; e.style.background = TEAMS[s.attackers].main; });
-      const capText = s.contested ? 'Contested!' : s.progress > 0 ? `Banner ${Math.round(s.progress * 100)}%` : atk ? 'Take the banner' : 'Guard the banner';
-      set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
+      set('#hud-flag', 'flag', `${Math.round(s.progress * 100)}|${s.contested}|${stage}|${s.attackers}`, (e) => {
+        e.style.setProperty('--k', s.progress.toFixed(2)); e.style.setProperty('--c', col);
+        e.classList.toggle('cont', !!s.contested); e.classList.toggle('live', stage === 2); e.classList.toggle('dim', stage === 1);
+      });
     }
     // A friend to help up, or something to mend, in front of you.
     // (Failing those: something within reach to pick up, or the thing in your paws to throw.)
     const m = s.mend, h = s.help, pk = m || h || this.kid ? null : s.pick;
     set('#mend', 'mendOn', !!(m || h || pk), (e, v) => { e.hidden = !v; });
     set('#mend', 'mendBtn', !!(m || h || (pk && pk.take)), (e, v) => { document.body.classList.toggle('canmend', v); });
-    set('.tb.build', 'helpBtn', h ? 'Help' : pk ? 'Grab' : 'Mend', (e, v) => { e.textContent = v; });
+    set('.tb.build', 'helpBtn', h ? 'Help' : pk ? 'Grab' : 'Mend', (e, v) => { e.querySelector('b').textContent = v; useIc(e, v === 'Help' ? 'heart' : v === 'Grab' ? 'paw' : 'hammer'); });
     set('#mend-key', 'mendKey', h ? this.helpKey() : pk ? (pk.carry ? (this.mode === 'pad' ? 'RT' : this.mode === 'touch' ? 'Attack' : 'Click') : this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Grab' : 'F') : this.mendKey(), (e, v) => { e.textContent = v; });
     if (pk) {
       set('#mend-text', 'mendT', pk.carry ? `Throw the ${pk.carry}` : `Pick up the ${pk.take}`, (e, v) => { e.textContent = v; });
@@ -597,15 +669,10 @@ export class UI {
       set('#mend-bar', 'mendP', Math.round(m.pct * 100), (e, v) => { e.style.width = v + '%'; });
       set('#mend', 'mendB', m.busy, (e, v) => { e.classList.toggle('busy', v); });
     }
-    if (!s.cq) {
-      // How the gate's doing.
-      const gt = s.gateUp ? (s.gate > 0.995 ? 'Gate holds' : `Gate ${Math.max(1, Math.round(s.gate * 100))}%`) : s.gateWork > 0 ? `Gate rising ${Math.round(s.gateWork * 100)}%` : 'Gate down';
-      set('#hud-gate', 'gate', gt, (e, v) => { e.textContent = v; e.className = s.gateUp ? (s.gate < 0.4 ? 'hurt' : '') : 'down'; });
-    }
     const self = s.self, p = s.pred;
     // On the ground.
     const dn = s.down;
-    set('#down', 'downOn', !!dn, (e, v) => { e.hidden = !v; $('.tb.jump').textContent = v ? 'Give up' : 'Jump'; });
+    set('#down', 'downOn', !!dn, (e, v) => { e.hidden = !v; $('.tb.jump b').textContent = v ? 'Give up' : 'Jump'; });
     if (dn) {
       const on = dn.by || dn.help > 0;
       set('#down-bar', 'downB', !!on, (e, v) => { e.classList.toggle('helped', v); });
@@ -616,12 +683,25 @@ export class UI {
     if (self) {
       const max = SPECIES[self.species] ? SPECIES[self.species].hp : 100;
       const hp = Math.max(0, self.hp);
-      set('#hud-hp', 'hp', hp, (e, v) => { e.style.width = (v / max) * 100 + '%'; e.classList.toggle('low', v / max < 0.35); });
-      set('#hud-hp-text', 'hpt', hp, (e, v) => { e.textContent = v; });
+      // Health: the ring round your portrait (a bar on a phone), red when it's low. The number shows for a moment
+      // whenever it changes.
+      set('#hud-hp', 'hp', `${hp}/${max}`, (e) => {
+        const k = Math.min(1, hp / max), box = $('#hud-vitals');
+        e.style.width = k * 100 + '%';
+        box.style.setProperty('--hp', k.toFixed(3)); box.classList.toggle('low', k < 0.35);
+        $('#hud-hp-text').textContent = hp;
+        box.classList.add('chg'); clearTimeout(this.hpT); this.hpT = setTimeout(() => box.classList.remove('chg'), 1600);
+      });
       if (!self.alive) {
         if (s.cq) this.spawnChoice(s);
-        const t = Math.ceil(self.respawn / 10);
-        $('#dead-title').textContent = s.phase === 'end' ? (s.cq ? 'Battle over' : 'Round over') : t > 0 ? `Back in ${t}` : 'Getting up…';
+        // How long: a number in a ring that winds down. (None between rounds: the title says why.)
+        const t = Math.ceil(self.respawn / 10), end = s.phase === 'end';
+        set('#dead-title', 'deadT', end ? -1 : t, (e, v) => {
+          if (v > (this.deadMax || 0) || L.deadWas == null || v > L.deadWas) this.deadMax = Math.max(v, 1);
+          L.deadWas = v;
+          e.hidden = v < 0; e.textContent = v > 0 ? v : '';
+          e.style.setProperty('--k', v > 0 ? (v / this.deadMax).toFixed(2) : 0);
+        });
         const want = self.want + s.myTeam;
         if (L.deadWant !== want || !$('#dead-species').children.length) {
           L.deadWant = want;
@@ -644,32 +724,34 @@ export class UI {
       set('#hud-ab-uses', 'abNext', many && p.cd > 0 ? Math.round((1 - p.cd / ab.cd) * 20) : -1, (e, v) => {
         for (const el of [e, $('#touch-uses')]) el.style.setProperty('--next', v < 0 ? '100%' : v * 5 + '%');
       });
-      set('.tb.ability', 'tbcd', Math.round(k * 50), (e, v) => { e.style.setProperty('--cd', v * 2 + '%'); e.classList.toggle('out', v > 0); });
-      set('#hud-ab-cd', 'abcd', Math.round(k * 100), (e, v) => {
-        const was = e.parentElement.classList.contains('ready');
-        e.style.height = v + '%'; e.parentElement.classList.toggle('ready', v === 0);
-        // The skill coming back: a pulse and a soft chime.
-        if (v === 0 && !was && this.onReady) { e.parentElement.classList.remove('pulse'); void e.parentElement.offsetWidth; e.parentElement.classList.add('pulse'); this.onReady(); }
+      // The skill's button is its own clock: a dark wedge sweeps away as it comes back, then a pulse and a soft chime.
+      set('#hud-ability', 'abcd', Math.round(k * 100), (e, v) => {
+        const was = e.classList.contains('out'), tb = $('.tb.ability');
+        for (const el of [e, tb]) {
+          el.style.setProperty('--cd', (v / 100).toFixed(2)); el.classList.toggle('out', v > 0);
+          if (v === 0 && was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+        }
+        if (v === 0 && was && this.onReady) this.onReady();
       });
-      set('#hud-buff', 'buff', p.buffT > 0, (e, v) => { e.hidden = !v; });
-      // The guard: what's left of it, and whether it's out until it comes back.
+      set('#hud-buff', 'buff', p.buffT > 0, (e, v) => { e.hidden = !v; $('#hud-vitals').classList.toggle('buff', v); });
+      // The guard, by the crosshair: what's left of it, and whether it's out until it comes back.
       const bl = SPECIES[p.species].block;
       const kicks = !!SPECIES[p.species].kick;
-      set('#hud-guard', 'gShow', !!bl || kicks, (e, v) => { e.style.display = v ? '' : 'none'; });
-      set('.tb.block', 'kickBtn', kicks, (e, v) => { e.textContent = v ? 'Kick' : 'Block'; $('#hud-guard').classList.toggle('kick', v); });
-      // The Fox kicks instead: the bar is how soon it can again.
+      set('.tb.block', 'kickBtn', kicks, (e, v) => { e.querySelector('b').textContent = v ? 'Kick' : 'Block'; useIc(e, v ? 'boot' : 'shield'); $('#guard-aim').classList.toggle('kick', v); });
       if (kicks) {
-        set('#hud-guard-fill', 'gk', Math.round((1 - p.kickCd / KICK.cd) * 100), (e, v) => { e.style.width = v + '%'; });
-        set('#hud-guard', 'gOut', 'kick', (e) => { e.classList.remove('out'); $('#guard-aim').classList.remove('out'); $('#hud-guard-text').textContent = 'Kick'; });
+        // The Fox kicks instead: the same mark (and a wedge on the button) show how soon it can again.
+        const kc = Math.round((p.kickCd / KICK.cd) * 50);
+        set('#guard-aim i', 'gk', 'k' + kc, (e) => { e.style.width = 100 - kc * 2 + '%'; const tb = $('.tb.block'); tb.style.setProperty('--cd', (kc / 50).toFixed(2)); tb.classList.toggle('out', kc > 0); });
+        set('#guard-aim', 'gOut', 'kick', (e) => { e.classList.remove('out'); });
+      } else if (bl) {
+        const gk = Math.round((p.guard / bl.guard) * 100);
+        set('#guard-aim i', 'gk', gk, (e, v) => { e.style.width = v + '%'; if (p.guardOut) $('.tb.block').style.setProperty('--cd', (1 - v / 100).toFixed(2)); });
+        set('#guard-aim', 'gOut', p.guardOut, (e, v) => { e.classList.toggle('out', v); $('.tb.block').classList.toggle('out', v); });
       }
-      if (bl) {
-        const k = Math.round((p.guard / bl.guard) * 100);
-        set('#hud-guard-fill', 'gk', k, (e, v) => { e.style.width = v + '%'; $('#guard-aim i').style.width = v + '%'; });
-        set('#hud-guard', 'gOut', p.guardOut, (e, v) => { e.classList.toggle('out', v); $('#guard-aim').classList.toggle('out', v); $('#hud-guard-text').textContent = v ? 'Broken' : 'Block'; });
-      }
-      set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5 || p.ripT > 0), (e, v) => { e.classList.toggle('on', v); });
+      set('#guard-aim', 'gAim', !p.down && (kicks ? p.kickCd > 0 : !!bl && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5 || p.ripT > 0)), (e, v) => { e.classList.toggle('on', v); });
       // A blow just held on the guard: gold while the attack button will riposte.
       set('#guard-aim', 'gRip', !!bl && !p.down && p.ripT > 0, (e, v) => { e.classList.toggle('rip', v); });
+      if (p.blocking) this.coach.did('block');
       // ...and, so it can't be missed in a melee: a ring at the crosshair running down with the moment left, the button
       // to press, a gold edge to the screen and a chime as it opens, and the first time ever, a word on what it is.
       const ripOn = !!bl && !p.down && p.ripT > 0;
@@ -688,15 +770,12 @@ export class UI {
       const w = SPECIES[p.species].weapon;
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });
-      // The bow: whether there's an arrow on the string, and a bar that fills while the next is fetched.
-      // (The crossbow's the same, with a bundle of sticks.)
-      const bow = w.kind === 'bow' || w.kind === 'crossbow';
-      set('#hud-quiver', 'qshow', bow, (e, v) => { e.hidden = !v; });
-      if (bow) {
-        const busy = p.nockT > 0;
-        set('#hud-q-fill', 'qf', busy ? Math.round((1 - p.nockT / w.nock) * 50) : 0, (e, v) => { e.style.width = v * 2 + '%'; });
-        set('#hud-q-label', 'ql', busy ? 'Reloading' : w.kind === 'bow' ? 'Arrow ready' : 'Sticks loaded', (e, v) => { e.textContent = v; e.parentElement.classList.toggle('busy', busy); });
-      }
+      // The arrow on the string (or the bundle in the crossbow) is the "ready". This fills, by the crosshair, only
+      // while the next one is fetched.
+      const busy = (w.kind === 'bow' || w.kind === 'crossbow') && p.nockT > 0 && !p.down;
+      set('#hud-quiver', 'qshow', busy, (e, v) => { e.hidden = !v; });
+      if (busy) set('#hud-q-fill', 'qf', Math.round((1 - p.nockT / w.nock) * 50), (e, v) => { e.style.width = v * 2 + '%'; });
     }
+    this.coach.tick(p, !!(s.mend || s.help || pk));
   }
 }
