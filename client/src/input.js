@@ -16,6 +16,9 @@ export class Input {
     this.onPause = null; this.onBoard = null; this.onSwitch = null;
     this.padPrev = [];
     this.padLookX = 0; this.padLookY = 0;
+    // Kid Gloves: one stick moves (either stick on a controller, anywhere on a touch screen), and every button attacks.
+    // The steering, aiming and the rest are done in kidgloves.js.
+    this.kid = false;
 
     addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -23,7 +26,7 @@ export class Input {
       if (!this.enabled) return;
       // Each press of a skill key is a press of its own, even with the other skill key held or a tap quicker than one
       // step. (Q isn't one: it blocks, for anyone on a trackpad with no easy right click.)
-      if (!e.repeat && (e.code === 'KeyE' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
+      if (!e.repeat && !this.kid && (e.code === 'KeyE' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
       if (e.code === 'Tab') { e.preventDefault(); this.onBoard && this.onBoard(true); }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
@@ -81,7 +84,9 @@ export class Input {
           else (this.t.btns || (this.t.btns = new Map())).set(tc.identifier, { k, el: btn });
           continue;
         }
-        if (zoneOf(tc.clientX) === 'move' && !this.t.move) {
+        // (Kid Gloves: a thumb anywhere moves, and a second one attacks.)
+        if (this.kid && this.t.move && !this.t.kidAtk) { this.t.kidAtk = tc.identifier; this.t.held.attack = true; continue; }
+        if ((this.kid || zoneOf(tc.clientX) === 'move') && !this.t.move) {
           this.t.move = { id: tc.identifier, ox: tc.clientX, oy: tc.clientY, x: tc.clientX, y: tc.clientY };
           stick.style.left = tc.clientX + 'px'; stick.style.top = tc.clientY + 'px'; stick.classList.add('on');
           knob.style.transform = 'translate(-50%, -50%)';
@@ -112,6 +117,7 @@ export class Input {
       for (const tc of e.changedTouches) {
         if (this.t.move && tc.identifier === this.t.move.id) { this.t.move = null; stick.classList.remove('on'); }
         if (this.t.look && tc.identifier === this.t.look.id) this.t.look = null;
+        if (this.t.kidAtk === tc.identifier) { this.t.kidAtk = null; this.t.held.attack = false; }
         if (this.t.attack && tc.identifier === this.t.attack.id) { this.t.held.attack = false; this.t.attack.el.classList.remove('down'); this.t.attack = null; }
         const b = this.t.btns && this.t.btns.get(tc.identifier);
         if (b) { this.t.held[b.k] = false; b.el.classList.remove('down'); this.t.btns.delete(tc.identifier); }
@@ -173,6 +179,8 @@ export class Input {
     if (m) { const dx = m.x - m.ox, dy = m.y - m.oy, d = Math.hypot(dx, dy); if (d > 6) { const kk = Math.min(1, d / 56); mx += (dx / d) * kk; mz -= (dy / d) * kk; } }
     const th = this.t.held;
     attack = attack || th.attack; block = block || th.block; jump = jump || th.jump; abSrc.push(!!th.ability); build = build || th.build;
+    // Kid Gloves on a keyboard: Space or Enter attack too; nothing else but moving.
+    if (this.kid) { attack = attack || !!k.Space || !!k.Enter || !!k.NumpadEnter; block = jump = build = false; abSrc.length = 0; }
 
     // Controller.
     const p = this.pad();
@@ -182,11 +190,18 @@ export class Input {
       const [rx, ry] = dz(p.axes[2] || 0, p.axes[3] || 0);
       const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.35));
       if (lx || ly || rx || ry || p.buttons.some((x) => x.pressed)) this.mode = 'pad';
-      mx += lx; mz -= ly;
-      const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
-      dyaw -= curve(rx) * 3.3 * S.sensPad * dt;
-      dpitch -= curve(ry) * 2.3 * S.sensPad * dt;
-      attack = attack || b(7); block = block || b(6); jump = jump || b(0); abSrc.push(b(2), b(5), b(4)); build = build || b(3);
+      if (this.kid) {
+        // Either stick moves (whichever is pushed further); any face button, bumper, trigger or stick click attacks.
+        const [ux, uy] = Math.hypot(rx, ry) > Math.hypot(lx, ly) ? [rx, ry] : [lx, ly];
+        mx += ux; mz -= uy;
+        attack = attack || [0, 1, 2, 3, 4, 5, 6, 7, 10, 11].some(b);
+      } else {
+        mx += lx; mz -= ly;
+        const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
+        dyaw -= curve(rx) * 3.3 * S.sensPad * dt;
+        dpitch -= curve(ry) * 2.3 * S.sensPad * dt;
+        attack = attack || b(7); block = block || b(6); jump = jump || b(0); abSrc.push(b(2), b(5), b(4)); build = build || b(3);
+      }
     }
     // The skill: a press on any one source (touch button, any of three pad buttons) counts, whatever the others are doing.
     const was = this.abPrev || [];
@@ -214,7 +229,7 @@ export class Input {
     if (!p) return { board: false, pause: false, switch: false };
     const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
     const pause = b(9) && !this.prevPause; this.prevPause = b(9);
-    const sw = b(12) && !this.prevSwitch; this.prevSwitch = b(12);
+    const sw = b(12) && !this.prevSwitch && !this.kid; this.prevSwitch = b(12);
     return { board: b(8), pause, switch: sw };
   }
 }

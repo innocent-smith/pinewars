@@ -47,6 +47,7 @@
       <button data-mode="conquest"><b>Conquest</b><small>Five banners by the river at Brackenford</small></button>
     </div>
     <div id="mu-pick"></div>
+    <button class="kid-toggle" type="button" aria-pressed="false"><i class="kid-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 28.5V15.5C10 9.5 12.6 5 17 5s6.8 3.6 6.8 8.2v4.2l2.3-2.4c1.6-1.6 4.1.3 2.8 2.2l-5.1 7.3v4z" fill="currentColor" stroke="#2a1d15" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 24.6h13.8" stroke="#2a1d15" stroke-width="2.4" stroke-linecap="round"/></svg></i><span><b>Kid Gloves</b><small>For little ones: one stick plays. Steering, aiming and attacking are done for you.</small></span><em aria-hidden="true"></em></button>
     <div class="pick-foot">
       <p class="note" id="mu-note">Sides swap after the first round.</p>
       <button id="btn-mu-back" class="big">Back</button>
@@ -78,6 +79,7 @@
     <div class="right">
       <div class="card">
         <h2>Pick your creature</h2>
+        <button class="kid-toggle" type="button" aria-pressed="false"><i class="kid-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 28.5V15.5C10 9.5 12.6 5 17 5s6.8 3.6 6.8 8.2v4.2l2.3-2.4c1.6-1.6 4.1.3 2.8 2.2l-5.1 7.3v4z" fill="currentColor" stroke="#2a1d15" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 24.6h13.8" stroke="#2a1d15" stroke-width="2.4" stroke-linecap="round"/></svg></i><span><b>Kid Gloves</b><small>For little ones: one stick plays. Steering, aiming and attacking are done for you.</small></span><em aria-hidden="true"></em></button>
         <div id="species" class="species-grid"></div>
       </div>
       <div class="card start-card">
@@ -128,7 +130,7 @@
   <div class="hud-bottom">
     <div class="vitals card">
       <img id="hud-portrait" alt="">
-      <div class="who"><span id="hud-species">Wolf</span><span id="hud-buff" hidden>Rallied</span></div>
+      <div class="who"><span id="hud-species">Wolf</span><span id="hud-buff" hidden>Rallied</span><span id="hud-kid" title="Kid Gloves"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 28.5V15.5C10 9.5 12.6 5 17 5s6.8 3.6 6.8 8.2v4.2l2.3-2.4c1.6-1.6 4.1.3 2.8 2.2l-5.1 7.3v4z" fill="currentColor" stroke="#2a1d15" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 24.6h13.8" stroke="#2a1d15" stroke-width="2.4" stroke-linecap="round"/></svg></span></div>
       <div class="hp"><i id="hud-hp"></i><span id="hud-hp-text">120</span></div>
       <div class="guard" id="hud-guard"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l11 3.5v9c0 7-4.5 11-11 13.5C9.5 26.5 5 22.5 5 15.5v-9z"/></svg><div><i id="hud-guard-fill"></i></div><span id="hud-guard-text">Block</span></div>
     </div>
@@ -201,6 +203,7 @@
     <label class="field"><span>Mouse look speed <output id="o-sens-mouse"></output></span><input type="range" id="s-sens-mouse" min="0.2" max="3" step="0.05"></label>
     <label class="field"><span>Controller look speed <output id="o-sens-pad"></output></span><input type="range" id="s-sens-pad" min="0.2" max="3" step="0.05"></label>
     <label class="field"><span>Touch look speed <output id="o-sens-touch"></output></span><input type="range" id="s-sens-touch" min="0.2" max="3" step="0.05"></label>
+    <button class="kid-toggle" type="button" aria-pressed="false"><i class="kid-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 28.5V15.5C10 9.5 12.6 5 17 5s6.8 3.6 6.8 8.2v4.2l2.3-2.4c1.6-1.6 4.1.3 2.8 2.2l-5.1 7.3v4z" fill="currentColor" stroke="#2a1d15" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 24.6h13.8" stroke="#2a1d15" stroke-width="2.4" stroke-linecap="round"/></svg></i><span><b>Kid Gloves</b><small>For little ones: one stick plays. Steering, aiming and attacking are done for you.</small></span><em aria-hidden="true"></em></button>
     <div class="setting"><span>Aim assist <small>(controller and touch)</small></span><div class="seg" id="seg-assist"><button data-a="0">Off</button><button data-a="1">Light</button><button data-a="1.6">Strong</button></div></div>
     <label class="check"><input type="checkbox" id="s-invert"> Invert up and down</label>
     <label class="field"><span>Field of view <output id="o-fov"></output></span><input type="range" id="s-fov" min="60" max="100" step="1"></label>
@@ -220,6 +223,7 @@
     <p>In <b>Conquest</b> at Brackenford, two sides camp either side of a river and fight over five banners: a mill and a cave on each bank, and a ruined shrine on the isle in the middle. Stand in a banner's ring to pull it your way; more of you pull faster, and while foes are in the ring as well it's contested. Each side starts with a store of tickets. Every creature knocked out costs one, and a side holding fewer banners than the other loses more as the clock runs. The first side out of tickets loses. Knocked out, you can come back at your camp or at any banner you hold (click, press Q and E, or LB and RB on a controller). The river can't be waded: three bridges cross it. Break a bridge's rail and you can knock a foe off into the water, and the river carries them away.</p>
     <p>Every wall, door, tower and hut can be broken. Badgers and moles are best at it. A mole's powder keg blows a hole in almost anything. A beaver's skill does the opposite: it throws up a barricade of woven sticks that stops arrows and anyone trying to get by until it's smashed, and a beaver keeps two standing. Its crossbow sprays a bundle of sticks, deadly up close and weak far off. Defenders can mend the palisade and the gate: stand by a broken or damaged piece and hold the mend button. More of you working together is quicker, but nothing goes back up while someone's standing in the gap.</p>
     <p><b>Blocking</b> stops everything that comes at you from the front, arrows included, but each blow wears the block bar down. Once it's empty you can't block until it has filled right back up. The Fox has no block: its block button is a kick that shoves back whoever is in front, hurts them a little, and can finish off someone on the ground. <b>Knocked down</b>, you can crawl, and a friend who stands by you and holds the mend button gets you back up. Another blow or two while you're down puts you out for good.</p>
+    <p><b>Kid Gloves</b> (a switch on the choosing screen and in Settings) is for little ones: one stick plays the whole game. Push it to go, and your creature finds the way to the fight (follow the golden paw prints), turns to any foe in front of it and fights by itself. Pull back to turn round and run. Stand still by a fallen friend to get them up, or by a broken wall to mend it when defending. Any button attacks too.</p>
     <div class="controls">
       <div><h3>Keyboard and mouse</h3><ul><li><b>WASD</b> move</li><li><b>Mouse</b> look</li><li><b>Left click</b> attack: quick clicks chain three blows, hold then let go to lunge (or draw a bow, or loose a crossbow)</li><li><b>Right click</b> or <b>Q</b> (hold) block (Fox: kick); left click just after blocking a blow hits straight back, with a melee weapon</li><li><b>Space</b> jump</li><li><b>E</b> or <b>Shift</b> skill</li><li><b>F</b> (hold) get a fallen friend up, or mend walls when defending</li><li><b>B</b> switch creature or side</li><li><b>Tab</b> scores, <b>Esc</b> menu</li></ul></div>
       <div><h3>Controller</h3><ul><li><b>Left stick</b> move</li><li><b>Right stick</b> look</li><li><b>RT</b> attack (hold to lunge), <b>LT</b> block (Fox: kick); RT just after blocking a blow hits straight back, with a melee weapon</li><li><b>A</b> jump</li><li><b>X</b> or <b>RB</b> skill</li><li><b>Y</b> (hold) get a fallen friend up, or mend walls when defending</li><li><b>D-pad up</b> switch creature or side</li><li><b>View</b> scores, <b>Menu</b> pause</li></ul></div>

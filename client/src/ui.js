@@ -364,9 +364,10 @@ export class UI {
     $('#dead-species').innerHTML = '';
     $('#hud-species').textContent = s.name;
     $('#hud-ab-name').textContent = s.ability.name;
-    // The first time out with each creature, a word on how it fights.
+    // The first time out with each creature, a word on how it fights. (With Kid Gloves on, a word on that instead.)
     this.told = this.told || new Set();
-    if (!this.told.has(sp)) {
+    if (this.kid) this.kidTip();
+    else if (!this.told.has(sp)) {
       this.told.add(sp);
       const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'click';
       let tip = { fox: `Hold ${press} to draw, let go to loose. You reload after every shot. ${this.mode === 'touch' ? 'The Kick button shoves' : this.mode === 'pad' ? 'LT kicks' : 'Right click or Q kicks'} a foe back.`, badger: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, mole: `Quick ${press}s chain three blows. Hold, then let go, for a leaping smash.`, beaver: `${press === 'click' ? 'Click' : press} to loose a spray of sticks: deadly up close, weak far off. ${this.mode === 'touch' ? 'Skill' : this.mode === 'pad' ? 'X' : 'E'} throws up a barricade in front of you.` }[sp] || `Quick ${press}s chain three blows. Hold, then let go, to lunge.`;
@@ -375,6 +376,14 @@ export class UI {
       if (rip) tip += ` Block a blow, then ${press} to hit straight back.`;
       clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(tip, (sp === 'fox' || sp === 'beaver' ? 5200 : 4200) + (rip ? 1400 : 0)), 1500);
     }
+  }
+
+  // Once a visit (or when it's just been switched on): how Kid Gloves plays.
+  kidTip(now) {
+    if (this.kidTold && !now) return;
+    this.kidTold = true;
+    const how = this.mode === 'touch' ? 'Put a thumb anywhere and slide it' : this.mode === 'pad' ? 'Push the stick' : 'Push the stick (or the arrow keys)';
+    clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(`Kid Gloves: ${how} to go. Your creature finds the way, turns to foes and fights by itself. Follow the paw prints!`, 6000), now ? 200 : 1500);
   }
 
   setInputMode(mode) {
@@ -550,12 +559,12 @@ export class UI {
     set('.tb.build', 'helpBtn', !!h, (e, v) => { e.textContent = v ? 'Help' : 'Mend'; });
     set('#mend-key', 'mendKey', h ? this.helpKey() : this.mendKey(), (e, v) => { e.textContent = v; });
     if (h) {
-      set('#mend-text', 'mendT', h.busy ? `Getting ${h.name} up` : `Hold to get ${h.name} up`, (e, v) => { e.textContent = v; });
+      set('#mend-text', 'mendT', h.busy ? `Getting ${h.name} up` : `${this.kid ? 'Stand still' : 'Hold'} to get ${h.name} up`, (e, v) => { e.textContent = v; });
       set('#mend-bar', 'mendP', Math.round(h.pct * 100), (e, v) => { e.style.width = v + '%'; });
       set('#mend', 'mendB', h.busy, (e, v) => { e.classList.toggle('busy', v); });
     } else if (m) {
       const what = m.k === 'door' ? 'gate' : 'wall';
-      const text = m.blocked ? "Someone's in the way" : m.busy ? (m.up ? `Mending the ${what}` : `Rebuilding the ${what}`) : m.up ? `Hold to mend the ${what}` : `Hold to rebuild the ${what}`;
+      const text = m.blocked ? "Someone's in the way" : m.busy ? (m.up ? `Mending the ${what}` : `Rebuilding the ${what}`) : m.up ? `${this.kid ? 'Stand still' : 'Hold'} to mend the ${what}` : `${this.kid ? 'Stand still' : 'Hold'} to rebuild the ${what}`;
       set('#mend-text', 'mendT', text, (e, v) => { e.textContent = v; });
       set('#mend-bar', 'mendP', Math.round(m.pct * 100), (e, v) => { e.style.width = v + '%'; });
       set('#mend', 'mendB', m.busy, (e, v) => { e.classList.toggle('busy', v); });

@@ -14,9 +14,11 @@ function fixedFor(world) {
   const solid = new Uint8Array(N * N), cellPieces = new Array(N * N);
   // Steepness of each cell: steep banks are slow to climb, so routes prefer the ramp.
   const steep = new Float32Array(N * N);
+  const near = [];
   for (let i = 0; i < N * N; i++) {
     const x = cx(i), z = cz(i);
-    for (const c of world.circles) if (Math.hypot(c.x - x, c.z - z) < c.r + 0.45) { solid[i] = 1; break; }
+    // (Only trees and rocks near the cell can touch it: the world's own grid of them says which.)
+    for (const ci of world.circlesIn(x - 0.45, z - 0.45, x + 0.45, z + 0.45, near)) { const c = world.circles[ci]; if (Math.hypot(c.x - x, c.z - z) < c.r + 0.45) { solid[i] = 1; break; } }
     if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 1) solid[i] = 1;
     // Deep water (bridges are opened up again below).
     if (world.deep(x, z) || world.deep(x + 0.45, z) || world.deep(x - 0.45, z) || world.deep(x, z + 0.45) || world.deep(x, z - 0.45)) solid[i] = 1;

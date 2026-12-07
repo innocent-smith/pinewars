@@ -10,6 +10,7 @@ import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
 import { STEP_FEEL } from './render/renderer.js';
+import { KidGloves } from './kidgloves.js';
 // How far a step carries each of them, and how the view goes with it: up and down, side to side, and tipping.
 const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35, beaver: 1.45 };
 const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006], beaver: [0.026, 0.026, 0.008] };
@@ -53,6 +54,8 @@ export class ClientGame {
     this.fallen = []; this.tp = 0; // friends on the ground, and how far the view has drawn back to show me on it
     this.active = false;
     this.lastHurt = 0;
+    // Kid Gloves (a setting): the whole game on one stick, steered, aimed and fought for you. See kidgloves.js.
+    this.kid = false; this.kidGloves = new KidGloves(this);
     this.newStat();
     // Any key or click cuts the opening fly-over short.
     const skip = () => { if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t; };
@@ -101,6 +104,7 @@ export class ClientGame {
     if (this.cqv) this.r.cq?.setFlags(this.cqv);
     const w = this.world;
     w.reset();
+    if (this.kid) { this.kidGloves.prepare(w); this.kidGloves.reset(); }
     for (const id of msg.broken || []) { w.alive[id] = 0; w.hp[id] = 0; }
     for (const [id, hp] of msg.damaged || []) w.hp[id] = hp;
     // Barricades standing: where each section is, and what's left of the whole.
@@ -398,6 +402,7 @@ export class ClientGame {
       case 'bar': { // a barricade going up
         const [, b, owner, ...segs] = e, S = segs.map(barSeg);
         this.world.placeBar(b, S);
+        (this.barOwner ||= new Map()).set(b, owner);
         this.world.barIds(b).forEach((id, k) => this.r.pieces.rise(id, Math.abs(k - (BAR.segs - 1) / 2) * 0.05));
         let mid = null;
         for (const s of S) if (s) { mid = mid || s; fx.puff(s.x, s.y + 0.15, s.z, { size: 0.55, grow: 1.7, life: 0.75, vy: 0.3 }); fx.splinters(s.x, s.y + 0.6, s.z, '#7a5232', 2, 2.5, 0.12); }
@@ -905,8 +910,9 @@ export class ClientGame {
   frame(dt) {
     if (!this.active) return;
     { const n = performance.now(), ms = n - (this.frameAt || n), s = this.stat; this.frameAt = n; s.frames++; if (ms > 50) s.slow++; if (ms > s.worst) s.worst = ms; }
-    const inp = this.input.sample(dt);
-    const aim = this.aimAssist(inp, dt), friction = aim.friction;
+    let inp = this.input.sample(dt);
+    if (this.kid) inp = this.kidGloves.apply(inp, dt);
+    const aim = this.kid ? { friction: 1, yaw: 0, pitch: 0 } : this.aimAssist(inp, dt), friction = aim.friction;
     this.yaw += inp.dyaw * friction + aim.yaw;
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + inp.dpitch * friction + aim.pitch));
     // The weapon trails behind quick turns, then catches up.

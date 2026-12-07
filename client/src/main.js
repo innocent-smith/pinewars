@@ -21,7 +21,7 @@ const store = {
 };
 const coarse = matchMedia('(pointer: coarse)').matches;
 const BUILD = (document.querySelector('meta[name="pw-build"]') || {}).content || 'dev';
-const settings = Object.assign({ sens: 1, invertY: false, assist: 1, fov: 78, vol: 0.7, music: 0.5, motion: 1, quality: coarse ? 'low' : 'high' }, store.get('settings', {}));
+const settings = Object.assign({ sens: 1, invertY: false, assist: 1, fov: 78, vol: 0.7, music: 0.5, motion: 1, quality: coarse ? 'low' : 'high', kid: false }, store.get('settings', {}));
 
 // ---------- boot ----------
 $('#paper').style.backgroundImage = `url(${paperCanvas(256, 2).toDataURL()})`;
@@ -55,6 +55,15 @@ const net = {
 const game = new ClientGame({ renderer, world, net, input, hud: ui });
 game.fovBase = settings.fov;
 game.motion = settings.motion;
+// Kid Gloves: this player's own setting (kept on this device), shown and switched on every screen that has its switch.
+function setKid(on) {
+  settings.kid = !!on; input.kid = game.kid = ui.kid = settings.kid;
+  document.body.classList.toggle('kid', settings.kid);
+  document.querySelectorAll('.kid-toggle').forEach((b) => b.setAttribute('aria-pressed', String(settings.kid)));
+  store.set('settings', settings);
+}
+setKid(settings.kid);
+document.querySelectorAll('.kid-toggle').forEach((b) => b.addEventListener('click', () => { play('ui'); setKid(!settings.kid); if (settings.kid && game.active) ui.kidTip(true); }));
 const wake = () => { initAudio(); if (!game.active) startMusic(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); };
 addEventListener('pointerdown', wake); addEventListener('keydown', wake);
 ui.onReady = () => { if (game.active && game.pred) play('ready', null, 0.7); };
@@ -490,6 +499,8 @@ function padMenus() {
   if (!layer) return;
   // Knocked out: LB and RB step through where to come back (like Q and E), and Y opens the switch screen (like B).
   if (layer.id === 'dead') {
+    // (Kid Gloves: buttons mashed while knocked out change nothing. Menu still pauses.)
+    if (settings.kid) return;
     for (const b of pressed) {
       if ((b === 4 || b === 5) && game.mode === 'conquest' && !$('#dead-spawn').hidden) ui.cycleSpawn(b === 5 ? 1 : -1, game.spawnAt ?? -1);
       if (b === 3) { openSwitch(); return; }

@@ -45,6 +45,26 @@ smash through like any wall (`Nav.barricade`). Test: `node tools/netsim/beaver-t
 
 Controllers and phone touch controls work too.
 
+## Kid Gloves
+
+A setting for one player (its switch is on the choosing screen, in the lobby and in Settings; it's kept on that
+device) that makes the game playable by a small child with one stick, like the easy steering in a kart game:
+
+- **Push the stick to go.** Up runs ahead, a lean curves that way, hard to the side turns on the spot, and a pull right
+  back turns you round to run the other way. Let go and you stop. Either stick on a controller, a thumb anywhere on a
+  phone, or the arrow keys.
+- **The way is followed for you** while the stick is up: to the outpost, banner or fort being fought over, by its
+  bridges, round trees and walls, over little ledges with a hop, and never off the edge of a bridge. Golden paw prints
+  lead the way.
+- **Foes are fought for you.** One in front (or right beside you) is turned to and attacked: blows, arrows (and a kick
+  for one too close), crossbow sprays, and the creature's skill when it fits. Attackers break through walls in the way.
+- **Standing still** next to a fallen friend gets them up; defending, by a broken wall, mends it.
+- Any button attacks too. Buttons mashed while knocked out change nothing; the knocked-out kid comes back as the same
+  creature by themselves.
+
+It's all done on the page as input (`client/src/kidgloves.js`), so to the server a Kid Gloves player is an ordinary one.
+Test: `node tools/scratch/kid-live.mjs` and `kid-live2.mjs` (a local `PW_DEV=1` server, a pretend controller).
+
 ## Running it yourself
 
 Needs Node 20 or newer.

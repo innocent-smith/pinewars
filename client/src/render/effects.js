@@ -193,6 +193,30 @@ export class Effects {
       this.fpI = 0;
       scene.add(this.prints);
     }
+    // Golden paw prints that lead the way (Kid Gloves): bright enough to follow over grass, each glowing up and fading.
+    {
+      const tex = canvasTex(64, 64, (x) => {
+        const blob = (cx, cy, rx, ry, a = 0) => { x.beginPath(); x.ellipse(cx, cy, rx, ry, a, 0, Math.PI * 2); x.fill(); x.stroke(); };
+        x.fillStyle = '#ffd86b'; x.strokeStyle = '#2a1d15'; x.lineWidth = 3.5;
+        blob(32, 42, 12, 10);
+        blob(16.5, 24, 4.6, 6.2, -0.35); blob(26.5, 15, 4.8, 6.4, -0.1); blob(37.5, 15, 4.8, 6.4, 0.1); blob(47.5, 24, 4.6, 6.2, 0.35);
+      });
+      const n = 24;
+      const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
+      this.guideFade = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
+      geo.setAttribute('aFade', this.guideFade);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+      mat.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = aFade;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;').replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= vFade;');
+      };
+      mat.customProgramCacheKey = () => 'pw-guide-prints';
+      this.guides = new THREE.InstancedMesh(geo, mat, n);
+      this.guides.frustumCulled = false;
+      this.guideList = Array.from({ length: n }, () => ({ on: false }));
+      this.gpI = 0;
+      scene.add(this.guides);
+    }
     // Embers from the camp fire: tiny bright sparks that drift up and wink out.
     this.embers = [];
     for (let i = 0; i < 18; i++) {
@@ -436,6 +460,17 @@ export class Effects {
       f.spin = (Math.random() - 0.5) * 10; f.size = 0.13 + Math.random() * 0.08;
       f.s.material.color.set(color); f.s.material.rotation = Math.random() * 6; f.s.visible = true;
     }
+  }
+
+  // One golden print on the way to go (yaw: the way it points; side: -1 left, 1 right), glowing up then fading.
+  guidePrint(x, z, yaw, side, size = 0.62, life = 1.7) {
+    const i = this.gpI; this.gpI = (this.gpI + 1) % this.guideList.length;
+    const rx = -Math.cos(yaw), rz = Math.sin(yaw), px = x + rx * side * size * 0.5, pz = z + rz * side * size * 0.5;
+    const m = this._gm || (this._gm = new THREE.Matrix4()), q = this._gq || (this._gq = new THREE.Quaternion());
+    q.setFromAxisAngle(this._py || (this._py = new THREE.Vector3(0, 1, 0)), yaw + side * 0.12);
+    m.compose((this._gv || (this._gv = new THREE.Vector3())).set(px, groundHeight(px, pz) + 0.05, pz), q, (this._gs || (this._gs = new THREE.Vector3())).set(size * 0.85, 1, size));
+    this.guides.setMatrixAt(i, m); this.guides.instanceMatrix.needsUpdate = true;
+    Object.assign(this.guideList[i], { on: true, t: 0, life });
   }
 
   // side: -1 left foot, 1 right foot. yaw is the creature's facing (forward is -sin, -cos).
@@ -710,6 +745,17 @@ export class Effects {
         this.printFade.setX(i, a);
       });
       if (any) this.printFade.needsUpdate = true;
+    }
+    if (this.guideList) {
+      let any = false;
+      this.guideList.forEach((p, i) => {
+        if (!p.on) return;
+        p.t += dt; any = true;
+        const a = p.t > p.life ? 0 : 0.95 * Math.min(1, p.t / 0.12) * Math.min(1, (p.life - p.t) / 0.6);
+        if (a <= 0) p.on = false;
+        this.guideFade.setX(i, a);
+      });
+      if (any) this.guideFade.needsUpdate = true;
     }
     for (const e of this.embers) {
       if (!e.on) continue;

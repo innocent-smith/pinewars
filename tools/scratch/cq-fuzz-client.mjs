@@ -1,6 +1,7 @@
 // Drive yourself round Brackenford for a while: random keys and clicks, dropped into the shallows, caves, bridges,
 // mills and the isle, knocked out and back at banners. Any page error, or the frames stopping, is a failure.
-// node tools/scratch/cq-fuzz-client.mjs [seconds]   (MODE=siege drives you round Pinehold instead; SP=beaver plays that creature)
+// node tools/scratch/cq-fuzz-client.mjs [seconds]   (MODE=siege drives you round Pinehold instead; SP=beaver plays that creature;
+// KID=1 plays with Kid Gloves on)
 import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs';
 import { spawn } from 'node:child_process';
 const SECS = +(process.argv[2] || 150), PORT = +(process.env.PORT || 3108), MODE = process.env.MODE || 'conquest', MAP = MODE === 'siege' ? 'pinehold' : 'brackenford';
@@ -11,7 +12,7 @@ process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message.sli
 const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const p = await b.newPage({ viewport: { width: 800, height: 450 } });
 const errs = []; p.on('pageerror', (e) => { if (!/Pointer Lock/.test(e.message)) errs.push(e.message + ' @ ' + (e.stack || '').split('\n')[1]); });
-await p.addInitScript((m) => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low' })); localStorage.setItem('pw.battle', JSON.stringify(m)); }, MODE);
+await p.addInitScript(([m, kid]) => { localStorage.setItem('pw.settings', JSON.stringify({ quality: 'low', kid })); localStorage.setItem('pw.battle', JSON.stringify(m)); }, [MODE, !!process.env.KID]);
 await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
 await p.waitForFunction(() => document.querySelector('#loading')?.classList.contains('gone'), null, { timeout: 120000 });
 await p.click('#btn-quick'); await p.click(`#mu-mode button[data-mode="${MODE}"]`); if (process.env.SP) await p.click(`#mu-pick .pick[data-sp="${process.env.SP}"]`); await p.click('#btn-mu-go');

@@ -228,6 +228,27 @@ body:has(#results:not([hidden])) #lobby { visibility: hidden; }
 .hud-bottom { position: absolute; left: var(--gutter-l); right: var(--gutter-r); bottom: max(12px, env(safe-area-inset-bottom, 0px)); display: flex; align-items: flex-end; gap: 12px; }
 .vitals { padding: 8px 12px; min-width: 240px; }
 .who { display: flex; justify-content: space-between; font-family: var(--display); font-size: 22px; line-height: 1; margin-bottom: 4px; }
+/* Kid Gloves: its switch (on the choosing screens and in Settings), the mitten on the HUD, and a plainer screen. */
+.kid-toggle { display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 4px; text-align: left; background: var(--paper-2); border: 2.5px solid var(--ink);
+  border-radius: var(--wobble-2); box-shadow: 2px 3px 0 rgba(42,29,21,.35); padding: 8px 12px; min-height: 56px; }
+.kid-toggle .kid-icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px 6px 11px 7px; border: 2.5px solid var(--ink); background: #fbf4e2; color: var(--paper-3); }
+.kid-toggle .kid-icon svg { width: 28px; height: 28px; }
+.kid-toggle span { flex: 1; }
+.kid-toggle b { display: block; font-family: var(--display); font-size: 22px; line-height: 1; }
+.kid-toggle small { display: block; margin-top: 3px; font-size: 14px; line-height: 1.25; color: var(--ink-soft); }
+.kid-toggle em { flex: none; font-style: normal; font-weight: 800; font-size: 15px; min-width: 52px; text-align: center; padding: 4px 10px; border: 2px solid var(--ink); border-radius: 999px; background: #fbf4e2; }
+.kid-toggle em::after { content: "Off"; }
+.kid-toggle[aria-pressed="true"] { background: #fbf4e2; outline: 3px solid var(--gold); outline-offset: 1px; }
+.kid-toggle[aria-pressed="true"] .kid-icon { background: var(--gold); color: #fbe1b2; }
+.kid-toggle[aria-pressed="true"] em { background: var(--ink); color: var(--paper); }
+.kid-toggle[aria-pressed="true"] em::after { content: "On"; }
+#settings .kid-toggle { margin: 4px 0 10px; }
+#lobby .kid-toggle { margin: 0 0 12px; }
+#hud-kid { display: none; width: 24px; height: 24px; color: var(--gold); }
+#hud-kid svg { width: 24px; height: 24px; }
+body.kid #hud-kid { display: block; }
+body.kid #mend-key, body.kid .keys-hint, body.kid #hud-ab-key { display: none; }
+body.kid.touch .tb.attack, body.kid.touch .tb.block, body.kid.touch .tb.jump, body.kid.touch .tb.ability, body.kid.touch .tb.build, body.kid.touch .tb.switch { display: none; }
 #hud-buff { font-family: var(--ui); font-size: 13px; font-weight: 800; color: var(--bluebell-dark); text-transform: uppercase; letter-spacing: .1em; }
 .hp { position: relative; height: 20px; border: 2.5px solid var(--ink); border-radius: 9px 4px 10px 5px; background: #fbf4e2; overflow: hidden; }
 .hp i { display: block; height: 100%; width: 100%; background: var(--moss); transition: width .15s; }
