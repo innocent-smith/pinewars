@@ -469,6 +469,19 @@ export class UI {
 
   guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
   guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
+  // A perfect block. mine: I made it (the guard bars flash gold); otherwise it was made against my blow. Either way,
+  // the first time, a word on what just happened.
+  guardPerfect(mine) {
+    if (mine) {
+      const G = [$('#hud-guard'), $('#guard-aim')];
+      for (const g of G) { g.classList.remove('perfect'); void g.offsetWidth; g.classList.add('perfect'); }
+      clearTimeout(this.gpT); this.gpT = setTimeout(() => G.forEach((g) => g.classList.remove('perfect')), 700);
+    }
+    this.toldPerfect = this.toldPerfect || {};
+    if (this.toldPerfect[mine]) return;
+    this.toldPerfect[mine] = true;
+    this.toast(mine ? 'Perfect block! A guard raised just before the blow costs nothing and leaves them reeling. Hit back now for more.' : 'They blocked that perfectly: guard up at the last moment. You reel for a moment.', mine ? 4600 : 3600);
+  }
 
   // Time is being added to the clock (an outpost taken, the fort opened): roll up to it when it arrives.
   timeAdded() { this.rollArmed = performance.now() + 2000; }
@@ -642,6 +655,8 @@ export class UI {
       set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5 || p.ripT > 0), (e, v) => { e.classList.toggle('on', v); });
       // A blow just held on the guard: gold while the attack button will riposte.
       set('#guard-aim', 'gRip', !!bl && !p.down && p.ripT > 0, (e, v) => { e.classList.toggle('rip', v); });
+      // A guard just raised glints for as long as a blow met on it would be a perfect block.
+      set('#guard-aim', 'gKeen', !!bl && !p.down && p.keen > 0, (e, v) => { e.classList.toggle('keen', v); });
       const w = SPECIES[p.species].weapon;
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });

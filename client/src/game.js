@@ -417,31 +417,47 @@ export class ClientGame {
         const pos = this.posOf(tgt);
         if (att !== me && !kicked) this.r.holdAvatar(att, blocked ? 0.07 : heavy || dmg > 40 ? 0.08 : 0.05);
         if (blocked) {
+          const perfect = blocked === 2; // a guard raised just as the blow came in (PERFECT in shared/species.js)
           this.r.guardAvatar(tgt);
-          play(GUARD_SOUND[this.speciesOf(tgt)] || 'clang', pos, 1, (worn || 0) > 45 ? 0.84 : null);
+          // A perfect block rings: the sword clash, pitched right up, whatever the guard is made of.
+          if (perfect) play('clang', pos, 1.15, 1.6);
+          else play(GUARD_SOUND[this.speciesOf(tgt)] || 'clang', pos, 1, (worn || 0) > 45 ? 0.84 : null);
           if ((worn || 0) > 45) play('knockHeavy', pos, 0.45);
           if (this.speciesOf(att) === 'fox' && !kicked) play('thunk', pos, 0.9);
           if (tgt === me && this.pred) {
             // I parried: sparks right in front of me.
             const c = this.r.camera.position, f = { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
-            fx.starBurst(c.x + f.x * 0.9, c.y - 0.25, c.z + f.z * 0.9, 6, true, 2.5);
-            const w = Math.min(1.6, 0.6 + (worn || 0) / 60);
-            this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(0.5, 0.2, 90);
+            fx.starBurst(c.x + f.x * 0.9, c.y - 0.25, c.z + f.z * 0.9, perfect ? 12 : 6, true, perfect ? 4 : 2.5);
+            // (A perfect one hardly moves me: it's whoever swung that reels.)
+            const w = perfect ? 0.4 : Math.min(1.6, 0.6 + (worn || 0) / 60);
+            this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(perfect ? 0.9 : 0.5, perfect ? 0.5 : 0.2, perfect ? 140 : 90);
             this.r.viewmodel.jolt(this.r.t);
-            this.hud.guardHit();
+            if (perfect) {
+              // The word for it hangs between us, a little above where I'm looking.
+              const ap = this.posOf(att); let wx = c.x + f.x * 1.8, wz = c.z + f.z * 1.8;
+              if (ap) { const dx = ap[0] - c.x, dz = ap[2] - c.z, d = Math.hypot(dx, dz) || 1, k = Math.min(d, 2) / d; wx = c.x + dx * k; wz = c.z + dz * k; }
+              fx.word('perfect', wx, c.y + 0.3, wz, 0.8);
+              this.hud.guardPerfect(true);
+            } else this.hud.guardHit();
             // Held a blow: the guard bar flashes gold while there's a moment to hit straight back.
             if (!kicked && this.pred.ripT > 0) play('guardUp', null, 0.7, 1.6);
-          } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word('clang', pos[0], pos[1] + 0.6, pos[2], 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], 5, true, 3.5); }
+          } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word(perfect ? 'perfect' : 'clang', pos[0], pos[1] + 0.6, pos[2], perfect ? 0.85 : 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], perfect ? 10 : 5, true, perfect ? 4.5 : 3.5); }
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
           if (pos) { fx.puff(pos[0], pos[1], pos[2], { size: 0.35, grow: 0.9, life: 0.5 }); fx.starBurst(pos[0], pos[1] + 0.4, pos[2], dmg > 40 ? 6 : 3); if (!kicked && (att === me || tgt === me || Math.random() < 0.35)) fx.word('thwack', pos[0], pos[1] + 0.7, pos[2], 0.6); } if (!kicked) { play(heavy ? 'hitHeavy' : HIT_SOUND[this.speciesOf(att)] || 'hit', pos); if (ARMOURED.has(this.speciesOf(tgt))) play('jingle', pos, 1.2, 0.85); } this.r.hurtAvatar(tgt, this.posOf(att)); if (this.speciesOf(att) === 'fox' && !kicked) this.r.arrowInto(tgt, this.posOf(att));
           if (this.speciesOf(att) === 'beaver') for (let i = dmg > 40 ? 3 : dmg > 15 ? 2 : 1; i > 0; i--) this.r.arrowInto(tgt, this.posOf(att), true);
           if (pos) { const ap = this.posOf(att); let dx = 0, dz = 0; if (ap) { const d = Math.hypot(pos[0] - ap[0], pos[2] - ap[2]) || 1; dx = (pos[0] - ap[0]) / d; dz = (pos[2] - ap[2]) / d; } fx.fur(pos[0], pos[1] + 0.2, pos[2], (LOOKS[this.speciesOf(tgt)] || LOOKS.wolf).fur, dmg > 40 ? 5 : 3, dx, dz); } if (tgt !== me && Math.random() < 0.75) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
         // A riposte that lands: a word for it, and a bright ring to the blow.
-        if (rip && !blocked && pos) { fx.word('riposte', pos[0], pos[1] + 0.8, pos[2], 0.75); play('guardUp', pos, 0.8, 1.9); }
+        // (Harder, and brighter, when it answers a perfect block.)
+        if (rip && !blocked && pos) { fx.word('riposte', pos[0], pos[1] + 0.8, pos[2], rip === 2 ? 0.95 : 0.75); play('guardUp', pos, rip === 2 ? 1 : 0.8, rip === 2 ? 2.2 : 1.9); if (rip === 2) fx.starBurst(pos[0], pos[1] + 0.5, pos[2], 6, true, 4); }
         if (att === me && tgt !== me) {
           // My blow met a guard: a jolt back up the arm (and no combo after it).
-          if (blocked && !kicked && SPECIES[this.speciesOf(me)]?.weapon.kind === 'melee') { this.kickBy(0.02, (Math.random() - 0.5) * 0.02, -2); this.r.viewmodel.jolt(this.r.t); this.input.rumble(0.35, 0.2, 80); }
+          // Met a perfect block, it throws me right off balance.
+          if (blocked && !kicked && SPECIES[this.speciesOf(me)]?.weapon.kind === 'melee') {
+            const k = blocked === 2 ? 2 : 1;
+            this.kickBy(0.02 * k, (Math.random() - 0.5) * 0.02 * k, -2 * k); this.r.viewmodel.jolt(this.r.t); this.input.rumble(k > 1 ? 0.8 : 0.35, k > 1 ? 0.5 : 0.2, k > 1 ? 200 : 80);
+            if (k > 1) { fx.shake(0.3); this.hud.guardPerfect(false); }
+          }
           this.hud.hitmarker(!!head, !!blocked); play(head ? 'headshot' : 'hitmark', null, 0.8);
           this.r.showHealth(tgt);
           if (!blocked) this.input.rumble(0.2, 0.6, dmg > 40 ? 120 : 60);

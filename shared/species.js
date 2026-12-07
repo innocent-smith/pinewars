@@ -69,6 +69,14 @@ export const lungeFor = (w) => (w.leap ? LEAP : LUNGE);
 // attack button, guard still up or not, answers with a riposte: the first blow of a combo, but quicker (`wind` x the
 // weapon's own wind-up). A combo goes on from it as from a first blow.
 export const RIPOSTE = { window: 0.6, wind: 0.55 };
+// The perfect block: a guard that goes up, on a fresh press of the button, no more than `window` seconds before the
+// blow lands. It costs the guard nothing (and gives `back` of the whole of it back); whoever swung is thrown off
+// balance for `stagger` seconds, unable to move, strike or guard (a badger's charge stops dead, `charge` seconds); and
+// the riposte that answers it does `rip` times the harm. A guard that was already up stops the blow as it always
+// did, so nobody loses anything by not trying for it.
+// again: seconds from one raise before another can be a perfect one, so flicking the guard up and down doesn't find
+// it by luck. bot: how often a bot's guard, which goes up the moment it sees a swing, counts as one.
+export const PERFECT = { window: 0.3, again: 0.8, stagger: 0.5, charge: 0.8, rip: 1.3, back: 0.15, bot: 0.2 };
 // The combo step a press during this one carries on into, or -1 if it ends here. (4 is the riposte.)
 export const nextStep = (step) => (step === 4 ? 1 : step < 2 ? step + 1 : -1);
 // Wind-up, recovery and chain point for a combo step (0..2), the lunge (3) or a riposte (4).

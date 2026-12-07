@@ -1,6 +1,6 @@
 // One fixed simulation step for a player, from one input command. Pure and shared, so the client
 // can predict its own movement and attacks and the server can confirm them.
-import { SPECIES, BODY_H, EYE_H, GRAVITY, LUNGE, LEAP, MEND, GUARD, KICK, CHARGE, DOWN, swingDef, nextStep } from './species.js';
+import { SPECIES, BODY_H, EYE_H, GRAVITY, LUNGE, LEAP, MEND, GUARD, KICK, CHARGE, DOWN, PERFECT, swingDef, nextStep } from './species.js';
 
 export const SIM_DT = 1 / 30;
 // The server sends timers rounded, so anything this close to a threshold counts as having reached it;
@@ -20,6 +20,7 @@ export function newPlayerState(species, x, y, z, yaw) {
     cd: 0, uses: sp.ability.uses || 1, dashT: 0, // cd: seconds till the skill (or its next use) is back; uses: how many are ready
     chargeT: 0, stunT: 0, buffT: 0,
     guard: sp.block ? sp.block.guard : 0, guardT: 0, guardOut: false, // what's left of the guard, seconds till it starts coming back, worn right down
+    keen: 0, keenCd: 0, // seconds left in which a blow met by this raise of the guard is a perfect block, and until a raise can be one again
     kickT: -1, kickCd: 0, kickN: 0, // how far into a kick, seconds until the next, and how many
     down: false, downA: 0, quitT: -1, // knocked down, for how long, and how long the give-up button has been held
     build: -1, // the wall piece being mended this step
@@ -29,7 +30,7 @@ export function newPlayerState(species, x, y, z, yaw) {
 
 // Fields the server sends back for its own player so the client can rewind and replay.
 export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'deck', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
-  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
+  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'keen', 'keenCd', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
 
 // The fallen friend someone standing here could help up: the nearest within reach that they're facing, with
 // nothing solid between. fallen: [{ id, x, y, z }]. 0 if there's nobody.
@@ -58,7 +59,7 @@ function cool(p, sp, dt) {
 // Everything a creature was in the middle of, dropped.
 export function dropAll(p) {
   p.swing = -1; p.queued = false; p.foil = false; p.ripT = 0; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
-  p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.build = -1; p.help = 0;
+  p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.keen = 0; p.build = -1; p.help = 0;
 }
 
 // cmd: { mx, mz (-1..1 strafe/forward), yaw, pitch, b (buttons), idle (a stand-in step while input is late),
@@ -109,7 +110,16 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
       if (p.kickT >= KICK.time - EPS) p.kickT = -1;
     } else if ((pressed & BTN.block) && p.kickCd <= 0 && !stunned) { p.kickT = 0; p.kickCd = KICK.cd; p.kickN = (p.kickN + 1) % 256; ev.kicked = true; }
   }
+  const guardWas = p.blocking;
   p.blocking = !!(sp.block && !p.guardOut && (b & BTN.block) && p.swing < 0 && p.lungeC < 0 && !stunned && p.chargeT <= 0);
+  // A guard that goes up on a fresh press is keen for a moment: a blow it meets in that time is a perfect block
+  // (see PERFECT). One that was up already, or comes back up by itself after a swing, is an ordinary guard.
+  if (sp.block) {
+    if (p.keenCd > 0) p.keenCd = tickDown(p.keenCd, dt);
+    if (!p.blocking) p.keen = 0;
+    else if (!guardWas && (pressed & BTN.block) && p.keenCd <= 0) { p.keen = PERFECT.window; p.keenCd = PERFECT.again; }
+    else if (p.keen > 0) p.keen = tickDown(p.keen, dt);
+  }
   if (w.kind === 'melee') {
     // How long the latest press has been held (-1 once let go): a tap strikes, a hold lunges.
     if (pressed & BTN.attack) p.holdT = 0; else if (held && p.holdT >= 0 && !idle) p.holdT += dt;

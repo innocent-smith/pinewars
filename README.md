@@ -34,6 +34,17 @@ whole of it, and it comes down all at once). A beaver keeps two standing; buildi
 list (`withSlots` in `shared/maps.js`, `placeBar`/`barSpot` in `shared/physics.js`), and bots path round them or
 smash through like any wall (`Nav.barricade`). Test: `node tools/netsim/beaver-test.mjs`.
 
+## Blocking, and the perfect block
+
+A guard held up stops what comes from the front and wears down as it does; a blow held on it opens a moment to hit
+straight back (the riposte). A guard raised on a fresh press no more than 0.3 s before the blow lands is a **perfect
+block**: it costs the guard nothing (and gives a little back), whoever swung is off balance for half a second (a
+badger's charge stops dead), and the riposte that answers it does 1.3 times the harm. Nothing is lost by not trying: a
+guard that was up already blocks as it always did. Flicking the guard doesn't find it (0.8 s from one raise before the
+next can be perfect), a kick is never met perfectly, and a bot's guard, which goes up the moment it sees a swing, only
+counts as one a fifth of the time. Numbers: `PERFECT` in `shared/species.js`; the rule is `keen` in `shared/sim.js` and
+`damage` in `server/game.js`. Test: `node tools/netsim/perfect-test.mjs`.
+
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.

@@ -2,7 +2,7 @@
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
 import { World, circleRect, rayCyl, barBox } from '../shared/physics.js';
-import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, PERFECT, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
@@ -290,6 +290,9 @@ export class Game {
     const fh = Math.hypot(f[0], f[2]) || 1;
     const hx = f[0] / fh, hz = f[2] / fh;
     this.events.push(['sw', P.id, kind]);
+    // The answer to a perfect block hits harder.
+    const keenRip = kind === 5 && this.time < (P.keenRip || 0);
+    if (kind === 5) P.keenRip = 0;
     const targets = [];
     for (const Q of this.players.values()) {
       if (!Q.alive || Q.team === P.team) continue;
@@ -311,14 +314,14 @@ export class Game {
     let landed = false, clean = false, guarded = false;
     const heavy = kind === 3 || kind === 4;
     for (const [, Q, seen] of targets.slice(0, cleave)) {
-      let dmg = w.dmg * c.dmg;
+      let dmg = w.dmg * c.dmg * (keenRip ? PERFECT.rip : 1);
       const q = Q.st;
       // Backstab: attacker is behind the target.
       const tfx = -Math.sin(seen.yaw), tfz = -Math.cos(seen.yaw);
       const ax = st.x - seen.x, az = st.z - seen.z, al = Math.hypot(ax, az) || 1;
       const facing = (tfx * ax + tfz * az) / al;
       if (w.backstab && facing < -0.3 && !q.down) dmg *= w.backstab;
-      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy, melee: true, rip: kind === 5, from: [st.x, st.z] });
+      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy, melee: true, rip: kind === 5 ? (keenRip ? 2 : 1) : 0, from: [st.x, st.z] });
       // The heavy blow and the lunge shove whoever they catch back a little.
       if (heavy && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
       landed = true;
@@ -364,13 +367,14 @@ export class Game {
   }
 
   // o: { facing (1 = they're looking straight at where it came from; left out, it can't be guarded), head, heavy,
-  //      raw (what it takes off a guard), melee (a blow, which may be riposted), rip (a riposte), from [x, z] }.
-  //      Returns whether it was guarded.
+  //      raw (what it takes off a guard), melee (a blow, which may be riposted), rip (1 a riposte, 2 one that answers
+  //      a perfect block), from [x, z] }.
+  //      Returns whether it was guarded. (Q.perfectAt === this.time afterward: by a perfect block.)
   damage(Q, P, dmg, cause, o = {}) {
     if (!Q.alive) return false;
     const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
     dmg = Math.round(dmg * boost);
-    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0, o.rip ? 1 : 0]);
+    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0, o.rip | 0]);
     // On the ground: a moment's grace, then what comes may finish them.
     if (q.down) {
       if (this.time - Q.downAt < DOWN.grace) return false;
@@ -382,6 +386,24 @@ export class Game {
     if (P) { Q.lastHitBy = P.id; Q.lastHitAt = this.time; }
     // A guard facing the blow stops all of it, and wears down by as much.
     if (q.blocking && sp.block && o.facing != null && o.facing > GUARD.face) {
+      // Raised just as it came in: a perfect block. It holds for whatever else lands in the same moment (a second
+      // blade, the rest of a crossbow's bundle). A bot's guard goes up the instant it sees a swing, so its timing
+      // only counts now and then. (A kick is the answer to a guard, so there's no meeting one perfectly.)
+      const again = this.time - (Q.perfectAt ?? -9) < PERFECT.window;
+      let keen = q.keen > 0 && cause !== 'kick';
+      if (keen && !again && Q.bot && Math.random() >= PERFECT.bot) { q.keen = 0; keen = false; }
+      if (keen) {
+        if (!again) q.guard = Math.min(sp.block.guard, q.guard + Math.round(sp.block.guard * PERFECT.back));
+        Q.perfectAt = this.time;
+        hit(0, 2);
+        if (o.melee) {
+          // Whoever swung is thrown off balance, and the blow straight back will hit harder.
+          if (P && P.alive && !P.st.down) { P.st.stunT = Math.max(P.st.stunT, PERFECT.stagger); P.st.lungeT = 0; }
+          if (sp.weapon.kind === 'melee') { q.ripT = RIPOSTE.window; Q.keenRip = this.time + RIPOSTE.window + 0.45; }
+        }
+        if (Q.bot) Q.bot.onHurt(P, o, true);
+        return true;
+      }
       const was = q.guard;
       q.guard = Math.max(0, q.guard - Math.round((o.raw ?? dmg / boost) * boost * (cause === 'badger' ? GUARD.maul : cause === 'charge' ? GUARD.charge : 1)));
       q.guardT = GUARD.wait;
@@ -627,6 +649,12 @@ export class Game {
       if ((dx * fx + dz * fz) / (d || 1) < 0.2) continue;
       P.chargeHit.add(Q.id);
       const stopped = this.damage(Q, P, 22, 'charge', { facing: facingTo(Q.st, st.x, st.z), from: [st.x, st.z] });
+      // Met with a perfect block, a charge stops dead: the badger bounces off and reels, and they stand their ground.
+      if (stopped && Q.perfectAt === this.time) {
+        st.chargeT = 0; st.stunT = Math.max(st.stunT, PERFECT.charge); st.vx = -fx * CHARGE.bounce; st.vz = -fz * CHARGE.bounce;
+        this.events.push(['crash', P.id, r2(st.x + fx * st.r), r2(st.y + 0.9), r2(st.z + fz * st.r)]);
+        break;
+      }
       // Met with a guard, a charge only shoves them back (unless it broke it).
       if (stopped && !Q.st.guardOut) { Q.st.vx = fx * 6; Q.st.vz = fz * 6; continue; }
       if (!Q.st.down) Q.st.stunT = Math.max(Q.st.stunT, 0.9);

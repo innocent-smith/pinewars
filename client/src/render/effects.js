@@ -130,7 +130,7 @@ export class Effects {
       krak: wordTexture('Krak!', '#e0a43c'), boom: wordTexture('BOOM!', '#e5602e'), thwack: wordTexture('Thwack!', '#f2d27a'),
       clang: wordTexture('Clang!', '#c9d3d8'), awoo: wordTexture('Awoooo!', '#cbd7ef'), thud: wordTexture('Thud', '#d8c29a'), oof: wordTexture('Oof!', '#f0b6a0'),
       splosh: wordTexture('Splosh!', '#bfe0ea'),
-      riposte: wordTexture('Riposte!', '#f6d36b'),
+      riposte: wordTexture('Riposte!', '#f6d36b'), perfect: wordTexture('Perfect!', '#fff3b8'),
     };
     // Comic stars for hits, sparks for parries.
     this.starTex = [['#f6d36b', '#2a1d15'], ['#ffffff', '#5f6b72']].map(([fill, ink]) => canvasTex(64, 64, (x) => {
@@ -379,7 +379,7 @@ export class Effects {
 
   word(kind, x, y, z, scale = 1) {
     // Keep the comic words readable: small ones only close by, and never two on the same spot at once.
-    const range = { thwack: 15, clang: 18, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30, splosh: 45 }[kind] ?? 40;
+    const range = { thwack: 15, clang: 18, perfect: 24, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30, splosh: 45 }[kind] ?? 40;
     const cp = this.camPos;
     const dist = cp ? Math.hypot(x - cp.x, y - cp.y, z - cp.z) : 0;
     if (dist > range) return;

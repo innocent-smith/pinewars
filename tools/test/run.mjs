@@ -16,6 +16,7 @@ const T = [
   { name: 'dash', file: 'tools/netsim/dash-test.mjs', pass: allPass },
   { name: 'guard', file: 'tools/netsim/guard-test.mjs', pass: allPass },
   { name: 'riposte', file: 'tools/netsim/riposte-test.mjs', pass: allPass },
+  { name: 'perfect', file: 'tools/netsim/perfect-test.mjs', pass: allPass },
   { name: 'down', file: 'tools/netsim/down-test.mjs', pass: allPass },
   { name: 'charge', file: 'tools/netsim/charge-test.mjs', pass: allPass },
   { name: 'sneak', file: 'tools/netsim/sneak-test.mjs', pass: allPass },
