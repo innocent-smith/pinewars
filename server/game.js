@@ -302,7 +302,7 @@ export class Game {
     if (kind === 5) P.keenRip = 0;
     const targets = [];
     for (const Q of this.players.values()) {
-      if (!Q.alive || Q.team === P.team) continue;
+      if (!Q.alive || Q.team === P.team || this.truce) continue;
       const q = this.asSeen(Q, P.viewLag);
       const dx = q.x - ex, dz = q.z - ez;
       const d = Math.hypot(dx, dz);
@@ -351,7 +351,7 @@ export class Game {
     const st = P.st, fx = -Math.sin(st.yaw), fz = -Math.cos(st.yaw);
     let best = null, seen = null, bd = 1e9;
     for (const Q of this.players.values()) {
-      if (!Q.alive || Q.team === P.team) continue;
+      if (!Q.alive || Q.team === P.team || this.truce) continue;
       const q = this.asSeen(Q, P.viewLag), dx = q.x - st.x, dz = q.z - st.z, d = Math.hypot(dx, dz), rank = d + (Q.st.down ? 100 : 0);
       if (d > KICK.reach + q.r || Math.abs(q.y - st.y) > 1.3 || rank >= bd) continue;
       if (d > q.r + 0.2 && (dx * fx + dz * fz) / d < Math.cos(KICK.arc)) continue;
@@ -373,12 +373,17 @@ export class Game {
     if (q.down) { q.vx *= 0.55; q.vz *= 0.55; } // kicked off their feet: a body slides further than someone who lands standing
   }
 
+  // Before the horn nobody can hurt or shove anybody on the other side: no arrows into the camp or out of it, no
+  // blade, no kick, nothing thrown. (Whatever's in the air just ends where it lands.)
+  get truce() { return this.phase === 'prep'; }
+
   // o: { facing (1 = they're looking straight at where it came from; left out, it can't be guarded), head, heavy,
   //      raw (what it takes off a guard), melee (a blow, which may be riposted), rip (1 a riposte, 2 one that answers
   //      a perfect block), from [x, z] }.
   //      Returns whether it was guarded. (Q.perfectAt === this.time afterward: by a perfect block.)
   damage(Q, P, dmg, cause, o = {}) {
     if (!Q.alive) return false;
+    if (this.truce && !o.dev) return true;
     const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
     dmg = Math.round(dmg * boost);
     const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : cause === 'bees' ? 2 : 0, o.rip | 0]);
@@ -650,7 +655,7 @@ export class Game {
     const st = P.st;
     const fx = -Math.sin(st.yaw), fz = -Math.cos(st.yaw);
     for (const Q of this.players.values()) {
-      if (!Q.alive || Q.team === P.team || P.chargeHit.has(Q.id)) continue;
+      if (!Q.alive || Q.team === P.team || P.chargeHit.has(Q.id) || this.truce) continue;
       const dx = Q.st.x - st.x, dz = Q.st.z - st.z, d = Math.hypot(dx, dz);
       if (d > st.r + Q.st.r + 0.35 || Math.abs(Q.st.y - st.y) > 1.4) continue;
       if ((dx * fx + dz * fz) / (d || 1) < 0.2) continue;
@@ -900,7 +905,7 @@ export class Game {
       const d = Math.hypot(q.x - pr.x, q.y + 0.8 - pr.y, q.z - pr.z);
       if (d > R) continue;
       const k = 1 - d / R;
-      if (Q.team === pr.team && Q !== owner) continue;
+      if ((Q.team === pr.team && Q !== owner) || this.truce) continue;
       const dmg = 92 * Math.pow(k, 0.8) * (Q === owner ? 0.3 : 1);
       const hx = (q.x - pr.x) / (d || 1), hz = (q.z - pr.z) / (d || 1);
       const push = this.damage(Q, owner, dmg, 'keg', { facing: facingTo(q, pr.x, pr.z), from: [pr.x, pr.z] }) ? 0.4 : 1;

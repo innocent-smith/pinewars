@@ -59,6 +59,12 @@ Numbers and where they lie (worked out from the map, the same on the server and 
 rules are `grab`, `throwItem`, `stepItem` and `stepPickups` in `server/game.js`, and `carry` in `shared/sim.js`; drawn
 by `client/src/render/pickups.js`. Test: `node tools/netsim/pickup-test.mjs`.
 
+## Before the horn
+
+While a battle musters (the countdown, with the attackers held inside the ribbons) nobody can hurt or shove anybody on
+the other side: arrows, blades, kicks, charges, kegs, thrown things and bees all do nothing until the horn. What's in
+the air still flies and lands. The rule is `truce` in `server/game.js`. Test: `node tools/netsim/truce-test.mjs`.
+
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.

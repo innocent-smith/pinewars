@@ -96,6 +96,9 @@ export class ClientGame {
   // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
   init(msg) {
     this.mode = msg.mode || 'siege';
+    // (What the last battle said of its round is no news of this one: left to stand, a battle left while it raged
+    // would cut the next one's ribbons before its first word came.)
+    this.g = null; this.lastCount = null; this.r.prepLeft = null;
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
     this.endCamOff();
     this.hud.cqLast = null; // (so a battle joined under way doesn't show its tickets 'dropping' from the last one's)
