@@ -75,7 +75,9 @@ ui.onRiposte = () => {
   input.rumble(0.9, 0.3, 55); setTimeout(() => input.rumble(0.9, 0.3, 55), 115);
 };
 ui.onTap = () => play('ui');
-ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); voice(sp, 'attack', null, -2, 0.6); };
+// (Stepping through the faces on a controller, only the one you stop on calls out.)
+let pickVoice = 0;
+ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); clearTimeout(pickVoice); pickVoice = setTimeout(() => voice(sp, 'attack', null, -2, 0.6), 200); };
 // Conquest: where to come back (a banner's number, or -1 for the camp).
 ui.onSpawnAt = (i) => { game.spawnAt = i; net.send({ t: 'spawnat', f: i }); play('ui'); };
 
@@ -585,11 +587,10 @@ addEventListener('keydown', (e) => {
 });
 
 // While knocked out, a number key picks what you come back as (the mouse is captured, so no clicking).
-const ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
 addEventListener('keydown', (e) => {
   if (!game.active || $('#dead').hidden || ui.anyOverlay()) return;
-  const n = /^Digit([1-9])$/.exec(e.code), sp = n && ORDER[+n[1] - 1];
-  if (sp) { net.send({ t: 'species', sp }); play('ui'); }
+  const n = /^Digit([1-9])$/.exec(e.code), sp = n && SPECIES_IDS[+n[1] - 1];
+  if (sp) ui.chooseBack(sp);
   // Conquest: Q and E step through where to come back.
   if (game.mode === 'conquest' && (e.code === 'KeyQ' || e.code === 'KeyE')) ui.cycleSpawn(e.code === 'KeyE' ? 1 : -1, game.spawnAt ?? -1);
 });
@@ -605,20 +606,29 @@ function topLayer() {
   return null;
 }
 let padHold = null; // a held-press button the controller's A is down on
+let padLayer = null; // the layer the controller steered last time
 function padMenus() {
   if (padHold && !input.pad()?.buttons[0]?.pressed) { padHold.hold.stop(); padHold = null; }
+  const layer = topLayer();
+  // Just knocked out: whatever was held while fighting (the stick still pushed from crawling, a button still down)
+  // is no press here. Only a fresh one counts.
+  if (layer?.id === 'dead' && padLayer?.id !== 'dead') { padLayer = layer; input.padPressed(); return; }
+  padLayer = layer;
   const pressed = input.padPressed();
   if (!pressed.length) return;
-  const layer = topLayer();
   if (!layer) return;
-  // Knocked out: LB and RB step through where to come back (like Q and E), and Y opens the switch screen (like B).
+  // Knocked out: left and right (D-pad or stick) step through the faces and pick as they go, so the ring is always
+  // on what you'll come back as. LB and RB step through where to come back (like Q and E), Y opens the switch
+  // screen (like B). Nothing else here takes a press.
   if (layer.id === 'dead') {
     // (Kid Gloves: buttons mashed while knocked out change nothing. Menu still pauses.)
     if (settings.kid) return;
     for (const b of pressed) {
+      if (b === 14 || b === 15) ui.stepBack(b === 15 ? 1 : -1);
       if ((b === 4 || b === 5) && game.mode === 'conquest' && !$('#dead-spawn').hidden) ui.cycleSpawn(b === 5 ? 1 : -1, game.spawnAt ?? -1);
       if (b === 3) { openSwitch(); return; }
     }
+    return;
   }
   const items = [...layer.querySelectorAll('button, input')].filter((el) => !el.disabled && el.offsetParent !== null && !el.closest('[hidden]'));
   if (!items.length) return;
@@ -667,7 +677,7 @@ function frame(now) {
     game.frame(dt);
     if (!$('#board').hidden && Math.random() < 0.05) ui.showBoard(true, game);
     if (!$('#switch').hidden && now - swDrawn > 400) { swDrawn = now; ui.drawSwitch(room, game); }
-    if (paused || !$('#dead').hidden || ui.anyOverlay()) padMenus();
+    if (paused || !$('#dead').hidden || ui.anyOverlay()) padMenus(); else padLayer = null;
   } else {
     // Menus: the camp at sundown. (With the title card on the left of a wide screen, the view is nudged to its right.)
     const cam = renderer.camera;

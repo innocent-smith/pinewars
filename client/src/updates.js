@@ -17,6 +17,7 @@ export const UPDATES = [
       'A lighter interface that says more with pictures.',
       'The Siege palisade is far tougher, powder kegs hit it twice as hard, and the ram crushes barricades in its way.',
       'Nobody can be hurt before the horn sounds.',
+      'Knocked out with a controller, left and right now step through the creatures and pick as you go. You always get at least five seconds to choose.',
       'This scroll: the game\'s updates, right here on the title screen.',
     ],
   },

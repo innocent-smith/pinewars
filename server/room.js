@@ -127,7 +127,7 @@ export class Room {
   setSpecies(c, sp) {
     if (!SPECIES_IDS.includes(sp)) return;
     c.species = sp;
-    if (this.game) { const P = this.game.players.get(c.id); if (P) P.want = sp; }
+    if (this.game) { const P = this.game.players.get(c.id); if (P) { P.want = sp; this.game.latePick(P); } }
     this.broadcastRoom();
   }
 

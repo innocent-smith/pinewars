@@ -718,6 +718,10 @@ body:not(.playing) .pickscreen.overlay { background: none; }
 .dead-species { bottom: max(18px, env(safe-area-inset-bottom, 0px)); display: flex; gap: 12px; pointer-events: auto; }
 .dead-species .face { color: var(--paper); text-shadow: 0 1px 0 var(--ink), 0 0 3px var(--ink); }
 .dead-species .face .tok { width: 58px; height: 58px; }
+/* With a controller, a D-pad either side of the faces: left and right step the ring along (and pick as they go). */
+body.pad:not(.kid) .dead-species::before, body.pad:not(.kid) .dead-species::after { content: ''; align-self: center; flex: none; width: 36px; height: 36px; margin-bottom: 18px; background: center/contain no-repeat; filter: drop-shadow(0 1px 0 rgba(42,29,21,.6)); }
+body.pad:not(.kid) .dead-species::before { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M8.5 1.5h7v7h7v7h-7v7h-7v-7h-7v-7h7z' fill='%232a1d15' stroke='%23f2e4c4' stroke-width='1.3' stroke-linejoin='round'/><path d='M1.5 8.5h7.5v7H1.5z' fill='%23d9a23f'/><path d='M3.4 12l3.4-2.4v4.8z' fill='%232a1d15'/><circle cx='12' cy='12' r='1.6' fill='%235b4433'/></svg>"); }
+body.pad:not(.kid) .dead-species::after { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M8.5 1.5h7v7h7v7h-7v7h-7v-7h-7v-7h7z' fill='%232a1d15' stroke='%23f2e4c4' stroke-width='1.3' stroke-linejoin='round'/><path d='M15 8.5h7.5v7H15z' fill='%23d9a23f'/><path d='M20.6 12l-3.4-2.4v4.8z' fill='%232a1d15'/><circle cx='12' cy='12' r='1.6' fill='%235b4433'/></svg>"); }
 #dead .keys-hint { display: none; bottom: calc(max(18px, env(safe-area-inset-bottom, 0px)) + 92px); font-weight: 700; white-space: nowrap; color: var(--paper); text-shadow: 0 1px 0 var(--ink), 0 0 3px var(--ink); }
 body.novice:not(.touch):not(.pad):not(.kid) #dead .kbm-hint, body.novice.pad:not(.kid) #dead .pad-hint { display: block; }
 .cq-only { display: none; } body.cq .cq-only { display: inline; }

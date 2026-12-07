@@ -263,17 +263,37 @@ export class UI {
   }
 
   // ---------- knocked out: who to come back as ----------
-  speciesCards(el, selected, onPick, compact = true, team = 0) {
-    el.innerHTML = '';
-    SPECIES_IDS.forEach((id, i) => {
-      const b = document.createElement('button');
-      b.className = 'face'; b.dataset.sp = id;
-      b.setAttribute('aria-pressed', String(id === selected));
-      const pic = this.pic(id, team);
-      b.innerHTML = `<span class="tok t${team}">${pic ? `<img src="${pic}" alt="">` : ''}</span><b>${SPECIES[id].name}</b><kbd>${i + 1}</kbd>`;
-      b.addEventListener('click', () => { onPick(id); });
-      el.appendChild(b);
-    });
+  // The faces are made once and then marked in place: rebuilt on every pick, a controller or keyboard lost its place.
+  speciesCards(el, selected, team = 0) {
+    if (el.children.length !== SPECIES_IDS.length) {
+      el.innerHTML = '';
+      SPECIES_IDS.forEach((id, i) => {
+        const b = document.createElement('button');
+        b.className = 'face'; b.dataset.sp = id;
+        b.innerHTML = `<span class="tok"><img alt=""></span><b>${SPECIES[id].name}</b><kbd>${i + 1}</kbd>`;
+        b.addEventListener('click', () => this.chooseBack(id));
+        el.appendChild(b);
+      });
+    }
+    for (const b of el.children) {
+      const on = String(b.dataset.sp === selected), tok = b.firstChild, img = tok.firstChild, pic = this.pic(b.dataset.sp, team);
+      if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+      if (tok.className !== `tok t${team}`) tok.className = `tok t${team}`;
+      if (pic && img.getAttribute('src') !== pic) img.src = pic;
+    }
+  }
+  // A pick shows at once; the server's word on it follows a moment later.
+  chooseBack(sp) {
+    if (!SPECIES[sp]) return;
+    this.deadPick = { sp, until: performance.now() + 1500 };
+    this.deadChosen = sp;
+    this.speciesCards($('#dead-species'), sp, this.deadTeam);
+    if (this.onPick) this.onPick(sp);
+  }
+  // Left and right on a controller step through the faces (and round again).
+  stepBack(dir) {
+    const n = SPECIES_IDS.length, i = Math.max(0, SPECIES_IDS.indexOf(this.deadChosen));
+    this.chooseBack(SPECIES_IDS[(i + dir + n) % n]);
   }
 
   // ---------- lobby: two camps of faces ----------
@@ -702,10 +722,13 @@ export class UI {
           e.hidden = v < 0; e.textContent = v > 0 ? v : '';
           e.style.setProperty('--k', v > 0 ? (v / this.deadMax).toFixed(2) : 0);
         });
-        const want = self.want + s.myTeam;
-        if (L.deadWant !== want || !$('#dead-species').children.length) {
+        // (Until the server has heard a pick, the pick is what shows.)
+        if (this.deadPick && (this.deadPick.sp === self.want || performance.now() > this.deadPick.until)) this.deadPick = null;
+        const chosen = this.deadPick ? this.deadPick.sp : self.want, want = chosen + s.myTeam;
+        this.deadChosen = chosen; this.deadTeam = s.myTeam;
+        if (L.deadWant !== want || $('#dead-species').children.length !== SPECIES_IDS.length) {
           L.deadWant = want;
-          this.speciesCards($('#dead-species'), self.want, (sp) => this.onPick && this.onPick(sp), true, s.myTeam);
+          this.speciesCards($('#dead-species'), chosen, s.myTeam);
         }
       }
     }

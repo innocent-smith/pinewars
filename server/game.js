@@ -32,6 +32,7 @@ const r2 = (v) => Math.round(v * 100);
 const facingTo = (q, x, z) => { const dx = x - q.x, dz = z - q.z, l = Math.hypot(dx, dz) || 1; return (-Math.sin(q.yaw) * dx - Math.cos(q.yaw) * dz) / l; };
 const bodyR = (q) => (q.down ? DOWN.r : q.r);
 const REWIND = 350; // ms: the furthest back a blow or an arrow is judged against what its owner saw
+const LATE_PICK = 1; // s: a pick from the knocked-out screen this soon after coming back still counts (see latePick)
 
 export class Game {
   constructor(room) {
@@ -127,7 +128,7 @@ export class Game {
     P.cmds.length = 0; P.hist.length = 0;
     P.lastCmd = null;
     P.downT = P.downHp = P.revive = P.helper = 0; P.helpAt = -9;
-    P.spawnN = (P.spawnN || 0) + 1;
+    P.spawnN = (P.spawnN || 0) + 1; P.spawnedAt = this.time;
     if (P.bot) P.bot.onSpawn();
     this.events.push(['spawn', P.id]);
   }
@@ -479,8 +480,10 @@ export class Game {
     dropAll(Q.st);
     Q.alive = false; Q.hp = 0; Q.st.down = false; Q.st.h = BODY_H; Q.downT = Q.revive = Q.helper = 0;
     Q.fell = cause === 'swap' || cause === 'change' ? null : { x: Q.st.x, z: Q.st.z };
-    // The wait runs from when they were knocked down, but leaves time to choose what to come back as.
-    Q.respawnT = was && cause !== 'swap' && cause !== 'change' ? Math.max(RESPAWN.pick, this.wait(Q) - left) : this.wait(Q);
+    // The wait runs from when they were knocked down, but always leaves time to choose what to come back as (Jake:
+    // at least five seconds, however they went out). A change of side or creature was chosen already.
+    const chose = cause === 'swap' || cause === 'change';
+    Q.respawnT = chose ? this.wait(Q) : Math.max(RESPAWN.pick, was ? this.wait(Q) - left : this.wait(Q));
     // Being knocked down has counted already. Changing places before the battle starts, or after it's over, isn't a defeat.
     if (!was) {
       if (this.phase === 'live' || (cause !== 'swap' && cause !== 'change')) Q.stats.d++;
@@ -492,6 +495,14 @@ export class Game {
   }
 
   wait(P) { return this.phase === 'prep' ? RESPAWN.prep : this.cq ? CQ.respawn : this.isAttacker(P) ? RESPAWN.attack : RESPAWN.defend; }
+
+  // A pick made in the last moment on the knocked-out screen can reach us just after they're back. Then they come back
+  // again at once as the one they picked: not knocked out, nothing counted. Only while still unhurt and just arrived.
+  latePick(P) {
+    if (!P.alive || P.st.down || this.phase === 'end' || P.want === P.st.species || !SPECIES_IDS.includes(P.want)) return;
+    if (this.time - (P.spawnedAt ?? -9) > LATE_PICK || P.hp < SPECIES[P.st.species].hp) return;
+    this.spawn(P);
+  }
 
   // Conquest: where a player wants to come back (a banner's number, or -1 for the camp).
   setSpawn(P, i) { P.spawnAt = Number.isInteger(i) && i >= 0 && i < (this.map.flags || []).length ? i : -1; }

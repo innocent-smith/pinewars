@@ -78,7 +78,7 @@ ok('the Well\'s, at its garrison', cameNear(def[3], well.garrison), where(def[3]
 // An attacker knocked out by the Lodge comes back there; one knocked out on the road comes back at camp.
 at(atk[2], -24, 8); g.kill(atk[2], def[0], 'blow');
 at(atk[3], 6, 40); g.kill(atk[3], def[0], 'blow');
-run(5, park);
+run(5.5, park); // (everyone out gets at least 5 s to pick a creature)
 ok('fell by the Lodge, back at the Lodge', cameNear(atk[2], lodge.spawns), where(atk[2]));
 ok('fell on the road, back at camp', cameNear(atk[3], M.spawns.attack), where(atk[3]));
 
