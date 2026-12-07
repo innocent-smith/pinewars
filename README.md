@@ -116,7 +116,7 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 
 ## Shipping
 
-**Merging into `main` ships it.** A merged pull request (or a push to main) is the go-ahead: there's no separate step. The server checks main every two minutes. It deploys the newest commit once GitHub's tests have passed on it and nobody is playing, so a deploy never cuts off a battle. Then it checks the new copy came up and goes back to the old one if it didn't (`deploy/auto-deploy.sh`). Everything on main goes out together, so only merge what's ready to be live; keep unfinished work on a branch. A commit the tests fail on never goes out; the next one that passes does. `/build.json` on the site names the commit that's live.
+**Merging into `main` ships it.** A merged pull request (or a push to main) is the go-ahead: there's no separate step. The server checks main every two minutes. It deploys the newest commit once GitHub's tests have passed on it, even if people are playing: battles in progress end, and their pages reload to the new version. Then it checks the new copy came up and goes back to the old one if it didn't (`deploy/auto-deploy.sh`). Everything on main goes out together, so only merge what's ready to be live; keep unfinished work on a branch. A commit the tests fail on never goes out; the next one that passes does. `/build.json` on the site names the commit that's live.
 
 ```bash
 tools/ship.sh            # what's live, who's playing, and what's on main that isn't live yet
