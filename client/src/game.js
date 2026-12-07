@@ -480,7 +480,7 @@ export class ClientGame {
         const pos = this.posOf(e[1]);
         play('guardBreak', e[1] === me ? null : pos, e[1] === me ? 0.9 : 1);
         if (e[1] === me) { this.hud.guardBroke(); this.kickBy(0.04, 0.03, 3); fx.shake(0.35); this.input.rumble(0.9, 0.4, 220); }
-        else if (pos) { fx.word('krak', pos[0], pos[1] + 0.7, pos[2], 0.6); fx.starBurst(pos[0], pos[1] + 0.2, pos[2], 7, true, 4); if (e[2] === me) this.hud.toast(`You broke ${this.nameOf(e[1])}'s block`); }
+        else if (pos) { fx.word('krak', pos[0], pos[1] + 0.7, pos[2], 0.6); fx.starBurst(pos[0], pos[1] + 0.2, pos[2], 7, true, 4); if (e[2] === me) this.hud.echo(`You broke ${this.nameOf(e[1])}'s block`); }
         break;
       }
       case 'down': { // knocked to the ground, but not out of it
@@ -492,9 +492,9 @@ export class ClientGame {
         fx.word('oof', x, y + 1.4, z, 0.8);
         play('knockout', [x, y, z], 0.8); setTimeout(() => { if (this.active) play('thump', [x, y, z], 0.7); }, 330);
         voice(this.speciesOf(victim), 'die', mine ? null : [x, y, z], victim);
-        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, mine || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, mine || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim), this.nearMe(x, z));
         if (mine) { this.killer = killer; this.hud.knockedDown(killer && killer !== me ? this.nameOf(killer) : null, cause, killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team); }
-        if (killer === me && !mine) { this.hud.toast(`You knocked down ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
+        if (killer === me && !mine) { this.hud.echo(`You knocked down ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
         break;
       }
       case 'up': { // a friend got them back on their feet
@@ -511,9 +511,9 @@ export class ClientGame {
         if (e[7]) { // out from the ground
           fx.puff(x, y + 0.4, z, { size: 0.7, grow: 1.6, life: 0.8 });
           play('knockout', [x, y, z], 0.5, 0.8);
-          this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause === 'bled' || cause === 'quit' || cause === 'swap' || cause === 'change' ? cause : 'finish', this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+          this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause === 'bled' || cause === 'quit' || cause === 'swap' || cause === 'change' ? cause : 'finish', this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim), this.nearMe(x, z));
           if (victim === me) { if (killer) this.killer = killer; this.hud.died(killer && killer !== me ? this.nameOf(killer) : null, cause === 'swap' || cause === 'change' || cause === 'quit' || cause === 'bled' ? cause : 'finish', killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team, this.myTeam() === this.g?.[1]); }
-          else if (killer === me) this.hud.toast(`${this.nameOf(victim)} is out`);
+          else if (killer === me) this.hud.echo(`${this.nameOf(victim)} is out`);
           break;
         }
         this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
@@ -521,9 +521,9 @@ export class ClientGame {
         else { fx.puff(x, y + 0.6, z, { size: 0.9, grow: 2, life: 1 }); fx.word('oof', x, y + 1.6, z, 0.8); }
         play('knockout', [x, y, z], 0.8);
         voice(this.speciesOf(victim), 'die', victim === me ? null : [x, y, z], victim);
-        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim));
+        this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim), this.nearMe(x, z));
         if (victim === me) { this.killer = killer; this.hud.died(killer && killer !== me ? this.nameOf(killer) : null, cause, killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team, this.myTeam() === this.g?.[1]); }
-        if (killer === me && victim !== me) { this.hud.toast(`You knocked out ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
+        if (killer === me && victim !== me) { this.hud.echo(`You knocked out ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); }
         break;
       }
       case 'pd': {
@@ -561,7 +561,7 @@ export class ClientGame {
         if (ids.some((id) => this.world.pieces[id].k === 'sticks')) { play('rustleBreak', [x, y, z], 0.9, 0.75); for (const id of ids) { const p = this.world.pieces[id]; fx.splinters(p.x, p.y + 0.9, p.z, '#7a5232', 4, 3, 0.2); } }
         if (ids.some((id) => this.world.pieces[id].k === 'door')) {
           const atk = this.myTeam() === this.g?.[1];
-          this.hud.toast(atk ? 'The gate is down!' : `The gate is down! ${this.hud.mendKey()} rebuilds it`); play('alarm', [0, this.world.map.fort.floor + 3, this.world.map.fort.z1], atk ? 0.5 : 1);
+          this.hud.echo(atk ? 'The gate is down!' : `The gate is down! ${this.hud.mendKey()} rebuilds it`); play('alarm', [0, this.world.map.fort.floor + 3, this.world.map.fort.z1], atk ? 0.5 : 1);
         }
         if (e[5] === me) this.feelImpact(0.08, 0.3);
         play(MAT_BREAK[KINDS[this.world.pieces[ids[0]].k].mat] || 'crack', [x, y, z]);
@@ -598,7 +598,7 @@ export class ClientGame {
         fx.puff(p.x, p.y + 0.3, p.z, { size: 0.5, grow: 1.5, life: 0.7, vy: 0.4 });
         fx.splinters(p.x, p.y + p.sy * 0.6, p.z, this.r.pieces.colorOf(id), 4, 2.5, 0.1);
         play('raised', [p.x, p.y + 1, p.z], p.k === 'door' ? 1.2 : 0.9);
-        if (p.k === 'door') this.hud.toast(this.myTeam() === this.g?.[1] ? 'The gate is back up' : e[3] === me ? 'You put the gate back up' : 'The gate is back up');
+        if (p.k === 'door') this.hud.echo(this.myTeam() === this.g?.[1] ? 'The gate is back up' : e[3] === me ? 'You put the gate back up' : 'The gate is back up');
         break;
       }
       case 'ab': {
@@ -636,10 +636,10 @@ export class ClientGame {
       case 'phase': if (e[1] === 'live') {
         if (this.introCam && this.introCam.skip == null) this.introCam.skip = this.introCam.t;
         stopMusic(); play('horn'); this.roar((a) => a.team === this.myTeam(), 0.5, 1.6); this.snapRibbons();
-        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', 'Hold more of the five than they do. Every banner short drains your side\'s tickets.', 4200); this.cqTip(4600); break; }
+        if (this.mode === 'conquest') { this.hud.banner('Take the banners!', this.hud.novice ? 'Hold more of the five than they do. Every banner short drains your side\'s tickets.' : '', this.hud.novice ? 4200 : 2800); this.cqTip(4600); break; }
         const atk = this.myTeam() === this.g?.[1];
         if (this.stage === 1) this.hud.banner(atk ? 'Take the Lodge and the Well!' : 'Hold the Lodge and the Well!', atk ? 'Then storm the fort.' : 'Then hold the fort.');
-        else this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : `Guard the banner. ${this.hud.mendKey()} mends broken walls.`);
+        else this.hud.banner(atk ? 'Storm the fort!' : 'Hold the fort!', atk ? 'Take the banner in the yard.' : this.hud.novice ? `Guard the banner. ${this.hud.mendKey()} mends broken walls.` : 'Guard the banner.');
       } break;
       case 'flag': this.flagEvent(e[1], e[2], e[3]); break;
       case 'post': this.postFell(e[1]); break;
@@ -685,21 +685,24 @@ export class ClientGame {
     }
   }
 
+  // Near enough to where you are (or fell) to be your business.
+  nearMe(x, z, r = 30) { const a = this.pred || this.deathAt; return !a || Math.hypot(x - a.x, z - a.z) < r; }
+
   // A banner changing hands: taken by a side (own 0 or 1), or pulled back to nobody's (-1).
   // The first Conquest battle on this device: a word on how it works, once the opening title has gone.
   cqTip(ms) {
     let seen = null; try { seen = localStorage.getItem('pw.cqTip'); localStorage.setItem('pw.cqTip', '1'); } catch {}
-    if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it: more of you take it faster. Knocked out, pick where to come back.', 7000), ms);
+    if (!seen) setTimeout(() => this.hud.toast('Stand in a banner\'s ring to take it. More of you take it faster.', 5000), ms);
   }
 
   flagEvent(i, own, was) {
     const m = this.world.map.flags && this.world.map.flags[i];
     if (!m) return;
     const mine = this.myTeam(), name = `${m.id}, ${m.name}`, fx = this.r.fx;
-    if (own === mine) { this.hud.toast(`We took ${name}`, 2600); play('ready', null, 0.9); play('capTick', null, 0.7, 1.6); }
-    else if (own >= 0) { this.hud.toast(`They took ${name}`, 2600); play('alarm', null, 0.4); }
-    else if (was === mine) { this.hud.toast(`We're losing ${name}!`, 2600); play('contested', null, 0.55); }
-    else if (was >= 0) { this.hud.toast(`${name} is nobody's now`, 2200); play('capTick', null, 0.6, 1.2); }
+    if (own === mine) { this.hud.echo(`We took ${name}`, 2600); play('ready', null, 0.9); play('capTick', null, 0.7, 1.6); }
+    else if (own >= 0) { this.hud.echo(`They took ${name}`, 2600); play('alarm', null, 0.4); }
+    else if (was === mine) { this.hud.echo(`We're losing ${name}!`, 2600); play('contested', null, 0.55); }
+    else if (was >= 0) { this.hud.echo(`${name} is nobody's now`, 2200); play('capTick', null, 0.6, 1.2); }
     // A burst of leaves off the top of the pole when it's taken, and a ring of its new colour across the ground.
     if (own >= 0) fx.leafBurst(m.x, m.y + (m.cave ? 2.8 : 6.8), m.z, m.cave ? 20 : 40);
     this.r.cq?.pulse(i, own);
@@ -938,6 +941,7 @@ export class ClientGame {
       if (this.pending.length > 90) this.pending.shift();
       const sp = this.pred.species;
       if (ev.strike) {
+        this.hud.coach.did(ev.strike === 3 ? 'strike' : ev.strike === 4 ? 'lunge' : ev.strike === 5 ? 'riposte' : '');
         this.swingSound(sp, ev.strike, null, 0.7);
         if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
         // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
@@ -949,7 +953,7 @@ export class ClientGame {
       }
       if (wasLunge < 0 && this.pred.lungeC >= 0) play('creak', null, 0.5, 1.6);
       if (ev.lunge != null) this.kickBy(-0.015, 0, 6 + ev.lunge * 4);
-      if (ev.kicked) { play('swing', null, 0.45, 1.25); voice(sp, 'attack', null, this.me); this.input.rumble(0.15, 0.2, 50); }
+      if (ev.kicked) { this.hud.coach.did('kick'); play('swing', null, 0.45, 1.25); voice(sp, 'attack', null, this.me); this.input.rumble(0.15, 0.2, 50); }
       if (ev.kick) this.kickBy(-0.02, 0, 2.5);
       // Fetching the next arrow: a rustle as the paw reaches the quiver, the arrow sliding out, and the click onto the string.
       if (wasNock > 0) {
@@ -966,6 +970,7 @@ export class ClientGame {
         }
       }
       if (ev.shot) {
+        this.hud.coach.did('spray');
         const P = this.pred, cp = Math.cos(P.pitch), f = { x: -Math.sin(P.yaw) * cp, y: Math.sin(P.pitch), z: -Math.cos(P.yaw) * cp }, rt = { x: Math.cos(P.yaw), z: -Math.sin(P.yaw) };
         const ey = P.y + EYE_H;
         this.spraySticks(P.x, ey, P.z, P.yaw, P.pitch, P.swingN, this.me, { x: P.x + f.x * 0.5 + rt.x * 0.09, y: ey + f.y * 0.5 - 0.13, z: P.z + f.z * 0.5 + rt.z * 0.09 });
@@ -978,7 +983,7 @@ export class ClientGame {
       if (wasDraw <= 0 && this.pred.draw > 0) play('creak', null, 0.8);
       const wdraw = SPECIES[sp].weapon.draw;
       if (wdraw && wasDraw < wdraw && this.pred.draw >= wdraw) { play('hitmark', null, 0.6, 1.4); this.hud.drawFull(); this.input.rumble(0.1, 0.3, 40); }
-      if (ev.fire != null) { play('twang'); this.looseArrow(ev.fire); }
+      if (ev.fire != null) { this.hud.coach.did('draw'); play('twang'); this.looseArrow(ev.fire); }
       if (ev.jumped) play(ev.jumped === 2 ? 'boing' : 'jump');
       if (ev.leapt) play('jump', null, 0.8, 0.8);
       // Knees: a push as you leave the ground, and they give as you land, the more the harder.
@@ -988,7 +993,7 @@ export class ClientGame {
         if (W && groundHeight(P.x, P.z) < W.level + 0.02 && P.y < W.level + 0.3) { play('splash', null, Math.min(0.8, 0.3 - wasVy * 0.04), 1.4); for (let i = 0; i < 6; i++) { const ang = (i / 6) * 6.28; this.r.fx.puff(P.x + Math.cos(ang) * 0.35, W.level + 0.08, P.z + Math.sin(ang) * 0.35, { size: 0.18, grow: 2, life: 0.5, vy: 1.4 + Math.random(), vx: Math.cos(ang) * 0.9, vz: Math.sin(ang) * 0.9, drag: 2.5 }); } }
         else play('land', null, Math.min(1, 0.4 - wasVy * 0.05)); if (!this.pred.down) { this.dip.v -= Math.max(0.35, Math.min(2.4, -wasVy * 0.17)); if (wasVy < -9) this.input.rumble(0.3, 0.3, 90); } }
       if (ev.jumped || ev.leapt) this.dip.v += 0.45;
-      if (ev.ability) this.r.viewmodel.gesture(ev.ability, this.r.t);
+      if (ev.ability) { this.hud.coach.did('skill'); this.r.viewmodel.gesture(ev.ability, this.r.t); }
       if (ev.ability === 'howl') this.kickBy(0.03, 0, -2);
       if (ev.ability === 'keg' || ev.ability === 'smoke') { this.kickBy(-0.02, 0, -1.5); this.input.rumble(0.15, 0.25, 60); }
       if (ev.ability === 'dash') { play('dash', null, 1, 1.16 - 0.16 * this.pred.uses); this.kickBy(-0.012, 0, 5); this.input.rumble(0.15, 0.3, 60); }
@@ -1311,8 +1316,8 @@ export class ClientGame {
         const nowT = performance.now();
         if (this.cqLead !== undefined && lead !== this.cqLead && lead !== 0 && nowT > (this.leadToldAt || 0)) {
           this.leadToldAt = nowT + 20000;
-          if (lead > 0) { this.hud.toast('We hold more banners: their tickets are draining', 2800); play('ready', null, 0.5); }
-          else { this.hud.toast('They hold more banners: our tickets are draining!', 2800); play('alarm', null, 0.3); }
+          if (lead > 0) { this.hud.echo('We hold more banners: their tickets are draining', 2800); play('ready', null, 0.5); }
+          else { this.hud.echo('They hold more banners: our tickets are draining!', 2800); play('alarm', null, 0.3); }
         }
         this.cqLead = lead;
       }
@@ -1328,7 +1333,7 @@ export class ClientGame {
         this.world.map.flags.forEach((m, i) => {
           const own = cq[2 + i * 4], by = cq[5 + i * 4];
           if (own === mine && by === 1 - mine) {
-            if (!this.cqHit[i] || now - this.cqHit[i] > 12000) { if (zone !== i) { this.hud.toast(`${m.id}, ${m.name} is under attack!`, 2600); play('contested', null, 0.4); } }
+            if (!this.cqHit[i] || now - this.cqHit[i] > 12000) { if (zone !== i) { this.hud.echo(`${m.id}, ${m.name} is under attack!`, 2600); play('contested', null, 0.4); } }
             this.cqHit[i] = now;
           }
         });
@@ -1340,8 +1345,8 @@ export class ClientGame {
         const key = t + mark;
         if (cq[t] <= at && cq[t] > 0 && !this.cqWarned[key] && g[2] === 'live') {
           this.cqWarned[key] = true;
-          if (mark === 'low') this.hud.toast(t === mine ? 'Our tickets are running low! Take back the banners!' : 'Their tickets are running low. Keep the pressure on!', 3200);
-          else this.hud.toast(t === mine ? 'Our last few tickets!' : 'They\'re down to their last few!', 3000);
+          if (mark === 'low') this.hud.echo(t === mine ? 'Our tickets are running low! Take back the banners!' : 'Their tickets are running low. Keep the pressure on!', 3200);
+          else this.hud.echo(t === mine ? 'Our last few tickets!' : 'They\'re down to their last few!', 3000);
           play(t === mine ? 'alarm' : 'ready', null, 0.5);
         }
       }

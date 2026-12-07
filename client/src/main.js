@@ -7,7 +7,7 @@ import { UI } from './ui.js';
 import { ClientGame } from './game.js';
 import { Merge } from './lines.js';
 import { renderPortraits } from './portraits.js';
-import { TitleCast, TITLE_TOD } from './titlecast.js';
+import { TitleCast, TITLE_TOD, LINES } from './titlecast.js';
 import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
 import { paperCanvas } from './art/paint2d.js';
 import { useRecorded } from './sound-files.js';
@@ -100,9 +100,10 @@ const WOOD_NAMES = ['Fernpaw', 'Mossback', 'Acornfist', 'Brambletail', 'Pinewhis
 $('#name').value = store.get('name', WOOD_NAMES[Math.floor(Math.random() * WOOD_NAMES.length)]);
 const inviteCode = (location.pathname.match(/^\/r\/([A-Za-z0-9]{4,6})/) || [])[1] || new URLSearchParams(location.search).get('r');
 if (inviteCode) {
-  $('#invite').hidden = false; $('#invite-code').textContent = inviteCode.toUpperCase();
+  $('#invite-code').textContent = inviteCode.toUpperCase();
   $('#btn-join-invite').hidden = false; $('#code').value = inviteCode.toUpperCase();
-  $('#btn-quick').classList.remove('primary');
+  // Invited, the way in is the room: the quick battle steps down a size and the code box isn't needed.
+  $('#btn-quick').classList.remove('primary', 'xl'); $('.join-row').hidden = true;
 }
 ui.show('title');
 setTimeout(makeSounds, 400); // on a thread of their own, as the title screen settles
@@ -263,6 +264,7 @@ function handle(m) {
         if (first) play('ui');
       }
       renderLobbyNow();
+      if (me && !game.active) { cast.setTeam(me.team); cast.choose(me.sp, false); }
       $('#btn-p-lobby').hidden = m.host !== m.you;
       if (!$('#switch').hidden) ui.drawSwitch(room, game);
       break;
@@ -289,7 +291,9 @@ function handle(m) {
       endMatchView();
       ui.show('lobby');
       if (m.winner !== null) {
-        ui.showResults(m, room && room.you);
+        ui.showResults(m, room && room.you, !!room && room.host === room.you);
+        // A battle seen through: after a few, the HUD's words drop away and its pictures carry on alone.
+        store.set('played', store.get('played', 0) + 1); ui.setNovice(store.get('played', 0) < NOVICE);
         if (m.winner >= 0) { const k = new Map(m.board.map((b) => [b.id, b.k])); cast.celebrate(m.winner, m.roster.filter((p) => p.team === m.winner).sort((a, b) => (k.get(b.id) || 0) - (k.get(a.id) || 0))); }
         const mine = room && room.roster.find((x) => x.id === room.you);
         play(m.winner === -1 ? 'cheer' : mine && mine.team === m.winner ? 'fanfare' : 'lose', null, 0.9);
@@ -300,7 +304,7 @@ function handle(m) {
 
 let pendingInit = null;
 function beginInit(m) {
-  ui.overlay('results', false);
+  ui.overlay('results', false); ui.overlay('switch', false); say(null);
   if (!game.active) {
     ui.show('game');
     paused = false; ui.overlay('pause', false);
@@ -327,7 +331,7 @@ function endMatchView() {
 
 function renderLobbyNow() {
   if (!room) return;
-  ui.renderLobby(room, (sp) => { net.send({ t: 'species', sp }); play('ui'); });
+  ui.renderLobby(room);
 }
 
 function goFullscreen() {
@@ -348,12 +352,44 @@ function leaveRoom() {
   ['results', 'pause', 'lost'].forEach((id) => ui.overlay(id, false));
   ui.show('title');
   history.replaceState(null, '', '/');
-  $('#invite').hidden = true; $('#btn-join-invite').hidden = true; $('#btn-quick').classList.add('primary');
+  $('#btn-join-invite').hidden = true; $('#btn-quick').classList.add('primary', 'xl'); $('.join-row').hidden = false;
 }
 
+// A player's first few battles: words ride along with the HUD's pictures.
+const NOVICE = 3;
+ui.setNovice(store.get('played', 0) < NOVICE);
+
+// ---------- the camp behind the menus ----------
+// A creature says its line: a bubble over its head for a moment (placed each frame, as the view drifts).
+let saying = null;
+function say(sp, ms = 1900) { saying = sp ? { sp, until: performance.now() + ms } : null; if (!sp) $('#say').hidden = true; }
+// Every pick barks, and in the camp the chosen one is ringed and shows off.
+ui.onPicked = (what, k) => {
+  if (what === 'sp') voice(k.sp, 'attack', null, -2, 0.6);
+  if (game.active) return;
+  cast.setTeam(k.team);
+  cast.choose(k.sp, what === 'sp');
+  if (what === 'sp') say(k.sp);
+};
+// Point at one of them on the title screen and it says its line and shows off; tap or click and it barks too.
+// Everywhere, heads turn to follow the pointer.
+let pointed = null;
+const campPoint = (e, tap) => {
+  if (game.active) return;
+  cast.lookAt(e.clientX, renderer.camera);
+  if ($('#title').hidden || ui.anyOverlay() || e.target.closest('button, input, .card, .plank')) { pointed = null; return; }
+  const sp = cast.under(e.clientX, e.clientY, renderer.camera);
+  if (sp && (sp !== pointed || tap)) { say(sp); cast.flourish(sp); if (tap) voice(sp, 'attack', null, -2, 0.5); }
+  pointed = sp;
+};
+addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') campPoint(e, false); });
+addEventListener('pointerdown', (e) => campPoint(e, true));
+
 // ---------- buttons ----------
-const click = (sel, fn) => $(sel).addEventListener('click', (e) => { play('ui'); fn(e); });
-click('#btn-quick', () => { $('#title-err').textContent = ''; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf', store.get('battle', 'siege') === 'conquest' ? 'conquest' : 'siege'); input.padPressed(); });
+// (Each button's click is pitched a little differently, so the menus don't tick like a clock.)
+const pitchOf = (sel) => 0.9 + ([...sel].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 9) * 0.028;
+const click = (sel, fn) => { const pitch = pitchOf(sel); $(sel).addEventListener('click', (e) => { play('ui', null, 1, pitch); fn(e); }); };
+click('#btn-quick', () => { $('#title-err').textContent = ''; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf', store.get('battle', 'siege') === 'conquest' ? 'conquest' : 'siege'); cast.setTeam(ui.muster.team); cast.choose(ui.muster.sp, false); input.padPressed(); });
 const musterGo = () => {
   if ($('#btn-mu-go').disabled) return;
   store.set('side', ui.muster.team); store.set('species', ui.muster.sp);
@@ -361,23 +397,28 @@ const musterGo = () => {
   store.set('battle', ui.muster.mode);
   connect({ mode: 'quick', team: ui.muster.team, battle: ui.muster.mode });
 };
-const musterBack = () => { if (net.merge) { leaving = true; net.close(); } $('#title-err').textContent = ''; ui.show('title'); };
+const musterBack = () => { if (net.merge) { leaving = true; net.close(); } $('#title-err').textContent = ''; cast.choose(null); ui.show('title'); };
 click('#btn-mu-go', musterGo);
 click('#btn-mu-back', musterBack);
+click('#btn-name-roll', () => { const now = $('#name').value, rest = WOOD_NAMES.filter((n) => n !== now); $('#name').value = rest[Math.floor(Math.random() * rest.length)]; });
 click('#btn-create', () => connect({ mode: 'create' }));
 click('#btn-join', () => { const c = $('#code').value.trim(); if (c.length < 4) { $('#title-err').textContent = 'Type the 5-letter room code first.'; return; } connect({ mode: 'join', code: c }); });
 click('#btn-join-invite', () => connect({ mode: 'join', code: inviteCode }));
 $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-join').click(); });
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') (inviteCode ? $('#btn-join-invite') : $('#btn-quick')).click(); });
 click('#btn-copy', async () => {
-  const v = $('#invite-link').value;
-  try { await navigator.clipboard.writeText(v); $('#btn-copy').textContent = 'Copied!'; }
+  const v = $('#invite-link').value, said = $('#copy-said'), sign = $('#btn-copy');
+  let ok = true;
+  try { await navigator.clipboard.writeText(v); }
   catch {
     // Pages on a plain home address aren't given the clipboard, but the old way still works.
     $('#invite-link').select();
-    $('#btn-copy').textContent = document.execCommand('copy') ? 'Copied!' : 'Press Ctrl+C to copy';
+    ok = document.execCommand('copy');
   }
-  setTimeout(() => { $('#btn-copy').textContent = 'Copy invite link'; }, 1800);
+  // The icon turns to a tick; if nothing could be copied, the link is written out to copy by hand.
+  said.textContent = ok ? 'Invite copied' : v;
+  sign.classList.toggle('copied', ok); sign.classList.toggle('failed', !ok);
+  clearTimeout(said.t); said.t = setTimeout(() => { said.textContent = ''; sign.classList.remove('copied', 'failed'); }, ok ? 1800 : 9000);
 });
 click('#btn-share', () => { navigator.share({ title: 'Pine Wars', text: 'Join my Pine Wars battle!', url: $('#invite-link').value }).catch(() => {}); });
 click('#btn-leave', leaveRoom);
@@ -387,7 +428,15 @@ $$('#seg-bots button').forEach((b) => b.addEventListener('click', () => { play('
 $$('#seg-mode button').forEach((b) => b.addEventListener('click', () => { play('ui'); net.send({ t: 'settings', mode: b.dataset.mode }); }));
 $$('#mu-mode button').forEach((b) => b.addEventListener('click', () => { play('ui'); ui.setMusterMode(b.dataset.mode); }));
 click('#btn-start', () => net.send({ t: 'start' }));
+click('#btn-room', () => { const h = $('#host-settings'); h.hidden = !h.hidden; $('#btn-room').setAttribute('aria-expanded', String(!h.hidden)); });
+// Your own token in the lobby opens the pick screen; what's picked there takes effect at once.
+ui.onLobbyToken = () => { if (room && ui.openLobbyPick(room)) { play('ui'); input.padPressed(); } };
+ui.onLobbyPick = (what, k) => { net.send(what === 'sp' ? { t: 'species', sp: k.sp } : { t: 'team', team: k.team }); };
 click('#btn-res-close', () => ui.overlay('results', false));
+click('#btn-res-again', () => { ui.overlay('results', false); net.send({ t: 'start' }); });
+const resScores = (on) => { $('#res-scores').hidden = !on; $('#btn-res-scores').setAttribute('aria-expanded', String(on)); };
+click('#btn-res-scores', () => resScores($('#res-scores').hidden));
+click('#btn-res-scores-close', () => resScores(false));
 
 function openPause() {
   if (!game.active) return;
@@ -402,11 +451,11 @@ function openSwitch() {
   input.unlock();
   input.padPressed(); // buttons already down aren't presses in the menu
 }
-function closeSwitch() { ui.overlay('switch', false); if (!coarse) input.lock(); }
+function closeSwitch() { ui.overlay('switch', false); if (game.active && !coarse) input.lock(); }
 function switchGo() {
   const b = $('#btn-sw-go');
   if (b.disabled) return;
-  net.send({ t: 'switch', team: ui.swap.team, sp: ui.swap.sp });
+  if (!ui.swLobby) net.send({ t: 'switch', team: ui.swap.team, sp: ui.swap.sp });
   closeSwitch();
 }
 click('#btn-p-switch', openSwitch);
@@ -417,8 +466,28 @@ function closePause() { paused = false; ui.overlay('pause', false); if (!coarse)
 input.onPause = () => { if (!paused && !ui.anyOverlay()) openPause(); };
 input.onBoard = (on) => { const v = on === 'toggle' ? $('#board').hidden : on; ui.showBoard(v, game); };
 click('#btn-resume', closePause);
+click('#btn-p-board', () => { closePause(); ui.showBoard(true, game); });
+$('#board').addEventListener('click', () => { if (input.mode === 'touch') ui.showBoard(false); });
 click('#btn-p-leave', leaveRoom);
-click('#btn-p-lobby', () => { net.send({ t: 'lobby' }); });
+// Ending the match for everyone takes a held press, so a stray tap can't do it. (A controller holds A: see padMenus.)
+const HOLD_MS = 900;
+function holdButton(sel, fn) {
+  const el = $(sel); let t = 0;
+  const stop = () => { clearTimeout(t); t = 0; el.classList.remove('holding'); };
+  const start = () => {
+    if (t || el.disabled) return;
+    el.classList.add('holding');
+    t = setTimeout(() => { stop(); if (el.offsetParent !== null) { play('ui'); fn(); } }, HOLD_MS);
+  };
+  el.style.setProperty('--hold', HOLD_MS + 'ms');
+  el.addEventListener('pointerdown', (e) => { if (e.button === 0) start(); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) el.addEventListener(ev, stop);
+  el.addEventListener('keydown', (e) => { if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) start(); });
+  el.addEventListener('keyup', stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.hold = { start, stop };
+}
+holdButton('#btn-p-lobby', () => net.send({ t: 'lobby' }));
 click('#btn-p-settings', () => openSettings());
 click('#btn-p-howto', () => ui.overlay('howto', true));
 click('#btn-howto', () => ui.overlay('howto', true));
@@ -429,6 +498,11 @@ click('#btn-lost-home', () => { ui.overlay('lost', false); leaveRoom(); });
 
 // ---------- settings ----------
 function openSettings() {
+  // Only what the device in hand can use: a phone has no mouse, and a desk without a controller has nothing to assist.
+  const has = { mouse: !coarse, pad: !!input.pad() || input.mode === 'pad', touch: coarse || input.mode === 'touch' };
+  for (const k of ['mouse', 'pad', 'touch']) $('#s-sens-' + k).closest('.field').hidden = !has[k];
+  $('#seg-assist').closest('.setting').hidden = !has.pad && !has.touch;
+  $('#assist-for').textContent = has.mouse ? `(${[has.pad && 'controller', has.touch && 'touch'].filter(Boolean).join(' and ')})` : '';
   for (const [id, k] of SENS) { $('#s-' + id).value = settings[k]; $('#o-' + id).textContent = settings[k].toFixed(2); }
   $$('#seg-assist button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.a === settings.assist)));
   $('#s-invert').checked = settings.invertY;
@@ -466,18 +540,19 @@ addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target?.tagName === 'INPUT') return;
   const muster = !$('#muster').hidden && !ui.anyOverlay(), sw = !$('#switch').hidden;
   if (!muster && !sw) { if (e.code === 'KeyB' && game.active && !ui.anyOverlay()) openSwitch(); return; }
+  if (!$('#settings').hidden || !$('#howto').hidden) return;
   const back = muster ? musterBack : closeSwitch;
   if ((muster ? ui.muster : ui.swap).key(e.code)) e.preventDefault();
   else if (e.code === 'Escape' || (sw && e.code === 'KeyB')) { e.preventDefault(); play('ui'); back(); }
   else if (e.code === 'Enter' && !/-(back|cancel)$/.test(document.activeElement?.id || '')) { e.preventDefault(); $(muster ? '#btn-mu-go' : '#btn-sw-go').click(); }
 });
 
-// While knocked out, 1-5 picks what you come back as (the mouse is captured, so no clicking).
+// While knocked out, a number key picks what you come back as (the mouse is captured, so no clicking).
 const ORDER = ['wolf', 'badger', 'hare', 'fox', 'mole', 'beaver'];
 addEventListener('keydown', (e) => {
   if (!game.active || $('#dead').hidden || ui.anyOverlay()) return;
-  const n = /^Digit([1-5])$/.exec(e.code);
-  if (n) { net.send({ t: 'species', sp: ORDER[+n[1] - 1] }); play('ui'); }
+  const n = /^Digit([1-9])$/.exec(e.code), sp = n && ORDER[+n[1] - 1];
+  if (sp) { net.send({ t: 'species', sp }); play('ui'); }
   // Conquest: Q and E step through where to come back.
   if (game.mode === 'conquest' && (e.code === 'KeyQ' || e.code === 'KeyE')) ui.cycleSpawn(e.code === 'KeyE' ? 1 : -1, game.spawnAt ?? -1);
 });
@@ -492,7 +567,9 @@ function topLayer() {
   if (!$('#title').hidden) return $('#title');
   return null;
 }
+let padHold = null; // a held-press button the controller's A is down on
 function padMenus() {
+  if (padHold && !input.pad()?.buttons[0]?.pressed) { padHold.hold.stop(); padHold = null; }
   const pressed = input.padPressed();
   if (!pressed.length) return;
   const layer = topLayer();
@@ -519,7 +596,7 @@ function padMenus() {
     }
     if (b === 12 || b === 14) { i = i <= 0 ? items.length - 1 : i - 1; items[i].focus(); }
     if (b === 13 || b === 15) { i = (i + 1) % items.length; items[i].focus(); }
-    if (b === 0 && i >= 0) items[i].click();
+    if (b === 0 && i >= 0) { if (items[i].hold) { padHold = items[i]; padHold.hold.start(); } else items[i].click(); }
     if (b === 1) {
       if (!$('#settings').hidden) ui.overlay('settings', false);
       else if (!$('#howto').hidden) ui.overlay('howto', false);
@@ -558,7 +635,12 @@ function frame(now) {
     const cam = renderer.camera;
     if ($('#results').hidden) cast.rest();
     cast.open(); cast.update(dt);
-    cast.view(cam, !$('#results').hidden ? (innerWidth >= 1100 && innerHeight >= 600 ? 2 : 0) : $('#title').hidden ? 0 : innerHeight <= 520 && innerWidth >= 640 ? -1 : innerWidth >= 1100 ? 1 : 0);
+    const wide = innerWidth >= 900 || (innerHeight <= 520 && innerWidth >= 640), picking = !$('#muster').hidden || (!$('#switch').hidden && ui.swLobby);
+    cast.view(cam, !$('#results').hidden ? (innerWidth >= 1100 && innerHeight >= 600 ? 2 : wide ? 1 : 0) : !$('#lobby').hidden && !picking ? 0 : picking ? 0.35 : wide ? 1 : 0, picking ? 1 : 0);
+    // What one of them is saying, over its head.
+    const bubble = $('#say'), sp = saying && now < saying.until && !cast.won ? cast.spot(saying.sp, cam) : null;
+    if (sp) { bubble.hidden = false; if (bubble.textContent !== LINES[saying.sp]) bubble.textContent = LINES[saying.sp]; bubble.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y)}px) translate(-50%, -100%)`; }
+    else if (!bubble.hidden) bubble.hidden = true;
     const fov = renderer.viewFov(60);
     if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
     renderer.render(dt, false);

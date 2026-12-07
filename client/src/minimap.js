@@ -87,7 +87,10 @@ export class Minimap {
     }
   }
 
-  // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]], bars (() => barricades standing) }. Redrawn a few times a second.
+  // A spot on the map (as fractions across and down it) to where that is in the world.
+  world(fx, fy, map, team) { const W = this.span(map), f = team === 1 ? -1 : 1; return [(fx * 2 - 1) * W * f, (fy * 2 - 1) * W * f]; }
+
+  // s: { map, flags view (cq), me { x, z, yaw }, team, allies [[x, z]], bars (() => barricades standing), open (which banners can take you, when choosing), fell }. Redrawn a few times a second.
   draw(s, now) {
     if (now - this.at < 110 && this.map === s.map) return;
     this.at = now;
@@ -106,6 +109,8 @@ export class Minimap {
       // Being pulled away from whoever holds it, or fought over: it throbs.
       const hot = cont || (own >= 0 && by >= 0 && by !== own);
       const [u, w] = px(f.x, f.z), r = 9 + (hot ? Math.sin(now / 90) * 1.8 : 0);
+      // Choosing where to come back: the ones that can't take you go faint.
+      x.globalAlpha = s.open && !s.open[i] ? 0.4 : 1;
       if (hot) { x.beginPath(); x.arc(u, w, r + 5 + Math.sin(now / 140) * 1.5, 0, 7); x.strokeStyle = 'rgba(176,50,28,.75)'; x.lineWidth = 2; x.stroke(); }
       x.beginPath(); x.arc(u, w, r, 0, 7); x.fillStyle = own >= 0 ? TEAMS[own].main : '#efe3c3'; x.fill();
       // How far it's been pulled, round the rim.
@@ -113,6 +118,7 @@ export class Minimap {
       x.beginPath(); x.arc(u, w, r, 0, 7); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
       x.fillStyle = own >= 0 ? '#fbf1d8' : INK; x.font = '900 14px "Alegreya Sans", "Trebuchet MS", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillText(f.id, u, w + 0.5);
+      x.globalAlpha = 1;
     });
     // Barricades: a short brown stroke along each.
     if (s.bars) for (const u of s.bars()) {
@@ -132,13 +138,17 @@ export class Minimap {
       const f = s.pick >= 0 ? s.map.flags[s.pick] : s.map.pens?.[s.team];
       if (f) {
         const [u, w] = px(f.x, f.z), k = (now / 700) % 1;
-        x.beginPath(); x.arc(u, w, 13 + k * 10, 0, 7); x.strokeStyle = `rgba(251,241,216,${(1 - k) * 0.95})`; x.lineWidth = 3; x.stroke();
-        x.beginPath(); x.arc(u, w, 13, 0, 7); x.strokeStyle = '#fbf1d8'; x.lineWidth = 3; x.stroke();
+        x.beginPath(); x.arc(u, w, 13 + k * 10, 0, 7); x.strokeStyle = `rgba(217,162,63,${(1 - k) * 0.95})`; x.lineWidth = 3; x.stroke();
+        x.beginPath(); x.arc(u, w, 13, 0, 7); x.strokeStyle = '#d9a23f'; x.lineWidth = 4; x.stroke();
         x.beginPath(); x.arc(u, w, 13, 0, 7); x.strokeStyle = INK; x.lineWidth = 1.2; x.stroke();
       }
     }
     // You: an arrow the way you're facing.
-    if (s.me) {
+    if (s.me && s.fell) {
+      // Knocked out: a cross where you fell.
+      const [u, w] = px(s.me.x, s.me.z);
+      for (const [c, lw] of [[INK, 5], ['#fbf1d8', 2.4]]) { x.beginPath(); x.moveTo(u - 5, w - 5); x.lineTo(u + 5, w + 5); x.moveTo(u + 5, w - 5); x.lineTo(u - 5, w + 5); x.lineCap = 'round'; x.strokeStyle = c; x.lineWidth = lw; x.stroke(); }
+    } else if (s.me) {
       const [u, w] = px(s.me.x, s.me.z);
       // Facing (-sin yaw, -cos yaw) in the world; turned with the map.
       let dx = -Math.sin(s.me.yaw), dz = -Math.cos(s.me.yaw); if (flip) { dx = -dx; dz = -dz; }

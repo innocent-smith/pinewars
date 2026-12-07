@@ -81,7 +81,7 @@ export class Input {
           if (k === 'switch') { this.onSwitch && this.onSwitch(); continue; }
           this.t.held[k] = true; btn.classList.add('down');
           if (k === 'attack') this.t.attack = { id: tc.identifier, x: tc.clientX, y: tc.clientY, el: btn };
-          else (this.t.btns || (this.t.btns = new Map())).set(tc.identifier, { k, el: btn });
+          else (this.t.btns || (this.t.btns = new Map())).set(tc.identifier, { k, el: btn, x: tc.clientX, y: tc.clientY, far: 0 });
           continue;
         }
         // (Kid Gloves: a thumb anywhere moves, and a second one attacks.)
@@ -99,9 +99,10 @@ export class Input {
         const m = this.t.move, l = this.t.look, a = this.t.attack;
         if (m && tc.identifier === m.id) {
           m.x = tc.clientX; m.y = tc.clientY;
-          const dx = m.x - m.ox, dy = m.y - m.oy, d = Math.hypot(dx, dy), max = 56;
-          const k = d > max ? max / d : 1;
-          knob.style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`;
+          let dx = m.x - m.ox, dy = m.y - m.oy; const d = Math.hypot(dx, dy), max = 56;
+          // Past the rim the stick comes along with the thumb, so turning back takes hold at once.
+          if (d > max) { m.ox = m.x - (dx / d) * max; m.oy = m.y - (dy / d) * max; stick.style.left = m.ox + 'px'; stick.style.top = m.oy + 'px'; dx = m.x - m.ox; dy = m.y - m.oy; }
+          knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
         } else if (l && tc.identifier === l.id) {
           this.touchX += (tc.clientX - l.x) * 2.2; this.touchY += (tc.clientY - l.y) * 2.2;
           l.x = tc.clientX; l.y = tc.clientY;
@@ -109,6 +110,15 @@ export class Input {
           // Dragging the attack button also aims.
           this.touchX += (tc.clientX - a.x) * 2.2; this.touchY += (tc.clientY - a.y) * 2.2;
           a.x = tc.clientX; a.y = tc.clientY;
+        } else {
+          // So does dragging any other held button (Block, Jump, Skill, Mend), once the thumb has plainly moved:
+          // a tap that slips a little turns nothing.
+          const h = this.t.btns && this.t.btns.get(tc.identifier);
+          if (h) {
+            const dx = tc.clientX - h.x, dy = tc.clientY - h.y;
+            if (h.far >= 10) { this.touchX += dx * 2.2; this.touchY += dy * 2.2; } else h.far += Math.hypot(dx, dy);
+            h.x = tc.clientX; h.y = tc.clientY;
+          }
         }
       }
       e.preventDefault();

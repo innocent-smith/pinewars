@@ -593,6 +593,7 @@ export function buildArm(speciesId, teamId, sg, { lenScale = 1, weaponScale = 1,
   weaponOn(wk, L, T, sg, handY, s, ws);
   const group = k.build();
   group.userData.handY = handY;
+  if (wk.shield) group.userData.shield = wk.shield;
   if (wrist) {
     const wg = pk.build(0.0026, V(0, handY, 0));
     wg.name = 'weapon';
@@ -1049,6 +1050,8 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         // The shield's face runs across the forearm, so its axis follows the arm (local Y). Planked behind, with two
         // battens and a strap; painted in front, with an iron rim, studs and a boss.
         const R = 0.29 * s;
+        // (Where the planked back is, for the wear drawn on it in first person.)
+        k.shield = { m: hand(0, 0.0006, 0.02), r: R * 0.96 };
         for (let i = -3; i <= 3; i++) {
           const x = i * R * 0.286, hw = R * 0.139, hl = Math.sqrt(Math.max(0, (R * 0.985) ** 2 - (Math.abs(x) + hw * 0.4) ** 2));
           if (hl > 0.03) k.add(BOX(hw * 2, 0.026, hl * 2), i % 2 ? MAT.wood : darken(MAT.wood, 0.1), hand(x, -0.014, 0.02), true);
