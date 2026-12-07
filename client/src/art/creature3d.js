@@ -2,8 +2,8 @@
 // legs) so each creature costs a handful of draw calls. Markings are painted into vertex colours,
 // not stuck on as extra lumps.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { LOOKS, TEAMS, MAT, darken, lighten } from './palette.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { LOOKS, TEAMS, MAT, darken, lighten, mixHex } from './palette.js';
 import { toonMaterial, outlineMaterial, outlineGeometry, painted, trs } from './toon.js';
 import { Rig, smooth } from './rig.js';
 
@@ -43,7 +43,7 @@ function flipped(geo) {
 }
 
 // A tube along a curve whose radius follows `radius(t)`; tapers to a point for tails.
-function taperTube(points, radius, color, tubular = 14, radial = 9) {
+function taperTube(points, radius, color, tubular = 14, radial = 9, fur = null) {
   const curve = new THREE.CatmullRomCurve3(points);
   const g = new THREE.TubeGeometry(curve, tubular, 1, radial, false);
   const p = g.getAttribute('position');
@@ -52,15 +52,170 @@ function taperTube(points, radius, color, tubular = 14, radial = 9) {
     const t = i / tubular, center = curve.getPointAt(t), r = radius(t);
     for (let j = 0; j <= radial; j++) {
       const k = i * (radial + 1) + j;
-      const wob = 1 + (j % 2 ? 0.07 : -0.05) * (t > 0.15 ? 1 : 0);
+      // (Ridged a little; or, with `fur` [steps, depth], stepped like shingles down its length, each column half a step out
+      // from the next, so the edge is ragged fur and still one shape.)
+      const jj = j % radial, wob = fur ? 1 + fur[1] * (((t * fur[0] + (jj % 2) * 0.5) % 1) - 0.4) * Math.min(1, t * 5) * (t > 0.94 ? 0 : 1) : 1 + (j % 2 ? 0.07 : -0.05) * (t > 0.15 ? 1 : 0);
       p.setXYZ(k, center.x + (p.getX(k) - center.x) * r * wob, center.y + (p.getY(k) - center.y) * r * wob, center.z + (p.getZ(k) - center.z) * r * wob);
-      c.set(color(t)); cols[k * 3] = c.r; cols[k * 3 + 1] = c.g; cols[k * 3 + 2] = c.b;
+      c.set(color(t, jj)); cols[k * 3] = c.r; cols[k * 3 + 1] = c.g; cols[k * 3 + 2] = c.b;
     }
   }
   g.deleteAttribute('uv');
   g.computeVertexNormals();
   g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   return g;
+}
+
+// A straight-line reading off a list of [x, value] points.
+const along = (pts, x) => {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) return mix(pts[i - 1][1], pts[i][1], (x - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0]));
+  return pts[pts.length - 1][1];
+};
+
+// A head as one skin: rings round a line from the back of the skull to the tip of the nose, so skull, brow and muzzle are
+// a single surface with no joins (and so no ink line where a muzzle would meet a ball).
+//   keys: [z, y, half-breadth, height above, depth below, lip] for each ring, in head units, splined between. (lip, 0 .. 1:
+//     how far the underside is an upper lip, hanging straight down at the sides and arched up in the middle over the jaw.)
+//   bands(z): the two angles round from the top (0 .. pi) where the markings change. The mesh's own edges are laid along
+//     them, a hair's breadth apart, so a stripe's edge is sharp and smooth instead of stepping from vertex to vertex.
+//   paint(band, z): the colour of each band (0 on top, 1 the stripe, 2 below) at that ring.
+// Gives the shape, and where its surface is: surf(z, angle, side), and front(x, y), the z at which it's met from in front.
+function loftHead(keys, k, { step = 0.02, cols = [5, 6, 9], bands, paint, marks = null }) {
+  keys = keys.map((r) => [...r, 0].slice(0, 6));
+  const K = keys.length, key = (j) => keys[Math.max(0, Math.min(K - 1, j))];
+  const ring = (u) => {
+    const i = Math.min(K - 2, Math.floor(u)), t = u - i, a = key(i - 1), b = key(i), c = key(i + 1), d = key(i + 2);
+    const r = b.map((_, n) => 0.5 * (2 * b[n] + (c[n] - a[n]) * t + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * t * t + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * t * t * t));
+    r[0] = mix(b[0], c[0], t); // evenly along its length, whatever the rest does
+    for (let n = 2; n < 5; n++) r[n] = Math.max(0.001, r[n]);
+    r[5] = Math.max(0, Math.min(1, r[5]));
+    return r;
+  };
+  // Rings no further apart than `step` along it, and one wherever a ragged marking turns (marks: [how often, how soon
+  // after that it has snapped back]), so the zigzag is drawn through its own corners.
+  const zEnd = keys[K - 1][0], turns = [], zs = [];
+  if (marks) for (let z = Math.ceil((keys[0][0] + 0.012) / marks[0]) * marks[0]; z < zEnd - 0.012; z += marks[0]) turns.push(z, z + marks[1]);
+  for (let i = 0; i < K - 1; i++) {
+    const n = Math.max(2, Math.min(9, Math.ceil((keys[i + 1][0] - keys[i][0]) / step)));
+    for (let m = i ? 1 : 0; m <= n; m++) { const z = mix(keys[i][0], keys[i + 1][0], m / n); if (!turns.some((t) => Math.abs(t - z) < 0.0045)) zs.push(z); }
+  }
+  const rings = [...zs, ...turns].sort((a, b) => a - b).map((z) => {
+    let i = 0;
+    while (i < K - 2 && keys[i + 1][0] < z) i++;
+    return ring(i + Math.max(0, Math.min(1, (z - keys[i][0]) / (keys[i + 1][0] - keys[i][0]))));
+  });
+  const M = rings.length - 1;
+  const [c0, c1, c2] = cols, H = c0 + c1 + c2 + 2, C = H * 2, eps = 0.016;
+  const band = (h) => (h <= c0 ? 0 : h <= c0 + 1 + c1 ? 1 : 2);
+  const point = ([z, cy, rx, rt, rb, lip], f, side) => {
+    const co = Math.cos(f);
+    let x = rx * Math.max(0, Math.sin(f)), y = (co >= 0 ? rt : rb) * co;
+    if (co < 0 && lip > 0) {
+      const t = (f - Math.PI / 2) / (Math.PI / 2), down = t < 0.55 ? Math.sin((Math.PI / 2) * (t / 0.55)) ** 0.8 : 1 - 0.32 * smooth(0.55, 1, t);
+      x = mix(x, rx * Math.cos((Math.PI / 2) * t ** 1.6), lip); y = mix(y, -rb * down, lip);
+    }
+    return V(side * x * k, (cy + y) * k, z * k);
+  };
+  const pos = [], col = [], idx = [], c = new THREE.Color();
+  for (const r of rings) {
+    const [fa, fb0] = bands(r[0]), shut = fb0 > Math.PI - 0.06, fb = shut ? Math.PI - 0.05 : fb0, half = [];
+    for (const [a, b, n] of [[0, fa - eps, c0], [fa + eps, fb - eps, c1], [fb + eps, Math.PI, c2]]) for (let i = 0; i <= n; i++) half.push(mix(a, b, i / n));
+    for (let j = 0; j < C; j++) {
+      const h = j <= H ? j : C - j, p = point(r, half[h], j <= H ? 1 : -1);
+      pos.push(p.x, p.y, p.z);
+      c.set(paint(shut && band(h) === 2 ? 1 : band(h), r[0])); col.push(c.r, c.g, c.b);
+    }
+  }
+  for (let m = 0; m < M; m++) for (let j = 0; j < C; j++) {
+    const a = m * C + j, b = a + C, e = m * C + ((j + 1) % C), d = e + C;
+    idx.push(a, b, e, b, d, e);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const atZ = (z) => {
+    let i = 1;
+    while (i < rings.length - 1 && rings[i][0] < z) i++;
+    const a = rings[i - 1], b = rings[i], t = Math.max(0, Math.min(1, (z - a[0]) / (b[0] - a[0] || 1)));
+    return a.map((v, n) => mix(v, b[n], t));
+  };
+  const inside = ([, cy, rx, rt, rb], x, y) => (x / rx) ** 2 + ((y - cy) / (y >= cy ? rt : rb)) ** 2 <= 1;
+  return {
+    geo,
+    surf: (z, f, side = 1) => point(atZ(z), f, side),
+    // (Outward there, near enough: straight out from the middle of the ring.)
+    out: (z, f, side = 1) => { const [, , rx, rt, rb] = atZ(z), co = Math.cos(f); return V((side * Math.sin(f)) / rx, co / (co >= 0 ? rt : rb), 0).normalize(); },
+    // (And truly square to the skin, which matters at the back of the skull where it closes in.)
+    norm: (z, f, side = 1) => {
+      const e = 0.004, p = (zz, ff) => point(atZ(zz), ff, side), n = p(z + e, f).sub(p(z - e, f)).cross(p(z, f + e).sub(p(z, f - e))).normalize();
+      return n.dot(p(z, f).sub(V(0, atZ(z)[1] * k, z * k))) < 0 ? n.negate() : n;
+    },
+    front: (x, y) => {
+      let lo = keys[0][0], hi = keys[K - 1][0];
+      if (!inside(atZ((lo + hi) / 2), x, y) && !rings.some((r) => inside(r, x, y))) return hi * k;
+      // Walk back from the nose to the first ring that holds the point, then close in on where it comes through.
+      let z1 = hi;
+      for (let i = rings.length - 1; i >= 0; i--) if (inside(rings[i], x, y)) { lo = rings[i][0]; z1 = rings[Math.min(rings.length - 1, i + 1)][0]; break; }
+      for (let n = 0; n < 12; n++) { const mid = (lo + z1) / 2; if (inside(atZ(mid), x, y)) lo = mid; else z1 = mid; }
+      return lo * k;
+    },
+  };
+}
+
+// A fringe of fur as one ragged sheet: a row of pointed teeth sharing one unbroken edge, so the ink runs round the lot and
+// never between one lick and the next. Each tooth: { p: the middle of its root, d: the way it grows and how far, n: the
+// way the sheet faces there, c: its colour }. It's thick at the roots (which want burying in what it grows from) and
+// drawn out to nothing at the tips; notch (0 .. 1) is how far back toward the roots the gaps between teeth are cut, and
+// bow how far the sides of each point belly out, so they're leaves and not the teeth of a saw.
+function fringe(teeth, { thick = 0.02, notch = 0.55, closed = false, bow = 0.2, ridge = 1 } = {}) {
+  const n = teeth.length, pos = [], col = [], c = new THREE.Color();
+  const face = teeth.map((t) => { const d = t.d.clone().normalize(); return t.n.clone().addScaledVector(d, -t.n.dot(d)).normalize(); });
+  // The joins between teeth: at the roots (B), where the notch stops (W), and the way the sheet faces there (F).
+  const B = [], W = [], F = [];
+  for (let j = 0; j <= n; j++) {
+    const a = closed ? (j + n - 1) % n : j - 1, b = closed ? j % n : j;
+    if (a >= 0 && b < n) {
+      B.push(teeth[a].p.clone().add(teeth[b].p).multiplyScalar(0.5));
+      W.push(B[j].clone().addScaledVector(teeth[a].d.clone().add(teeth[b].d), 0.5 * (1 - notch)));
+      F.push(face[a].clone().add(face[b]).normalize());
+    } else {
+      const e = a < 0 ? 0 : n - 1, o = a < 0 ? 1 : n - 2;
+      B.push(teeth[e].p.clone().addScaledVector(teeth[e].p.clone().sub(teeth[o].p), 0.5));
+      W.push(B[j].clone().addScaledVector(teeth[e].d, (1 - notch) * 0.4));
+      F.push(face[e].clone());
+    }
+  }
+  const lift = (p, f, k) => p.clone().addScaledVector(f, thick * k);
+  teeth.forEach((t, i) => {
+    const f = face[i], mid = t.p.clone().addScaledVector(t.d, 1 - notch * 0.85), tip = t.p.clone().add(t.d), core = t.p.clone().addScaledVector(t.d, 0.3);
+    const Bl = lift(B[i], F[i], 1), bl = lift(B[i], F[i], -1), Br = lift(B[i + 1], F[i + 1], 1), br = lift(B[i + 1], F[i + 1], -1);
+    const Wl = lift(W[i], F[i], 0.5), wl = lift(W[i], F[i], -0.5), Wr = lift(W[i + 1], F[i + 1], 0.5), wr = lift(W[i + 1], F[i + 1], -0.5);
+    const R = lift(t.p, f, 1 + 0.12 * ridge), r = lift(t.p, f, -1), M = lift(mid, f, 0.5 + 0.22 * ridge), m = lift(mid, f, -0.6);
+    // (Halfway up each side of the point, pushed out; and the middle of the point, which is its ridge.)
+    const half = W[i + 1].distanceTo(W[i]) * 0.5 * bow, side = (w) => w.clone().lerp(tip, 0.5).addScaledVector(w.clone().sub(mid).normalize(), half);
+    const el = side(W[i]), er = side(W[i + 1]), El = lift(el, f, 0.3), Er = lift(er, f, 0.3), eL = lift(el, f, -0.3), eR = lift(er, f, -0.3);
+    const C = lift(mid.clone().lerp(tip, 0.5), f, 0.3 + 0.12 * ridge), cc = lift(mid.clone().lerp(tip, 0.5), f, -0.4);
+    const tris = [[Bl, Wl, R], [Wl, M, R], [R, M, Br], [M, Wr, Br], [M, Wl, El], [M, El, C], [C, El, tip], [C, tip, Er], [M, C, Er], [M, Er, Wr], // on top
+      [bl, r, wl], [wl, r, m], [r, br, m], [m, br, wr], [m, wl, eL], [m, eL, cc], [cc, eL, tip], [cc, tip, eR], [m, cc, eR], [m, eR, wr],        // underneath
+      [Wl, wl, eL], [Wl, eL, El], [El, eL, tip], [Wr, Er, eR], [Wr, eR, wr], [Er, tip, eR],                                                      // the sides of the point
+      [Bl, R, bl], [R, r, bl], [R, Br, r], [Br, br, r]];                                                                                         // across the roots
+    if (!closed && i === 0) tris.push([Bl, bl, wl], [Bl, wl, Wl]);
+    if (!closed && i === n - 1) tris.push([Br, Wr, wr], [Br, wr, br]);
+    c.set(t.c);
+    for (const [p0, p1, p2] of tris) {
+      // (Wound to face outward, whichever way round it was written.)
+      const out = p1.clone().sub(p0).cross(p2.clone().sub(p0)).dot(p0.clone().add(p1).add(p2).multiplyScalar(1 / 3).sub(core)) >= 0;
+      for (const p of out ? [p0, p1, p2] : [p0, p2, p1]) { pos.push(p.x, p.y, p.z); col.push(c.r, c.g, c.b); }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const merged = mergeVertices(g, 1e-5);
+  merged.computeVertexNormals();
+  return merged;
 }
 
 // Collects pieces for one moving part; `bare` pieces get no ink outline (glints, strings, linings).
@@ -89,24 +244,31 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // Where everything on a creature sits, before any of it is built.
 export function frameOf(speciesId) {
-  const L = LOOKS[speciesId], s = L.scale, wd = L.wide;
-  const footH = 0.055 * s, thigh = 0.168 * s, shin = 0.168 * s;
-  const hipY = footH + 0.325 * s;
-  const bodyH = 0.56 * s, top = hipY + bodyH * 0.86;
+  // (tu, hs: the scale of the trunk's own length, and of the head and everything on it.)
+  const L = LOOKS[speciesId], s = L.scale, wd = L.wide, tu = s * L.torso, hs = s * L.head;
+  const footH = 0.055 * s, thigh = 0.168 * s * L.leg, shin = thigh;
+  const hipY = footH + 0.325 * s * L.leg;
+  const bodyH = 0.56 * tu, top = hipY + bodyH * 0.86;
   const bw = 0.25 * wd * s, bd = 0.21 * wd * s;
-  const hrx = 0.29 * s * L.headW, hry = 0.25 * s, hrz = 0.26 * s;
-  const neckY = top + 0.02 * s, hy = L.ears === 'none' ? top + hry * 0.25 : top + hry * 0.62;
+  const hrx = 0.29 * hs * L.headW, hry = 0.25 * hs, hrz = 0.26 * hs;
+  const neckY = top + 0.02 * s, hy = top + hry * L.neck, hz = L.fwd * s;
   // The badger's arms reach further and sit further forward, so both paws can meet on the maul in front of that chest.
   const two = L.weapon === 'maul';
-  const armLen = 0.27 * s * (two ? 1.22 : 1), paw = armLen + 0.02 * s;
-  return { L, s, wd, footH, thigh, shin, hipY, bodyH, top, bw, bd, hrx, hry, hrz, neckY, hy, armLen, paw, hipX: 0.108 * wd * s,
-    shX: bw * 1.0, shY: top - 0.05 * s, shZ: two ? 0.09 : 0.005, height: hy + hry + L.earLen * 0.005 * s, chestY: hipY + 0.2 * s };
+  const armLen = 0.27 * s * L.arm, paw = armLen + 0.02 * s;
+  return { L, s, tu, hs, wd, footH, thigh, shin, hipY, bodyH, top, bw, bd, hrx, hry, hrz, neckY, hy, hz, armLen, paw, hipX: 0.118 * wd * s,
+    shX: bw * L.chest[0], shY: top - 0.05 * s, shZ: two ? 0.093 * s : 0.005, height: hy + hry + L.earLen * 0.005 * s, chestY: hipY + 0.2 * tu };
 }
+const mix = (a, b, t) => a + (b - a) * t;
 
 // Something standing on its base at a point, leaning the way given.
 function toward(x, y, z, dx, dy, dz, sx = 1, sy = sx, sz = sx, spin = 0) {
   const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), V(dx, dy, dz).normalize()).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), spin));
   return new THREE.Matrix4().compose(V(x, y, z), q, V(sx, sy, sz));
+}
+// The same, its flat side turned to face along `n` (the surface it grows from), so it lies against that.
+function flatTuft(p, d, n, sx, sy, sz) {
+  const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.clone().normalize()), v = n.clone().applyQuaternion(q.clone().invert());
+  return new THREE.Matrix4().compose(p, q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.atan2(v.x, v.z))), V(sx, sy, sz));
 }
 // A tuft of fur: a soft, flattened, pointed lick, its root at the origin and its tip at +Y.
 const TUFT = () => LATHE([[0.001, -0.12], [0.62, -0.05], [0.92, 0.14], [0.86, 0.36], [0.58, 0.64], [0.26, 0.88], [0.001, 1]], N(9));
@@ -114,17 +276,35 @@ const TUFT = () => LATHE([[0.001, -0.12], [0.62, -0.05], [0.92, 0.14], [0.86, 0.
 // Coarser shapes on Fast graphics.
 const N = (n) => (DETAIL ? n : Math.max(5, Math.round(n * 0.52)));
 
+const earLining = (L) => (L.id === 'fox' ? mixHex(L.fur, '#f7c79c', 0.6) : L.inner);
 // A pointed ear: broad and cupped, with the lining painted into the hollow in front.
+const EAR = { long: [[0.4, 0], [0.62, 0.1], [0.86, 0.34], [1, 0.6], [0.95, 0.8], [0.7, 0.94], [0.32, 0.995], [0.001, 1]],
+  point: [[0.72, 0], [0.98, 0.1], [1, 0.24], [0.84, 0.5], [0.56, 0.76], [0.24, 0.94], [0.001, 1]] };
+// The hollow of an ear: a sheet in the lining's colour lying just inside the cup, pointed at the top, so its edge is drawn clean.
+function earHollow(long, color) {
+  const pts = EAR[long ? 'long' : 'point'], wide = (y) => along(pts.map(([r, h]) => [h, r]), y);
+  const nx = 6, ny = N(12), y0 = 0.07, y1 = long ? 0.9 : 0.82, k = long ? 0.58 : 0.62, pos = [], col = [], idx = [], c = new THREE.Color(color);
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const v = j / ny, y = mix(y0, y1, v), w = wide(y), x = ((i / nx) * 2 - 1) * k * w * Math.min(1, (1.02 - v) / 0.3) ** 0.6 * Math.min(1, (v + 0.25) / 0.45);
+    pos.push(x, y, Math.sqrt(Math.max(0, w * w - x * x)) * (0.28 + 0.75 * x * x) + 0.03); col.push(c.r, c.g, c.b);
+  }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, d = a + nx + 1; idx.push(a, b, d, b, d + 1, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 function earGeometry(L, long) {
-  const pts = long ? [[0.4, 0], [0.62, 0.1], [0.86, 0.34], [1, 0.58], [0.9, 0.8], [0.55, 0.95], [0.001, 1]]
-    : [[0.72, 0], [0.98, 0.1], [1, 0.24], [0.84, 0.5], [0.56, 0.76], [0.24, 0.94], [0.001, 1]];
-  const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), N(22));
+  const pts = EAR[long ? 'long' : 'point'];
+  const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), N(34)), wide = (y) => along(pts.map(([r, h]) => [h, r]), y);
   const p = g.getAttribute('position');
   // Cupped: the middle of the front pushed in.
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (z > 0) p.setZ(i, z * (0.28 + 0.75 * x * x)); else p.setZ(i, z * 0.9); p.setX(i, x * (1 + (y < 0.1 ? 0 : 0))); }
   g.computeVertexNormals();
   const tipY = long ? 0.86 : 0.7;
-  return paintBy(g, (x, y, z) => (z > 0.02 && Math.abs(x) < 0.66 * (1 - Math.max(0, y - 0.35)) && y > 0.08 && y < 0.86 ? L.inner : (L.id === 'fox' || L.id === 'hare') && y > tipY ? L.dark : L.id === 'wolf' && z < 0 ? L.dark : L.fur));
+  // (A fox's: the hollow a paler red, and dark all up the back and round the edge. A wolf's: dark behind.)
+  const fx = L.id === 'fox', hollow = earLining(L);
+  return paintBy(g, (x, y, z) => (z > 0.02 && Math.abs(x) < 0.4 * wide(y) && y > 0.07 && y < (long ? 0.9 : 0.8) ? hollow : fx && y > 0.1 && (z < 0 || y > 0.2 || y > tipY) ? L.dark : L.id === 'wolf' && z < 0 && y > 0.12 ? L.dark : L.fur));
 }
 
 export function buildCreature3D(speciesId, teamId, fine = DETAIL) {
@@ -133,53 +313,91 @@ export function buildCreature3D(speciesId, teamId, fine = DETAIL) {
 }
 function buildIt(speciesId, teamId) {
   const F = frameOf(speciesId), T = TEAMS[teamId], L = { id: speciesId, ...F.L };
-  const { s, wd, footH, thigh, shin, hipY, bodyH, top, bw, bd, hrx, hry, hrz, neckY, hy, armLen, paw, hipX, shX, shY, shZ, chestY, height } = F;
-  const torsoY = hipY - 0.1 * s;
+  const { s, tu, hs, wd, footH, thigh, shin, hipY, bodyH, top, bw, bd, hrx, hry, hrz, neckY, hy, hz, armLen, paw, hipX, shX, shY, shZ, chestY, height } = F;
+  const torsoY = hipY - 0.1 * tu;
   const rig = new Rig();
   // ---------------- bones ----------------
   rig.bone('hips', V(0, hipY, 0)).bone('chest', V(0, chestY, 0)).bone('head', V(0, neckY, 0));
-  const jawY = hy - hry * 0.42, jawZ = hrz * 0.5, eyeY = hy + 0.02 * s;
-  rig.bone('jaw', V(0, jawY, jawZ), 'head').bone('eyes', V(0, eyeY, 0), 'head').bone('browR', V(-hrx * 0.38, eyeY + 0.07 * s, hrz * 0.8), 'head').bone('browL', V(hrx * 0.38, eyeY + 0.07 * s, hrz * 0.8), 'head');
+  const jawY = hy - hry * 0.42, jawZ = hrz * 0.5, eyeY = hy + ({ mole: -0.012, beaver: 0.032 }[L.id] ?? 0.02) * hs;
+  rig.bone('jaw', V(0, jawY, jawZ + hz), 'head').bone('eyes', V(0, eyeY, hz), 'head').bone('browR', V(-hrx * 0.38, eyeY + 0.07 * hs, hrz * 0.8 + hz), 'head').bone('browL', V(hrx * 0.38, eyeY + 0.07 * hs, hrz * 0.8 + hz), 'head');
   for (const [n, sg] of [['R', -1], ['L', 1]]) {
     rig.bone('arm' + n, V(sg * shX, shY, shZ)).bone('fore' + n, V(sg * shX, shY - paw * 0.5, shZ)).bone('hand' + n, V(sg * shX, shY - paw, shZ)).bone('wpn' + n, V(sg * shX, shY - paw, shZ), 'hand' + n);
     rig.bone('thigh' + n, V(sg * hipX, hipY, 0)).bone('shin' + n, V(sg * hipX, footH + shin, 0.0)).bone('foot' + n, V(sg * hipX, footH, 0));
   }
   // What keeps the light off what: the head over the chest, the body over the legs and the insides of the arms.
-  rig.shadeFrom(0, hy, 0, hry * 1.05, 0.62).shadeFrom(0, hipY + 0.12 * s, 0, bw * 0.95, 0.55).shadeFrom(0, hipY + 0.32 * s, 0, bw * 0.72, 0.4);
+  rig.shadeFrom(0, hy, hz, hry * 1.05, 0.62).shadeFrom(0, hipY + 0.12 * tu, 0, bw * 0.95, 0.55).shadeFrom(0, hipY + 0.32 * tu, 0, bw * 0.72, 0.4);
 
-  const inChest = (y) => smooth(hipY + 0.05 * s, hipY + 0.32 * s, y);
+  // Its build. The trunk is drawn out or in by how high up it is (belly to chest), across and through, front and back
+  // apart; whatever is worn on the trunk (`worn`) goes with it. The head, and all that's on it, is carried forward.
+  const girth = (y, z) => {
+    const t = smooth(0.26, 0.72, (y - torsoY) / bodyH), f = smooth(-bd * 0.6, bd * 0.6, z);
+    return [mix(L.belly[0], L.chest[0], t), mix(mix(L.belly[2], L.chest[2], t), mix(L.belly[1], L.chest[1], t), f)];
+  };
+  const worn = new Set(['chest', 'hips', 'pack']), onHead = new Set(), put = rig.addPainted.bind(rig);
+  rig.addPainted = (geo, skin, bare) => {
+    if (worn.has(skin)) { const p = geo.getAttribute('position'); for (let i = 0; i < p.count; i++) { const [kx, kz] = girth(p.getY(i), p.getZ(i)); p.setXYZ(i, p.getX(i) * kx, p.getY(i), p.getZ(i) * kz); } }
+    else if (hz && (onHead.has(skin) || (typeof skin === 'string' && /^(head|jaw|eyes|brow|ear)/.test(skin)))) geo.translate(0, 0, hz);
+    return put(geo, skin, bare);
+  };
+
+  const inChest = (y) => smooth(hipY + 0.05 * tu, hipY + 0.32 * tu, y);
   // Cloth below the hips goes a little with the legs.
   const trunk = (p) => {
     const c = inChest(p.y), low = smooth(hipY + 0.02 * s, torsoY + 0.02 * s, p.y) * 0.42, side = smooth(-bw * 0.7, bw * 0.7, p.x);
     return [['chest', c], ['hips', (1 - c) * (1 - low)], ['thighL', (1 - c) * low * side], ['thighR', (1 - c) * low * (1 - side)]];
   };
+  worn.add(trunk);
   // ---------------- body ----------------
   const tm = trs(0, torsoY, 0, 0, 0, 0, bw, bodyH, bd);
   // Torso: a pear, chest narrower than belly. (Mostly under the tunic.)
   const seat = L.id === 'mole' ? darken(L.fur, 0.1) : darken(L.dark, 0.05);
   rig.addPainted(paintBy(LATHE([[0, 0.06], [0.5, 0.075], [0.78, 0.13], [0.94, 0.22], [1, 0.36], [0.9, 0.62], [0.68, 0.84], [0.42, 0.98], [0, 1.02]], N(20)), (x, y) => (y < 0.3 ? seat : L.fur), tm), trunk);
   // Tunic in team colours: hugs the torso, a short flared hem so the legs show; lined inside.
-  const tunicPts = [[1.16, 0.03], [1.12, 0.1], [1.06, 0.2], [1.055, 0.28], [1.06, 0.38], [1.02, 0.5], [0.95, 0.62], [0.87, 0.73], [0.77, 0.83], [0.6, 0.91]];
+  const drop = { badger: 0.035, mole: 0.073, beaver: 0.055, wolf: 0.045, fox: 0.02 }[L.id] || 0, flare = { badger: 0.06, mole: 0.03, beaver: 0.045, wolf: 0.1, fox: 0.27, hare: 0.13 }[L.id];
+  const tunicPts = [[1.16 + flare, 0.03 - drop], [1.12 + flare * 0.4, 0.1 - drop * 0.3], [1.06, 0.2], [1.055, 0.28], [1.06, 0.38], [1.02, 0.5], [0.95, 0.62], [0.87, 0.73], [0.77, 0.83], [0.6, 0.91]];
   rig.add(LATHE(tunicPts, N(28)), T.main, tm, trunk);
   rig.add(flipped(LATHE(tunicPts.slice(0, 4).map(([r, y]) => [r * 0.97, y]), N(28))), T.dark, tm, trunk, true);
   const ring = (r, th, y, color, bare = false) => rig.add(TOR(r, th, Math.PI * 2, N(28)), color, trs(0, y, 0, Math.PI / 2, 0, 0, bw, bd, 1), trunk, bare);
-  ring(1.145, 0.032, torsoY + bodyH * 0.035, T.trim);
-  // A darker panel down the front and back, piped in the trim: cloth over cloth, so the colours aren't one flat egg.
-  for (const z of [1, -1]) {
-    const pw = 0.5, y0 = torsoY + bodyH * 0.075, y1 = top - 0.13 * s;
-    const g = new THREE.CylinderGeometry(1, 1, y1 - y0, N(10), 8, true, (z > 0 ? 0 : Math.PI) - pw / 2, pw);
-    const p = g.getAttribute('position'), prof = (y) => { const u = (y - torsoY) / bodyH; for (let i = 1; i < tunicPts.length; i++) if (u <= tunicPts[i][1]) { const [r0, a] = tunicPts[i - 1], [r1, b] = tunicPts[i]; return r0 + (r1 - r0) * Math.max(0, (u - a) / (b - a)); } return 0.6; };
+  ring(1.15 + flare, 0.031 * s, torsoY + bodyH * (0.035 - drop), T.trim);
+  // Seams down the front and back in a darker thread: cloth that was cut and sewn, so the colour isn't one flat egg.
+  const prof = (y) => { const u = (y - torsoY) / bodyH; for (let i = 1; i < tunicPts.length; i++) if (u <= tunicPts[i][1]) { const [r0, a] = tunicPts[i - 1], [r1, b] = tunicPts[i]; return r0 + (r1 - r0) * Math.max(0, (u - a) / (b - a)); } return 0.6; };
+  for (const z of [1, -1]) for (const e of [-1, 1]) {
+    const pw = 0.5, sw = 0.045, y0 = torsoY + bodyH * (0.035 - drop) + 0.05, y1 = top - 0.13 * s;
+    const g = new THREE.CylinderGeometry(1, 1, y1 - y0, 1, 8, true, (z > 0 ? 0 : Math.PI) + (e * pw) / 2 - sw / 2, sw);
+    const p = g.getAttribute('position');
     for (let i = 0; i < p.count; i++) { const y = p.getY(i) + (y0 + y1) / 2, k = prof(y) * 1.03 + 0.012; p.setXYZ(i, p.getX(i) * k * bw, y, p.getZ(i) * k * bd); }
     g.computeVertexNormals();
-    rig.add(g, T.dark, null, trunk, true);
+    rig.add(g, darken(T.main, 0.28), null, trunk, true);
+  }
+  // The hem: a broad band in the trim, with a row of darker points worked into it.
+  rig.add(LATHE([[0.012, 0.02], [0.026, 0.04], [0.017, 0.066], [-0.002, 0.072]].map(([o, y]) => [prof(torsoY + (y - drop) * bodyH) + o, y - drop]), N(28)), T.trim, tm, trunk);
+  if (DETAIL) {
+    // Embroidery round the skirt above it: a zigzag in the trim's thread.
+    const n = 26, at = (i) => { const a = (i / n) * Math.PI * 2, y = torsoY + bodyH * ((i % 2 ? 0.15 : 0.105) - drop), r = prof(y) * 1.012 + 0.004; return V(Math.sin(a) * bw * r, y, Math.cos(a) * bd * r); };
+    for (let i = 0; i < n; i++) {
+      const a = at(i), b = at(i + 1), d = b.clone().sub(a);
+      rig.add(BOX(1, 1, 1), darken(T.trim, 0.12), new THREE.Matrix4().compose(a.add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(V(1, 0, 0), d.clone().normalize()), V(d.length() * 1.06, 0.007 * s, 0.004 * s)), trunk, true);
+    }
   }
   // Belt with a buckle, a pouch and a hanging end.
-  const beltY = hipY + 0.025 * s;
-  ring(1.075, 0.058, beltY, MAT.leather);
-  rig.add(BOX(0.095 * s, 0.085 * s, 0.03 * s), MAT.brass, trs(0, beltY, bd * 1.1), trunk);
-  rig.add(BOX(0.05 * s, 0.045 * s, 0.034 * s), MAT.leather, trs(0, beltY, bd * 1.105), trunk, true);
-  rig.add(BOX(0.09 * s, 0.1 * s, 0.05 * s), darken(MAT.leather, 0.18), trs(-bw * 0.78, beltY - 0.055 * s, bd * 0.86, 0.1, -0.74, 0), trunk);
-  rig.add(BOX(0.098 * s, 0.036 * s, 0.056 * s), MAT.leather, trs(-bw * 0.785, beltY - 0.02 * s, bd * 0.865, 0.1, -0.74, 0), trunk);
+  const beltY = hipY + ({ mole: 0.005, beaver: 0.03, badger: 0.04, wolf: 0.03, fox: 0.03 }[L.id] ?? 0.05) * s, rb = Math.max(1.075, prof(beltY - 0.02 * s) + 0.012), bk = rb / 1.075;
+  ring(rb, 0.047 * s, beltY, MAT.leather);
+  rig.add(BOX(0.095 * s, 0.085 * s, 0.03 * s), MAT.brass, trs(0, beltY, bd * 1.1 * bk), trunk);
+  rig.add(BOX(0.05 * s, 0.045 * s, 0.034 * s), MAT.leather, trs(0, beltY, bd * 1.105 * bk), trunk, true);
+  rig.add(BOX(0.09 * s, 0.1 * s, 0.05 * s), darken(MAT.leather, 0.18), trs(-bw * 0.78 * bk, beltY - 0.055 * s, bd * 0.86 * bk, 0.1, -0.74, 0), trunk);
+  rig.add(BOX(0.098 * s, 0.036 * s, 0.056 * s), MAT.leather, trs(-bw * 0.785 * bk, beltY - 0.02 * s, bd * 0.865 * bk, 0.1, -0.74, 0), trunk);
+  if (L.id === 'beaver') {
+    // A deep satchel at the left hip, lying out along the skirt and hanging just below it, with a flap and a brass stud.
+    // (The bag is a pouch, not a box: fullest a third of the way up, drawn in at the mouth and rounded under.)
+    const sat = trs(bw * 1.27 * bk, beltY - 0.105 * s, bd * 0.2, 0, 0, 0.16).multiply(trs(0, 0, 0, 0, Math.PI / 2 - 0.3, 0)), part = (...a) => sat.clone().multiply(trs(...a));
+    const bag = new THREE.BoxGeometry(0.19 * s, 0.27 * s, 0.09 * s, 1, 3, 1), bp = bag.getAttribute('position');
+    for (let i = 0; i < bp.count; i++) { const v = bp.getY(i) / (0.27 * s) + 0.5, [kx, kz] = v < 0.1 ? [0.84, 0.72] : v < 0.5 ? [1, 1.05] : v < 0.9 ? [0.9, 0.95] : [0.76, 0.78]; bp.setX(i, bp.getX(i) * kx); bp.setZ(i, bp.getZ(i) * kz); }
+    bag.computeVertexNormals();
+    rig.add(bag, mixHex(MAT.leather, MAT.wood, 0.4), sat, trunk);
+    rig.add(BOX(0.172 * s, 0.11 * s, 0.092 * s), MAT.leather, part(0, 0.084 * s, 0), trunk);
+    rig.add(BOX(0.174 * s, 0.012 * s, 0.094 * s), darken(MAT.leather, 0.3), part(0, 0.027 * s, 0), trunk, true);
+    rig.add(SPH(8, 6), MAT.brass, part(0, 0.048 * s, 0.048 * s, 0, 0, 0, 0.017 * s), trunk, true);
+  }
   // Team emblem on the chest: an oak leaf or a bluebell.
   const ey = hipY + bodyH * 0.47, ez = bd * 1.06;
   if (T.emblem === 'leaf') {
@@ -190,9 +408,25 @@ function buildIt(speciesId, teamId) {
     rig.add(CYL(0.008 * s, 0.008 * s, 0.07 * s, 5), T.trim, trs(0.018 * s, ey + 0.075 * s, ez - 0.01 * s, 0, 0, -0.5), trunk);
     for (const x of [-0.03, 0, 0.03]) rig.add(SPH(6, 4), T.trim, trs(x * s, ey - 0.058 * s, ez + 0.004 * s, 0, 0, 0, 0.012 * s), trunk, true);
   }
-  // Chest ruff: fur spilling over the collar.
-  if (L.id !== 'mole') for (const [x, l, dx] of [[-0.07, 0.15, -0.35], [0.07, 0.15, 0.35], [0, 0.19, 0]]) rig.add(TUFT(), L.light, toward(x * s * wd, top - 0.015 * s, bd * 0.5, dx, -1, 0.42, 0.062 * s * wd ** 0.5, l * s, 0.045 * s), 'chest');
-  else rig.add(SPH(N(14), N(10)), L.light, trs(0, top - 0.06 * s, bd * 0.6, 0, 0, 0, 0.13 * s, 0.1 * s, 0.07 * s), 'chest');
+  // Fur spilling over the collar, in fringes round the neck (see fringe). Each: the arc it covers (round from the front),
+  // the length of each tooth, its colour or colours, how far out from the neck it's rooted and how high, and how much it
+  // flares as it hangs. A full pale bib on the wolf and the fox, with a mane behind; a dark shaggy mantle right round the
+  // badger; a little fluff on the hare and the beaver.
+  const neckFur = ({ arc: [a0, a1], len, col, r = 0.72, up = 0.035, flare = 0.6, thick = 0.03, notch = 0.55 }) => {
+    const n = len.length;
+    rig.addPainted(fringe(len.map((l, i) => {
+      const a = mix(a0, a1, n > 1 ? i / (n - 1) : 0.5), o = V(Math.sin(a), 0, Math.cos(a));
+      return { p: V(o.x * bw * r, top + up * s, o.z * bd * r * 1.06), d: V(o.x * flare, -1, o.z * flare).normalize().multiplyScalar(l * s), n: o, c: Array.isArray(col) ? col[i] : col };
+    }), { thick: thick * s, notch }), 'chest');
+  };
+  const dk = darken(L.fur, 0.3);
+  ({
+    wolf: [{ arc: [-1.3, 1.3], len: [0.12, 0.17, 0.21, 0.24, 0.21, 0.17, 0.12], col: L.light, notch: 0.48 }, { arc: [-1.1, 1.1], len: [0.09, 0.12, 0.14, 0.14, 0.12, 0.09], col: L.light, r: 0.8, up: 0.05, notch: 0.5, thick: 0.026 }, { arc: [1.75, 4.53], len: [0.11, 0.13, 0.14, 0.15, 0.14, 0.13, 0.11], col: [L.fur, L.dark, L.fur, L.dark, L.fur, L.dark, L.fur], up: 0.05, flare: 0.9 }],
+    fox: [{ arc: [-1.3, 1.3], len: [0.09, 0.12, 0.14, 0.15, 0.14, 0.12, 0.09], col: L.light, notch: 0.46 }, { arc: [-1.1, 1.1], len: [0.07, 0.09, 0.1, 0.1, 0.09, 0.07], col: L.light, r: 0.8, up: 0.05, notch: 0.5, thick: 0.026 }, { arc: [1.8, 4.48], len: [0.08, 0.1, 0.1, 0.1, 0.08], col: L.fur, up: 0.04, flare: 0.9 }],
+    badger: [{ arc: [-1.2, 1.2], len: [0.1, 0.13, 0.15, 0.13, 0.1], col: [L.dark, dk, L.dark, dk, L.dark] }, { arc: [1.2, 5.08], len: [0.16, 0.19, 0.21, 0.22, 0.23, 0.22, 0.21, 0.19, 0.16], col: [dk, L.dark, dk, L.dark, dk, L.dark, dk, L.dark, dk], r: 0.84, up: 0.05, flare: 0.8, thick: 0.04 }],
+    hare: [{ arc: [-0.95, 0.95], len: [0.08, 0.11, 0.13, 0.11, 0.08], col: L.light }],
+    beaver: [{ arc: [-0.95, 0.95], len: [0.07, 0.09, 0.1, 0.09, 0.07], col: L.light }],
+  }[L.id] || []).forEach(neckFur);
   // Collar: a rolled scarf in the trim colour (the hare's has trailing ends, on the cape's bones so they fly).
   rig.add(TOR(1, 0.085, Math.PI * 2, N(22)), T.trim, trs(0, top - 0.01 * s, -0.005, Math.PI / 2, 0, 0, bw * 0.66, bd * 0.74, 0.9), 'chest');
 
@@ -206,10 +440,11 @@ function buildIt(speciesId, teamId) {
     const tie = smooth(0.14, 0.0, (capeTop.y - p.y) / capeLen);
     return [['chest', tie], [CB[Math.min(2, i)], (1 - tie) * (1 - f)], [CB[Math.min(2, i + 1)], (1 - tie) * f]];
   };
+  worn.add(onCape);
   if (L.id !== 'mole') {
     const cm = trs(0, top - capeLen / 2 + 0.02 * s, -0.015, 0, 0, 0, 1, 1, (bd / bw) * 1.12);
     const sheet = (k) => {
-      const g = new THREE.CylinderGeometry(bw * 0.82 * k, bw * 1.34 * k, capeLen, N(18), DETAIL ? 9 : 5, true, Math.PI - 1.28, 2.56);
+      const g = new THREE.CylinderGeometry(bw * 0.84 * k, bw * 1.5 * k, capeLen, N(18), DETAIL ? 9 : 5, true, Math.PI - 1.42, 2.84);
       const p = g.getAttribute('position');
       for (let i = 0; i < p.count; i++) {
         const a = Math.atan2(p.getX(i), -p.getZ(i)), u = 0.5 - p.getY(i) / capeLen, fold = 1 + Math.cos(a * 9) * 0.055 * u;
@@ -219,8 +454,8 @@ function buildIt(speciesId, teamId) {
       g.computeVertexNormals();
       return g;
     };
-    rig.add(sheet(1), T.dark, cm, onCape);
-    rig.add(flipped(sheet(0.975)), darken(T.dark, 0.3), cm, onCape, true);
+    rig.add(sheet(1), mixHex(T.dark, T.main, 0.55), cm, onCape);
+    rig.add(flipped(sheet(0.975)), darken(T.dark, 0.1), cm, onCape, true);
     for (const sg of [-1, 1]) rig.add(SPH(N(10), N(8)), MAT.brass, trs(sg * bw * 0.52, top - 0.045 * s, bd * 0.5, 0, 0, 0, 0.032 * s), 'chest');
     rig.add(TOR(1, 0.04, Math.PI, N(14)), MAT.brass, trs(0, top - 0.045 * s, bd * 0.48, Math.PI / 2 + 1.15, 0, 0, bw * 0.5, 0.11 * s, 0.35), 'chest', true);
   }
@@ -228,43 +463,40 @@ function buildIt(speciesId, teamId) {
 
   // ---------------- gear ----------------
   if (L.id === 'wolf' || L.id === 'badger') {
-    const k = L.id === 'badger' ? 1.12 : 1;
+    const k = L.id === 'badger' ? 1.3 : 1.12, lo = L.id === 'badger' ? 0 : 0.03;
     for (const sg of [-1, 1]) {
       // Shoulder plates: two lames and a rim, riding on the upper arm.
       const on = (p) => [['chest', 0.6], [sg < 0 ? 'armR' : 'armL', 0.4]];
-      for (const [i, c] of [[0, '#8d969b'], [1, '#7c868c']]) rig.add(new THREE.SphereGeometry(1, N(16), N(8), 0, Math.PI * 2, 0, Math.PI * 0.52), c, trs(sg * (shX + (0.005 - i * -0.045) * s), top - (0.02 + i * 0.045) * s, shZ * 0.6, 0, 0, sg * (-0.45 - i * 0.35), (0.12 - i * 0.008) * s * k, 0.082 * s * k, 0.128 * s * k), on);
-      rig.add(TOR(1, 0.085, Math.PI * 2, N(20)), MAT.brass, trs(sg * (shX + 0.05 * s), top - 0.066 * s, shZ * 0.6, 0, 0, sg * -0.8).multiply(trs(0, 0, 0, Math.PI / 2, 0, 0, 0.114 * s * k, 0.13 * s * k, 0.1 * s)), on, true);
+      for (const [i, c] of [[0, '#8d969b'], [1, '#7c868c']]) rig.add(new THREE.SphereGeometry(1, N(16), N(8), 0, Math.PI * 2, 0, Math.PI * 0.52), c, trs(sg * (shX + (0.005 - i * -0.045) * s), top - (0.02 + lo + i * 0.045) * s, shZ * 0.6, 0, 0, sg * (-0.45 - i * 0.35), (0.12 - i * 0.008) * s * k, 0.082 * s * k, 0.128 * s * k), on);
+      rig.add(TOR(1, 0.11, Math.PI * 2, N(20)), MAT.brass, trs(sg * (shX + 0.05 * s), top - (0.066 + lo) * s, shZ * 0.6, 0, 0, sg * -0.8).multiply(trs(0, 0, 0, Math.PI / 2, 0, 0, 0.114 * s * k, 0.13 * s * k, 0.1 * s)), on);
       
     }
   }
-  if (L.id === 'wolf') {
-    // Mail showing under the tunic, in scallops.
-    const g = LATHE([[1.06, -0.035], [1.05, 0.06], [1.02, 0.14]], N(30));
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) p.setY(i, p.getY(i) - Math.abs(Math.sin(Math.atan2(p.getX(i), p.getZ(i)) * 9)) * 0.03);
-    rig.add(g, '#7f8990', tm, trunk); rig.add(flipped(g), '#545d63', tm, trunk, true);
-  }
-  if (L.id === 'badger') {
-    // A mantle of shaggy fur round the shoulders.
-    const n = DETAIL ? 13 : 9;
-    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, r = (i % 2) * 0.02 * s; if (Math.cos(a) < -0.35) continue; rig.add(TUFT(), i % 2 ? L.dark : darken(L.fur, 0.25), toward(Math.sin(a) * bw * 0.6, top + 0.02 * s - r, Math.cos(a) * bd * 0.66, Math.sin(a) * 0.75, -0.75, Math.cos(a) * 0.75, 0.08 * s, 0.17 * s, 0.045 * s, -a), 'chest'); }
-  }
+  if (L.id === 'beaver') rig.add(TOR(1, 0.16, Math.PI * 2, N(22)), darken(T.main, 0.14), trs(0, top - 0.012 * s, -bd * 0.06, Math.PI / 2, 0, 0, bw * 0.8, bd * 0.88, 0.3 * s), 'chest'); // a cowl round the shoulders
   if (L.id === 'fox') {
     // A hood, thrown back.
     rig.add(SPH(N(16), N(12)), T.dark, trs(0, top + 0.02 * s, -bd * 0.82, 0.5, 0, 0, bw * 0.72, 0.1 * s, 0.12 * s), 'chest');
     rig.add(TOR(1, 0.1, Math.PI * 1.1, N(18)), T.main, trs(0, top + 0.045 * s, -bd * 0.6, Math.PI / 2 + 0.25, 0, Math.PI * 0.95, bw * 0.68, 0.14 * s, 0.35), 'chest');
     // Quiver strap across the chest.
     const strap = TOR(1, 0.045, Math.PI * 2, N(30));
-    rig.add(strap, MAT.leather, trs(0, hipY + 0.3 * s, 0, Math.PI / 2, 0.72, 0, bw * 1.12, bd * 1.12, 0.6), trunk);
+    rig.add(strap, MAT.leather, trs(0, hipY + 0.3 * tu, 0, Math.PI / 2, 0.72, 0, bw * 1.12, bd * 1.12, 0.6), trunk);
   }
   if (L.id === 'hare') {
     // A bandolier of little pouches.
-    rig.add(TOR(1, 0.05, Math.PI * 2, N(30)), MAT.leather, trs(0, hipY + 0.27 * s, 0, Math.PI / 2, -0.7, 0, bw * 1.1, bd * 1.1, 0.6), trunk);
-    for (const a of [-0.45, 0.05, 0.5]) rig.add(BOX(0.06 * s, 0.07 * s, 0.035 * s), darken(MAT.leather, 0.15), trs(Math.sin(a) * bw * 0.95, hipY + (0.27 + a * 0.2) * s, Math.cos(a) * bd * 1.12, 0, a, 0.5), trunk);
+    rig.add(TOR(1, 0.05, Math.PI * 2, N(30)), MAT.leather, trs(0, hipY + 0.27 * tu, 0, Math.PI / 2, -0.7, 0, bw * 1.1, bd * 1.1, 0.6), trunk);
+    for (const a of [-0.45, 0.05, 0.5]) rig.add(BOX(0.06 * s, 0.07 * s, 0.035 * s), darken(MAT.leather, 0.15), trs(Math.sin(a) * bw * 0.95, hipY + (0.27 + a * 0.2) * tu, Math.cos(a) * bd * 1.12, 0, a, 0.5), trunk);
   }
   // Short tails stay on the hips; bushy ones have bones of their own.
-  if (L.tail === 'puff') { rig.add(SPH(N(12), N(10)), L.light, trs(0, hipY + 0.02, -bd * 1.16, 0, 0, 0, 0.085 * s), 'hips'); for (const a of [-0.9, 0, 0.9]) rig.add(CONE(0.045 * s, 0.07 * s, N(7)), L.light, trs(Math.sin(a) * 0.04 * s, hipY + 0.06 * s, -bd * 1.16 - 0.06 * s, -1.1, 0, -a), 'hips'); }
-  else if (L.tail === 'stub') rig.addPainted(taperTube([V(0, hipY, -bd * 0.9), V(0, hipY - 0.04 * s, -bd * 1.25), V(0, hipY - 0.1 * s, -bd * 1.45)], (t) => 0.065 * s * (1 - t * 0.7), () => L.fur, 6, N(9)), 'hips');
+  if (L.tail === 'puff') {
+    // A hare's scut: a ball of white fluff with licks standing off it.
+    const cy = hipY + 0.03 * s, cz = -bd * 1.2;
+    rig.add(SPH(N(12), N(10)), L.light, trs(0, cy, cz, 0, 0, 0, 0.1 * s, 0.095 * s, 0.09 * s), 'hips');
+    for (const [a, e] of [[-1.1, 0.5], [0, 1.0], [1.1, 0.5], [-0.7, -0.25], [0.7, -0.25], [0, 0.2]]) { const dx = Math.sin(a) * Math.cos(e), dy = Math.sin(e), dz = -Math.cos(a) * Math.cos(e); rig.add(TUFT(), L.light, toward(dx * 0.055 * s, cy + dy * 0.055 * s, cz + dz * 0.05 * s, dx, dy, dz, 0.042 * s, 0.095 * s, 0.032 * s), 'hips'); }
+  } else if (L.tail === 'stub') {
+    // A badger's: short, thick and shaggy, pale at the end.
+    rig.addPainted(taperTube([V(0, hipY, -bd * 0.9), V(0, hipY - 0.04 * s, -bd * 1.15), V(0, hipY - 0.1 * s, -bd * 1.3)], (t) => 0.078 * s * (1 - t * 0.55), (t) => (t > 0.55 ? darken(L.light, 0.12) : L.fur), 6, N(9)), 'hips');
+    for (const [x, c] of [[-0.6, L.fur], [0, darken(L.light, 0.12)], [0.6, L.fur]]) rig.add(TUFT(), c, toward(x * 0.04 * s, hipY - 0.07 * s, -bd * 1.22, x * 0.6, -0.6, -1, 0.045 * s, 0.08 * s, 0.032 * s), 'hips');
+  }
   else if (L.tail === 'tiny') rig.addPainted(taperTube([V(0, hipY - 0.02, -bd * 0.95), V(0.02, hipY - 0.08 * s, -bd * 1.25), V(0.06, hipY - 0.1 * s, -bd * 1.5)], (t) => 0.02 * s * (1 - t * 0.6), () => L.inner, 6, 6), 'hips');
   if (L.weapon === 'bow') {
     rig.bone('pack', V(0.06 * s, top - 0.04 * s, -bd * 1.25), 'chest');
@@ -280,8 +512,8 @@ function buildIt(speciesId, teamId) {
     for (const f of [-0.1, 0.1]) rig.add(TOR(0.15 * s, 0.013, Math.PI * 2, N(18)), MAT.steelDark, trs(0, top - 0.06 * s + f * s, kz, Math.PI / 2, 0, 0), 'pack');
     rig.add(CYL(0.008, 0.008, 0.13, 5), MAT.rope, trs(0.03, top + 0.15 * s, kz, 0.2, 0, 0.3), 'pack');
     rig.add(BOX(0.12 * s, 0.012 * s, 0.05 * s), MAT.leather, trs(0, top - 0.06 * s, kz - 0.16 * s), 'pack', true);
-    for (const sg of [-1, 1]) rig.add(BOX(0.045 * s, 0.36 * s, 0.022 * s), MAT.leather, trs(sg * bw * 0.46, hipY + 0.28 * s, bd * 0.84, -0.4, 0, sg * 0.16), trunk);
-    for (const sg of [-1, 1]) rig.add(SPH(8, 6), MAT.brass, trs(sg * bw * 0.5, hipY + 0.13 * s, bd * 1.0, 0, 0, 0, 0.024 * s), trunk, true);
+    for (const sg of [-1, 1]) rig.add(BOX(0.045 * s, 0.36 * s, 0.022 * s), MAT.leather, trs(sg * bw * 0.46, hipY + 0.28 * tu, bd * 0.84, -0.4, 0, sg * 0.16), trunk);
+    for (const sg of [-1, 1]) rig.add(SPH(8, 6), MAT.brass, trs(sg * bw * 0.5, hipY + 0.13 * tu, bd * 1.0, 0, 0, 0, 0.024 * s), trunk, true);
   }
 
   if (L.weapon === 'crossbow') {
@@ -290,10 +522,8 @@ function buildIt(speciesId, teamId) {
     const m = trs(0, top - 0.17 * s, -bd * 1.32, 0.16, 0, 0);
     for (const [x, z, r] of [[-0.06, 0, 0.12], [0.06, 0, -0.1], [0, -0.05, 0.02]]) rig.addPainted(stickBundle(0.42 * s, 0.05 * s, 9, Math.round(x * 100) + 7).applyMatrix4(m.clone().multiply(trs(x * s, 0, z * s, 0, r, 0))), 'pack');
     for (const y of [-0.12, 0.1]) rig.add(TOR(0.13 * s, 0.012 * s, Math.PI * 2, N(16)), MAT.rope, m.clone().multiply(trs(0, y * s, -0.02 * s, Math.PI / 2, 0, 0, 1, 0.62, 1)), 'pack', true);
-    // Straps over the shoulders, and a carpenter's apron of leather over the tunic.
-    for (const sg of [-1, 1]) rig.add(BOX(0.045 * s, 0.36 * s, 0.022 * s), MAT.leather, trs(sg * bw * 0.48, hipY + 0.28 * s, bd * 0.86, -0.4, 0, sg * 0.14), trunk);
-    rig.add(BOX(bw * 1.15, 0.26 * s, 0.02 * s), darken(MAT.leather, 0.05), trs(0, hipY - 0.06 * s, bd * 1.02, -0.12, 0, 0), trunk);
-    rig.add(BOX(0.11 * s, 0.07 * s, 0.024 * s), darken(MAT.leather, 0.22), trs(-0.05 * s, hipY - 0.02 * s, bd * 1.05, -0.12, 0, 0), trunk, true);
+    // Straps over the shoulders.
+    for (const sg of [-1, 1]) rig.add(BOX(0.045 * s, 0.36 * s, 0.022 * s), MAT.leather, trs(sg * bw * 0.48, hipY + 0.28 * tu, bd * 0.86, -0.4, 0, sg * 0.14), trunk);
   }
   if (L.tail === 'paddle') {
     // A beaver's tail: broad, flat and leathery, trailing down behind toward the ground, on four bones.
@@ -305,160 +535,316 @@ function buildIt(speciesId, teamId) {
     const onTail = (p) => { const u = Math.max(0, Math.min(2.999, ((p.z - z0) / (z1 - z0)) * 4 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[TB[j], 1 - f], [TB[Math.min(3, j + 1)], f]]; };
     // Round in the fur at the root; a wide, flat, rounded blade beyond.
     rig.addPainted(taperTube(pts.slice(0, 2), (t) => (0.07 - t * 0.02) * s, () => L.fur, 6, N(12)), onTail);
-    const blade = new THREE.SphereGeometry(1, N(20), N(12));
+    const blade = new THREE.SphereGeometry(1, N(44), N(22));
     const bp = blade.getAttribute('position');
     for (let i = 0; i < bp.count; i++) { const z = bp.getZ(i); bp.setX(i, bp.getX(i) * (1 - Math.max(0, -z) * 0.35)); }
     blade.computeVertexNormals();
     const mid = curve.getPointAt(0.74), dir = curve.getTangentAt(0.74);
     const q = new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), dir.clone().multiplyScalar(-1));
-    const bm = new THREE.Matrix4().compose(mid, q, V(0.15 * s, 0.032 * s, 0.26 * s));
-    rig.addPainted(paintBy(blade, (x, y) => (y > 0.2 ? '#6a5242' : '#4e3b30'), bm), onTail);
+    const bm = new THREE.Matrix4().compose(mid, q, V(0.17 * s, 0.034 * s, 0.28 * s));
+    // (Scaled in a criss-cross, darker in the grooves.)
+    const scale = (x, y, z) => { const g = Math.min(Math.abs(Math.sin((x * 0.6 + z) * 9)), Math.abs(Math.sin((x * 0.6 - z) * 9))); return g < 0.2 && z < 0.72 ? '#3f2f26' : y > 0.2 ? '#6a5242' : '#4e3b30'; };
+    rig.addPainted(paintBy(blade, scale, bm), onTail);
+    for (const [x, c] of [[-0.05, L.fur], [0.05, L.fur], [0, darken(L.fur, 0.12)]]) rig.add(TUFT(), c, toward(x * s, hipY - 0.06 * s, -bd * 0.98, x * 4, -0.9, -0.75, 0.05 * s, 0.13 * s, 0.03 * s), onTail);
   }
 
   // ---------------- head ----------------
-  rig.addPainted(paintBy(SPH(DETAIL ? 54 : 24, DETAIL ? 38 : 16), headPattern(L), trs(0, hy, 0, 0, 0, 0, hrx, hry, hrz)), 'head');
-  const snoutY = hy - hry * 0.3, sz = hrz * 0.68;
+  // (Everything on it is sized by the head's own scale, hs.)
+  // Each head is one skin from the back of the skull to the nose, its markings painted in. Where two colours of fur meet
+  // the edge is ragged: `zig` swings a boundary to and fro along the head.
+  const RAG = [0.05, 0.025];
+  const zig = (z, amp) => { if (!DETAIL) return 0; const u = (((z / RAG[0]) % 1) + 1) % 1, d = RAG[1] / RAG[0]; return amp * (u < d ? 1 - (2 * u) / d : -1 + (2 * (u - d)) / (1 - d)); };
+  // Its fur is a list of fringes (see fringe): the line of roots each grows along, as [how far along the head, how far
+  // round from the top] (`mid`: one fringe lying across the middle, where a negative angle is the far side; otherwise one
+  // a side), the length of each tooth, the way the first and last point (out to their own side, up, forward), their
+  // colour or colours, and how far they stand off the skin.
+  const SKIN = {
+    // The badger's: a big round skull stepping down into a short, heavy muzzle with a hanging lip. White, with a stripe each
+    // side that starts beside the nose, widens through the eye and runs back over the ear into the dark of the neck.
+    badger: {
+      keys: [[-0.275, 0, 0.001, 0.001, 0.001], [-0.25, 0, 0.165, 0.128, 0.115], [-0.165, 0, 0.28, 0.202, 0.19], [-0.04, -0.005, 0.325, 0.229, 0.205], [0.07, -0.01, 0.29, 0.219, 0.2],
+        [0.15, -0.022, 0.228, 0.178, 0.175, 0.1], [0.2, -0.036, 0.176, 0.108, 0.122, 0.4], [0.246, -0.047, 0.146, 0.08, 0.072, 0.7], [0.297, -0.05, 0.132, 0.072, 0.056, 0.75], [0.343, -0.05, 0.12, 0.065, 0.05, 0.7],
+        [0.373, -0.052, 0.096, 0.052, 0.046, 0.55], [0.392, -0.052, 0.06, 0.034, 0.03, 0.4], [0.4, -0.052, 0.001, 0.001, 0.001, 0.3]],
+      bands: (z) => [along([[-0.2, 0.14], [-0.05, 0.17], [0.08, 0.3], [0.17, 0.52], [0.25, 0.74], [0.32, 0.9]], z),
+        along([[-0.2, 0.46], [-0.05, 0.56], [0.05, 0.9], [0.12, 1.3], [0.17, 1.56], [0.25, 1.3], [0.32, 0.94]], z) - zig(z, 0.1) * smooth(0.3, 0.2, z)],
+      paint: (b, z) => (b === 1 ? (z > 0.32 ? L.light : L.dark) : b === 0 ? (z > -0.12 ? L.light : L.dark) : z > -0.09 ? L.light : L.dark),
+      nose: [-0.022, 0.385, 1.5], jaw: [-0.094, 0.17, 0.195, 0.086], mouth: 0.15, smile: 0.03, eye: 0.122, ear: [-0.06, 1.0], whisk: [0.355, 1.95, 2, 0.045, 0.3],
+      fur: [
+        { line: [[-0.05, 1.45], [0, 1.95], [0.06, 2.5]], len: [0.09, 0.12, 0.12, 0.09], dir: [[0.8, -0.2, -0.55], [0.4, -0.85, -0.3]], col: L.light, lift: 0.5, notch: 0.42, bow: 0.3, thick: 0.02, ridge: 0 },                                  // the cheek's soft edge
+        { mid: true, line: [[-0.06, -0.2], [-0.06, 0.2]], len: [0.045, 0.06, 0.045], dir: [[-0.3, 0.7, -0.65], [0.3, 0.7, -0.65]], col: L.light, lift: 0.7 },                      // the crown
+        { mid: true, hug: true, line: [[-0.17, -0.95], [-0.17, 0.95]], len: [0.12, 0.15, 0.16, 0.15, 0.12], dir: [[-0.35, -0.8, -0.6], [0.35, -0.8, -0.6]], col: L.dark, lift: 0.12, thick: 0.018, notch: 0.6, ridge: 0.6 },                                // the nape
+      ],
+    },
+    // The wolf's: a round skull and a squared muzzle of middling length. Grey, darker along the crown, and pale from under
+    // the eyes down: the cheeks, the sides of the muzzle and the jaw. Its cheeks stand out in a ruff, grey over pale.
+    wolf: {
+      keys: [[-0.265, 0, 0.001, 0.001, 0.001], [-0.24, 0, 0.156, 0.128, 0.105], [-0.16, -0.005, 0.276, 0.216, 0.165], [-0.04, -0.005, 0.305, 0.247, 0.18], [0.07, -0.012, 0.268, 0.232, 0.176],
+        [0.15, -0.028, 0.205, 0.182, 0.165, 0.1], [0.2, -0.042, 0.156, 0.1, 0.13, 0.35], [0.249, -0.05, 0.124, 0.074, 0.09, 0.6], [0.305, -0.054, 0.11, 0.066, 0.078, 0.65], [0.354, -0.056, 0.097, 0.059, 0.07, 0.6],
+        [0.385, -0.056, 0.076, 0.047, 0.055, 0.45], [0.403, -0.056, 0.046, 0.029, 0.033, 0.3], [0.41, -0.056, 0.001, 0.001, 0.001, 0.2]],
+      bands: (z) => [along([[-0.2, 0.72], [0, 0.64], [0.1, 0.48], [0.16, 0.32], [0.3, 0.5], [0.42, 0.6]], z),
+        along([[-0.24, 3.3], [-0.12, 3.3], [-0.05, 2.45], [0.03, 2.02], [0.08, 1.72], [0.17, 1.4], [0.24, 0.98], [0.3, 0.9], [0.44, 0.85]], z) + zig(z, 0.09) * smooth(0.24, 0.14, z)],
+      paint: (b, z) => (b === 2 ? L.light : b === 0 && z < 0.15 ? darken(L.fur, 0.32) : L.fur),
+      nose: [-0.026, 0.394, 1.45], jaw: [-0.114, 0.16, 0.225, 0.07], mouth: 0.15, smile: 0.012, eye: 0.11, ear: [-0.05, 0.55], whisk: [0.352, 1.95, 2, 0.05, 0.3],
+      fur: [
+        { line: [[-0.03, 1.4], [0.01, 1.85], [0.05, 2.3]], len: [0.12, 0.15, 0.17, 0.16, 0.13], dir: [[0.85, -0.25, -0.46], [0.6, -0.72, -0.3]], col: L.fur, lift: 0.45, notch: 0.5, bow: 0.32, thick: 0.038 }, // the ruff
+        { line: [[0.07, 1.75], [0.1, 2.15], [0.12, 2.55]], len: [0.1, 0.13, 0.11], dir: [[0.8, -0.45, -0.3], [0.4, -0.9, -0.1]], col: L.light, lift: 0.4, notch: 0.52, bow: 0.3, thick: 0.03 },  // the cheek in front of it
+        { mid: true, line: [[-0.03, -0.18], [-0.03, 0.18]], len: [0.07, 0.1, 0.1, 0.07], dir: [[-0.25, 0.75, -0.6], [0.25, 0.75, -0.6]], col: L.dark, lift: 0.75 },                    // the crown
+        { mid: true, hug: true, line: [[-0.17, -0.95], [-0.17, 0.95]], len: [0.12, 0.15, 0.17, 0.15, 0.12], dir: [[-0.35, -0.8, -0.6], [0.35, -0.8, -0.6]], col: darken(L.fur, 0.2), lift: 0.12, thick: 0.018, notch: 0.6, ridge: 0.6 },            // hackles
+      ],
+    },
+    // The fox's: the same round skull, a short fine muzzle that comes to a point. Red, and white from under the eyes down,
+    // with the white of the cheeks flaring out wide under a few red points.
+    fox: {
+      keys: [[-0.265, 0, 0.001, 0.001, 0.001], [-0.24, 0, 0.16, 0.125, 0.095], [-0.16, -0.01, 0.29, 0.215, 0.14], [-0.04, -0.015, 0.325, 0.25, 0.15], [0.07, -0.02, 0.288, 0.235, 0.145],
+        [0.15, -0.028, 0.212, 0.176, 0.132, 0.1], [0.2, -0.03, 0.146, 0.09, 0.096, 0.3], [0.25, -0.033, 0.1, 0.06, 0.064, 0.5], [0.302, -0.035, 0.08, 0.05, 0.05, 0.5], [0.348, -0.036, 0.061, 0.039, 0.04, 0.45],
+        [0.375, -0.036, 0.042, 0.029, 0.03, 0.35], [0.391, -0.036, 0.023, 0.017, 0.018, 0.2], [0.397, -0.036, 0.001, 0.001, 0.001, 0]],
+      bands: (z) => [0.3, along([[-0.24, 3.3], [-0.13, 3.3], [-0.05, 1.68], [0.08, 1.52], [0.17, 1.5], [0.25, 1.15], [0.32, 0.85], [0.42, 0.8]], z) + zig(z, 0.08) * smooth(0.24, 0.14, z)],
+      paint: (b) => (b === 2 ? L.light : L.fur),
+      nose: [-0.018, 0.387, 1.02], jaw: [-0.074, 0.16, 0.205, 0.05], mouth: 0.085, smile: 0.03, eye: 0.108, ear: [-0.05, 0.62], whisk: [0.338, 1.95, 2, 0.05, 0.3],
+      fur: [
+        { line: [[-0.01, 1.32], [0.05, 1.8], [0.1, 2.45]], len: [0.21, 0.2, 0.17, 0.11], dir: [[0.93, -0.08, -0.36], [0.4, -0.9, -0.05]], col: [L.fur, L.light, L.light, L.light], lift: 0.5, notch: 0.52, bow: 0.32, thick: 0.038 },
+        { mid: true, line: [[0, -0.15], [0, 0.15]], len: [0.07, 0.11, 0.07], dir: [[-0.3, 0.8, -0.5], [0.3, 0.8, -0.5]], col: L.fur, lift: 0.8 },
+        { mid: true, hug: true, line: [[-0.17, -0.95], [-0.17, 0.95]], len: [0.12, 0.15, 0.16, 0.15, 0.12], dir: [[-0.35, -0.8, -0.6], [0.35, -0.8, -0.6]], col: darken(L.fur, 0.1), lift: 0.12, thick: 0.018, notch: 0.6, ridge: 0.6 },
+      ],
+    },
+    // The hare's: a tall round skull and hardly any muzzle, a soft blunt bump of it, pale, with a pink nose.
+    hare: {
+      keys: [[-0.255, 0, 0.001, 0.001, 0.001], [-0.23, -0.005, 0.14, 0.132, 0.088], [-0.15, -0.015, 0.238, 0.22, 0.138], [-0.04, -0.025, 0.276, 0.258, 0.15], [0.06, -0.03, 0.256, 0.247, 0.15],
+        [0.14, -0.04, 0.208, 0.2, 0.14, 0.1], [0.185, -0.045, 0.165, 0.124, 0.112, 0.3], [0.222, -0.05, 0.118, 0.074, 0.08, 0.5], [0.256, -0.054, 0.094, 0.056, 0.064, 0.55], [0.282, -0.055, 0.068, 0.042, 0.048, 0.4],
+        [0.296, -0.055, 0.038, 0.024, 0.028, 0.2], [0.302, -0.055, 0.001, 0.001, 0.001, 0]],
+      bands: (z) => [along([[-0.2, 0.3], [0.2, 0.3], [0.26, 0.2]], z), along([[-0.24, 3.3], [-0.12, 3.3], [0, 1.72], [0.1, 1.38], [0.18, 1.3], [0.24, 0.62], [0.32, 0.5]], z) + zig(z, 0.09) * smooth(0.23, 0.13, z)],
+      paint: (b, z) => (b === 2 || z > 0.25 ? L.light : L.fur),
+      nose: [-0.028, 0.289, 0.76], noseCol: lighten(L.nose, 0.3), noseGlint: '#fbe3dd', jaw: [-0.104, 0.14, 0.13, 0.056], mouth: 0.052, smile: 0.022, eye: 0.104, ear: [-0.04, 0.34], whisk: [0.25, 1.85, 3, 0.125, 0.22],
+      fur: [
+        { line: [[0.01, 1.85], [0.08, 2.5]], len: [0.07, 0.09, 0.07], dir: [[0.6, -0.7, -0.38], [0.3, -0.92, -0.15]], col: L.light, lift: 0.26, notch: 0.6, bow: 0.3, thick: 0.022 },                                                 // soft at the cheek
+        { mid: true, line: [[0.03, -0.14], [0.03, 0.14]], len: [0.075, 0.11, 0.085], dir: [[-0.35, 0.85, 0.2], [0.35, 0.85, 0.2]], col: lighten(L.fur, 0.12), lift: 0.85 },          // a tuft between the ears
+      ],
+    },
+    // The beaver's: a broad, jowly skull and a short blunt muzzle, pale below, with the big front teeth showing under the lip.
+    beaver: {
+      keys: [[-0.27, 0, 0.001, 0.001, 0.001], [-0.245, 0, 0.175, 0.128, 0.125], [-0.16, -0.005, 0.3, 0.212, 0.2], [-0.04, -0.01, 0.345, 0.24, 0.215], [0.07, -0.015, 0.31, 0.228, 0.212],
+        [0.15, -0.03, 0.245, 0.184, 0.19, 0.1], [0.195, -0.038, 0.192, 0.112, 0.124, 0.3], [0.232, -0.042, 0.156, 0.08, 0.06, 0.5], [0.272, -0.044, 0.138, 0.066, 0.04, 0.55], [0.3, -0.044, 0.106, 0.05, 0.032, 0.45],
+        [0.315, -0.046, 0.062, 0.03, 0.022, 0.25], [0.322, -0.046, 0.001, 0.001, 0.001, 0]],
+      bands: (z) => [0.3, along([[-0.24, 3.3], [-0.12, 3.3], [0, 1.75], [0.1, 1.5], [0.18, 1.32], [0.24, 0.8], [0.34, 0.6]], z) + zig(z, 0.09) * smooth(0.23, 0.13, z)],
+      paint: (b) => (b === 2 ? L.light : L.fur),
+      nose: [-0.018, 0.306, 1.5], noseCol: '#3b241b', jaw: [-0.1, 0.14, 0.125, 0.086], mouth: 0.085, smile: 0.045, eye: 0.12, ear: [-0.07, 0.98], whisk: [0.262, 1.78, 3, 0.17, 0.2], teeth: [-0.108, 0.292, 0.031, 0.076, L.tooth],
+      fur: [
+        { line: [[-0.09, 1.6], [-0.05, 1.95], [-0.01, 2.3]], len: [0.08, 0.11, 0.11], dir: [[0.7, -0.4, -0.6], [0.5, -0.8, -0.3]], col: L.fur, lift: 0.34, notch: 0.45, bow: 0.32, thick: 0.034 }, // swept back
+        { line: [[0.03, 1.95], [0.1, 2.55]], len: [0.09, 0.1, 0.08], dir: [[0.6, -0.55, -0.55], [0.3, -0.9, -0.25]], col: L.light },                                                 // the cheeks
+        { mid: true, line: [[-0.02, -0.22], [-0.02, 0.22]], len: [0.05, 0.07, 0.07, 0.05], dir: [[-0.3, 0.75, -0.55], [0.3, 0.75, -0.55]], col: darken(L.fur, 0.05), lift: 0.75 },   // the crown
+        { mid: true, hug: true, line: [[-0.17, -0.95], [-0.17, 0.95]], len: [0.09, 0.11, 0.11, 0.09], dir: [[-0.35, -0.8, -0.6], [0.35, -0.8, -0.6]], col: darken(L.fur, 0.14), lift: 0.05, thick: 0.018, notch: 0.6, ridge: 0.6 },
+      ],
+    },
+    // The mole's: a wide, low dome drawn out into a short cone of a snout, paler round the muzzle and bare and pink at the end.
+    mole: {
+      keys: [[-0.27, 0, 0.001, 0.001, 0.001], [-0.245, 0, 0.18, 0.126, 0.14], [-0.16, 0.005, 0.305, 0.208, 0.23], [-0.04, 0.01, 0.354, 0.228, 0.255], [0.07, 0, 0.335, 0.218, 0.25],
+        [0.15, -0.025, 0.27, 0.182, 0.225], [0.2, -0.052, 0.2, 0.135, 0.165, 0.15], [0.24, -0.066, 0.156, 0.106, 0.12, 0.3], [0.285, -0.07, 0.126, 0.09, 0.096, 0.3], [0.325, -0.07, 0.102, 0.076, 0.08, 0.2],
+        [0.352, -0.07, 0.07, 0.052, 0.056, 0.1], [0.364, -0.07, 0.001, 0.001, 0.001, 0]],
+      bands: (z) => [0.5, along([[0.08, 2.4], [0.16, 1.5], [0.24, 1.0], [0.3, 0.8]], z)],
+      paint: (b, z) => (z > 0.3 ? mixHex(L.fur, '#e3a6a2', 0.6) : z > 0.235 ? mixHex(L.fur, '#e3a6a2', 0.36) : b === 2 && z > 0.1 ? lighten(L.fur, 0.15) : L.fur),
+      nose: [-0.058, 0.356, 1.75, 1], noseGlint: '#fbe3dd', jaw: [-0.142, 0.16, 0.14, 0.075], jawCol: mixHex(L.fur, '#e3a6a2', 0.3), mouth: 0.07, smile: 0.03, eye: 0.115, whisk: [0.285, 1.7, 3, 0.19, 0.24, '#cdb6aa'],
+      fur: [{ mid: true, line: [[-0.05, -0.12], [-0.05, 0.12]], len: [0.04, 0.06, 0.04], dir: [[-0.3, 0.7, -0.6], [0.3, 0.7, -0.6]], col: L.dark, lift: 0.7 }],
+    },
+  }[L.id];
+  const skull = loftHead(SKIN.keys, hs, { step: DETAIL ? 0.02 : 0.04, cols: DETAIL ? [5, 6, 11] : [3, 3, 6], bands: SKIN.bands, paint: SKIN.paint, marks: DETAIL ? RAG : null });
+  rig.addPainted(skull.geo.translate(0, hy, 0), 'head');
+  // Where its skin is: along the head and round from the top (a negative angle is the far side), and the way out there.
+  const skinAt = (z, f) => skull.surf(z, Math.abs(f), f < 0 ? -1 : 1), outAt = (z, f) => skull.out(z, Math.abs(f), f < 0 ? -1 : 1), normAt = (z, f) => skull.norm(z, Math.abs(f), f < 0 ? -1 : 1);
+  // Where the face is met from in front, at (x, y) on it in head units, and a little proud of that.
+  const onFace = (x, y, proud = 0) => V(x * hs, hy + y * hs, skull.front(x, y) + proud * hs);
+  // Something lying on the face: a ball pressed onto the skin at (x, y) and squared off into a bar `len` long and `wid`
+  // across, turned by `ang`, standing `th` proud of the skin, which it follows.
+  const drape = (x, y, len, wid, ang, th, sq = 0.55) => {
+    const g = SPH(N(14), N(10)), p = g.getAttribute('position'), ca = Math.cos(ang), sa = Math.sin(ang);
+    for (let i = 0; i < p.count; i++) {
+      const u = Math.sign(p.getX(i)) * Math.abs(p.getX(i)) ** sq * len * 0.5, v = Math.sign(p.getY(i)) * Math.abs(p.getY(i)) ** sq * wid * 0.5;
+      const q = onFace(x + u * ca - v * sa, y + u * sa + v * ca, p.getZ(i) * th);
+      p.setXYZ(i, q.x, q.y, q.z);
+    }
+    g.computeVertexNormals();
+    return g;
+  };
   const MOUTH = '#4a1c1a';
-  if (L.id === 'wolf' || L.id === 'fox' || L.id === 'badger') {
-    // A tapered muzzle, fur on top and pale underneath, over a lower jaw that opens.
-    const len = (L.id === 'badger' ? 0.2 : L.id === 'fox' ? 0.25 : 0.22) * s, w = (L.id === 'fox' ? 0.085 : 0.102) * s;
-    const prof = [[0.9, -0.03 * s], [1, 0], [0.93, len * 0.3], [0.78, len * 0.62], [0.55, len * 0.9], [0.28, len * 0.985], [0.001, len]];
-    const sn = LATHE(prof, N(20));
-    sn.rotateX(Math.PI / 2);
-    { const p = sn.getAttribute('position'); for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) p.setY(i, p.getY(i) * 0.5); sn.computeVertexNormals(); }
-    const topCol = L.id === 'badger' ? L.light : L.fur;
-    rig.addPainted(paintBy(sn, (x, y) => (y > 0.3 ? topCol : L.light), trs(0, snoutY, sz, -0.12, 0, 0, w, w * 0.86, 1)), 'head');
-    const jaw = LATHE(prof.map(([r, y]) => [r, y * 0.9]), N(18));
+  {
+    // The muzzle is already there: it wants a nose on the end, and a lower jaw under it that opens. The gap between the
+    // two is the line of the mouth.
+    const [ny, nz, nk, round = 0] = SKIN.nose, [jy, jz, jl, jw] = SKIN.jaw;
+    rig.add(SPH(N(14), N(10)), SKIN.noseCol || L.nose, trs(0, hy + ny * hs, nz * hs, 0.15, 0, 0, 0.036 * nk * hs, mix(0.028, 0.034, round) * nk * hs, mix(0.027, 0.033, round) * nk * hs), 'head');
+    if (L.id === 'mole') for (const sx of [-1, 1]) rig.add(SPH(6, 4), darken(L.nose, 0.34), trs(sx * 0.022 * hs, hy + (ny - 0.006) * hs, (nz + 0.053) * hs, 0, sx * 0.35, 0, 0.008 * hs, 0.012 * hs, 0.005 * hs), 'head', true);
+    rig.add(SPH(6, 4), SKIN.noseGlint || '#8d8580', trs(-0.012 * nk * hs, hy + (ny + 0.014 * nk) * hs, (nz + 0.02 * nk) * hs, 0, 0, 0, 0.011 * nk * hs, 0.006 * nk * hs, 0.005 * hs), 'head', true);
+    // The mouth, drawn in: a line down from the nose and one along the lip, round the end of the muzzle.
+    if (SKIN.mouth) {
+      const lipY = skull.surf(nz - 0.045, Math.PI, 1).y / hs + 0.012, under = ny - 0.024 * nk;
+      rig.add(drape(0, (under + lipY) / 2, 0.008, Math.max(0.014, under - lipY), 0, 0.003), '#4a2f24', null, 'head', true);
+      for (const sg of [-1, 1]) {
+        const lip = Array.from({ length: 7 }, (_, i) => { const u = i / 6, z = nz - 0.014 - SKIN.mouth * u, f = 2.45 - (0.22 + SKIN.smile * 10) * smooth(0.3, 1, u); return skull.surf(z, f, sg).addScaledVector(skull.out(z, f, sg), 0.003 * hs).add(V(0, hy, 0)); });
+        rig.addPainted(taperTube(lip, () => 0.0045 * hs, () => '#4a2f24', 10, 4), 'head', true);
+      }
+    }
+    const jaw = LATHE([[0.86, -0.03], [1, 0], [0.97, jl * 0.3], [0.88, jl * 0.62], [0.7, jl * 0.9], [0.4, jl * 0.985], [0.001, jl]].map(([r, y]) => [r, y * hs]), N(18));
     jaw.rotateX(Math.PI / 2);
     { const p = jaw.getAttribute('position'); for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setY(i, p.getY(i) * 0.15); jaw.computeVertexNormals(); }
-    rig.add(jaw, L.light, trs(0, snoutY - w * 0.36, sz - 0.012 * s, -0.1, 0, 0, w * 0.84, w * 0.42, 1), 'jaw');
-    rig.add(SPH(N(12), N(8)), MOUTH, trs(0, snoutY - w * 0.36, sz + len * 0.36, -0.1, 0, 0, w * 0.7, w * 0.16, len * 0.46), 'jaw', true);
-    rig.add(SPH(8, 6), '#c4655e', trs(0, snoutY - w * 0.3, sz + len * 0.42, 0.1, 0, 0, w * 0.36, w * 0.12, len * 0.32), 'jaw', true);
-    for (const sg of [-1, 1]) {
-      rig.add(CONE(0.011 * s, 0.032 * s, 6), '#fbf6ea', trs(sg * w * 0.46, snoutY - w * 0.36, sz + len * 0.66, Math.PI, 0, 0), 'head', true);
-      rig.add(CONE(0.01 * s, 0.03 * s, 5), '#fbf6ea', trs(sg * w * 0.42, snoutY - w * 0.22, sz + len * 0.64), 'jaw', true);
-      if (L.id === 'badger') rig.add(CAP(0.02 * s, len * 0.5), L.dark, trs(sg * w * 0.5, snoutY + w * 0.46, sz + len * 0.38, Math.PI / 2 - 0.12, 0, sg * 0.08), 'head');
+    rig.add(jaw, SKIN.jawCol || L.light, trs(0, hy + jy * hs, jz * hs, -0.04, 0, 0, jw * hs, jw * 0.64 * hs, 1), 'jaw');
+    rig.add(SPH(N(12), N(8)), MOUTH, trs(0, hy + jy * hs, (jz + jl * 0.42) * hs, -0.04, 0, 0, jw * 0.8 * hs, 0.014 * hs, jl * 0.46 * hs), 'jaw', true);
+    // Whiskers: fine pale hairs from the pad of the muzzle, a few a side from nearly one spot, fanned and drooping a little.
+    if (SKIN.whisk) {
+      const [wz, wf, n, len, fan = 0.24, col = '#b9a793'] = SKIN.whisk;
+      for (const sg of [-1, 1]) for (let i = 0; i < n; i++) {
+        const m = i - (n - 1) / 2, a = -m * fan + 0.05, root = skull.surf(wz - Math.abs(m) * 0.004, wf + m * 0.085, sg).multiplyScalar(0.985).add(V(0, hy, 0));
+        const d = V(sg * Math.cos(a), Math.sin(a), -0.28).normalize(), l = len * hs * (1 - 0.12 * Math.abs(m));
+        rig.addPainted(taperTube([0, 0.34, 0.68, 1].map((t) => root.clone().addScaledVector(d, l * t).add(V(0, -0.1 * l * t * t, 0))), (t) => hs * mix(0.0026, 0.0007, t), () => col, 6, 4), 'head', true);
+      }
     }
-    const tz = sz + len * 0.99, ty = snoutY + len * Math.sin(0.12) * 0.9 + 0.016 * s;
-    rig.add(SPH(N(12), N(10)), L.nose, trs(0, ty, tz, 0, 0, 0, 0.034 * s, 0.026 * s, 0.028 * s), 'head');
-    rig.add(SPH(6, 4), '#8d8580', trs(-0.008 * s, ty + 0.014 * s, tz + 0.016 * s, 0, 0, 0, 0.009 * s, 0.005 * s, 0.005 * s), 'head', true);
-  } else if (L.id === 'hare') {
-    for (const sg of [-1, 1]) rig.add(SPH(N(14), N(12)), L.light, trs(sg * 0.05 * s, snoutY - 0.01 * s, sz + 0.05 * s, 0, 0, 0, 0.068 * s, 0.056 * s, 0.052 * s), 'head');
-    rig.add(SPH(N(10), N(8)), L.nose, trs(0, snoutY + 0.036 * s, sz + 0.1 * s, 0, 0, 0, 0.031 * s, 0.022 * s, 0.02 * s), 'head');
-    rig.add(BOX(0.042 * s, 0.036 * s, 0.012 * s), '#fbf6ea', trs(0, snoutY - 0.056 * s, sz + 0.074 * s), 'head');
-    rig.add(BOX(0.004 * s, 0.034 * s, 0.014 * s), '#a08f78', trs(0, snoutY - 0.056 * s, sz + 0.0745 * s), 'head', true);
-    rig.add(SPH(N(12), N(10)), L.light, trs(0, snoutY - 0.075 * s, sz + 0.03 * s, 0, 0, 0, 0.05 * s, 0.035 * s, 0.045 * s), 'jaw');
-    rig.add(SPH(N(10), N(8)), MOUTH, trs(0, snoutY - 0.062 * s, sz + 0.045 * s, 0, 0, 0, 0.034 * s, 0.02 * s, 0.034 * s), 'jaw', true);
-  } else if (L.id === 'beaver') {
-    // A blunt, whiskery muzzle of two fat cheek pads, a broad dark nose on top, and the big orange front teeth.
-    for (const sg of [-1, 1]) rig.add(SPH(N(14), N(12)), L.light, trs(sg * 0.056 * s, snoutY - 0.004 * s, sz + 0.05 * s, 0, 0, sg * 0.15, 0.072 * s, 0.06 * s, 0.06 * s), 'head');
-    rig.add(SPH(N(12), N(10)), lighten(L.fur, 0.08), trs(0, snoutY + 0.04 * s, sz + 0.04 * s, 0, 0, 0, 0.07 * s, 0.05 * s, 0.07 * s), 'head');
-    rig.add(SPH(N(12), N(10)), L.nose, trs(0, snoutY + 0.05 * s, sz + 0.105 * s, 0.2, 0, 0, 0.045 * s, 0.03 * s, 0.026 * s), 'head');
-    rig.add(SPH(6, 4), '#8d8580', trs(-0.012 * s, snoutY + 0.068 * s, sz + 0.122 * s, 0, 0, 0, 0.012 * s, 0.006 * s, 0.006 * s), 'head', true);
-    // The teeth: a pair of long chisels, orange on the front, with a line between.
-    for (const sg of [-1, 1]) rig.add(BOX(0.03 * s, 0.07 * s, 0.016 * s), L.tooth, trs(sg * 0.0165 * s, snoutY - 0.062 * s, sz + 0.085 * s, -0.12, 0, 0), 'head');
-    rig.add(BOX(0.004 * s, 0.066 * s, 0.018 * s), '#9c5a1c', trs(0, snoutY - 0.06 * s, sz + 0.0855 * s, -0.12, 0, 0), 'head', true);
-    rig.add(SPH(N(12), N(10)), L.light, trs(0, snoutY - 0.075 * s, sz + 0.02 * s, 0, 0, 0, 0.056 * s, 0.036 * s, 0.05 * s), 'jaw');
-    rig.add(SPH(N(10), N(8)), MOUTH, trs(0, snoutY - 0.06 * s, sz + 0.035 * s, 0, 0, 0, 0.04 * s, 0.02 * s, 0.04 * s), 'jaw', true);
-    for (const sg of [-1, 1]) for (const a of [0.2, -0.05, -0.28]) rig.add(BOX(0.12 * s, 0.004, 0.004), '#f0e4cf', trs(sg * 0.11 * s, snoutY + 0.0 * s, sz + 0.07 * s, 0, sg * -0.3, a * sg), 'head', true);
-  } else {
-    // Mole: a long pink snout with a round nose, whiskery, over a small chin.
-    const len = 0.18 * s;
-    const sn = LATHE([[0.95, 0], [1, len * 0.3], [0.8, len * 0.8], [0.5, len * 0.97], [0.001, len]], N(16));
-    sn.rotateX(Math.PI / 2);
-    rig.add(sn, L.inner, trs(0, snoutY + 0.01 * s, sz, -0.05, 0, 0, 0.062 * s, 0.056 * s, 1), 'head');
-    rig.add(SPH(N(12), N(10)), L.nose, trs(0, snoutY + 0.018 * s, sz + len, 0, 0, 0, 0.056 * s, 0.047 * s, 0.042 * s), 'head');
-    rig.add(SPH(6, 4), '#fbe3dd', trs(-0.018 * s, snoutY + 0.045 * s, sz + len + 0.026 * s, 0, 0, 0, 0.012 * s, 0.008 * s, 0.006 * s), 'head', true);
-    rig.add(SPH(N(12), N(10)), lighten(L.fur, 0.2), trs(0, snoutY - 0.075 * s, sz - 0.015 * s, 0, 0, 0, 0.085 * s, 0.045 * s, 0.07 * s), 'jaw');
-    rig.add(SPH(N(10), N(8)), MOUTH, trs(0, snoutY - 0.058 * s, sz + 0.022 * s, 0, 0, 0, 0.05 * s, 0.022 * s, 0.045 * s), 'jaw', true);
-    for (const sg of [-1, 1]) rig.add(BOX(0.018 * s, 0.028 * s, 0.01 * s), '#fbf6ea', trs(sg * 0.011 * s, snoutY - 0.045 * s, sz + 0.062 * s), 'head');
-  }
-  // Cheek fur, swept back and down, and a tuft on the crown.
-  if (L.id === 'wolf' || L.id === 'fox' || L.id === 'badger') {
-    const hi = L.id === 'badger' ? L.dark : L.fur;
-    for (const sg of [-1, 1]) for (const [a, y, len, rad, c, dx, dy, dz] of [[0.92, -0.5, 0.15, 0.07, L.light, 0.5, -0.9, -0.1], [1.2, -0.3, 0.16, 0.07, L.light, 0.62, -0.85, -0.35], [1.5, -0.12, 0.15, 0.066, hi, 0.62, -0.75, -0.6]]) {
-      const rr = Math.sqrt(1 - y * y) * 0.83;
-      rig.add(TUFT(), c, toward(sg * Math.sin(a) * hrx * rr, hy + y * hry, Math.cos(a) * hrz * rr, sg * dx, dy, dz, rad * s, len * s, rad * 0.6 * s, sg * -a), 'head');
+    // (Front teeth that show under the lip: a pair, with the line between them.)
+    if (SKIN.teeth) {
+      const [ty, tz, tw, th, tc] = SKIN.teeth;
+      for (const sg of [-1, 1]) rig.add(BOX(tw * hs, th * hs, 0.016 * hs), tc, trs(sg * tw * 0.54 * hs, hy + ty * hs, tz * hs, -0.12, 0, 0), 'head');
+      rig.add(BOX(0.004 * hs, th * 0.95 * hs, 0.018 * hs), darken(tc, 0.35), trs(0, hy + ty * hs, tz * hs + 0.0005, -0.12, 0, 0), 'head', true);
     }
   }
-  const crown = { wolf: [[0, 0.13, 0], [-0.045, 0.1, -0.35], [0.045, 0.1, 0.35]], fox: [[-0.02, 0.11, -0.3], [0.03, 0.09, 0.25]], hare: [[0, 0.1, 0.05], [-0.03, 0.08, -0.4], [0.03, 0.08, 0.45]], badger: [], mole: [[0, 0.07, 0], [-0.03, 0.055, -0.5], [0.03, 0.055, 0.5]], beaver: [[0, 0.07, 0.1], [-0.035, 0.06, -0.45]] }[L.id];
-  for (const [x, len, dx] of crown) rig.add(TUFT(), L.id === 'wolf' ? L.dark : L.id === 'hare' ? lighten(L.fur, 0.25) : L.id === 'mole' ? lighten(L.fur, 0.12) : L.id === 'beaver' ? darken(L.fur, 0.14) : L.fur, toward(x * s, hy + hry * 0.93, (L.id === 'hare' ? 0.06 : -0.01) * s, dx, 0.8, L.id === 'hare' ? 0.5 : -0.75, 0.034 * s, len * s, 0.026 * s), 'head');
+  // Its fur, standing off the skin in fringes.
+  for (const { line, len, dir, col, lift = 0.3, thick = 0.028, notch = 0.55, bow = 0.2, ridge = 1, sink = 0.012, mid = false, hug = false } of SKIN.fur) for (const sg of mid ? [1] : [-1, 1]) {
+    const n = len.length, d0 = dir[0], d1 = dir[dir.length - 1];
+    rig.addPainted(fringe(len.map((l, i) => {
+      const t = n > 1 ? i / (n - 1) : 0.5, u = t * (line.length - 1), j = Math.min(line.length - 2, Math.floor(u));
+      const z = mix(line[j][0], line[j + 1][0], u - j), f = mix(line[j][1], line[j + 1][1], u - j) * sg, o = (hug ? normAt : outAt)(z, f);
+      const d = V(sg * mix(d0[0], d1[0], t), mix(d0[1], d1[1], t), mix(d0[2], d1[2], t)).normalize();
+      d.addScaledVector(o, lift - d.dot(o)).normalize();
+      return { p: skinAt(z, f).addScaledVector(o, -sink * hs).add(V(0, hy, 0)), d: d.multiplyScalar(l * hs), n: o, c: Array.isArray(col) ? col[i] : col };
+    }), { thick: thick * hs, notch, bow, ridge }), 'head');
+  }
 
   // Eyes set into the face, glinting, with brows that move. They squash shut to blink.
-  const eyeR = (L.id === 'mole' ? 0.021 : 0.038) * s;
+  const eyeR = { wolf: 0.044, fox: 0.041, hare: 0.047, beaver: 0.04, badger: 0.039, mole: 0.042 }[L.id] * hs, eyeV = (eyeY - hy) / hs;
   for (const [n, sg] of [['browR', -1], ['browL', 1]]) {
-    const ex = sg * hrx * (L.id === 'mole' ? 0.32 : 0.38);
-    const ezz = Math.sqrt(Math.max(0, 1 - (ex / hrx) ** 2 - ((eyeY - hy) / hry) ** 2)) * hrz - eyeR * 0.25;
-    rig.add(SPH(N(14), N(10)), '#18110d', trs(ex, eyeY, ezz, 0, 0, 0, eyeR, eyeR * 1.25, eyeR * 0.8), 'eyes', true);
-    rig.add(SPH(8, 6), '#fffaf0', trs(ex - eyeR * 0.3, eyeY + eyeR * 0.52, ezz + eyeR * 0.7, 0, 0, 0, eyeR * 0.34), 'eyes', true);
-    rig.add(SPH(6, 4), '#cdbfae', trs(ex + eyeR * 0.34, eyeY - eyeR * 0.5, ezz + eyeR * 0.62, 0, 0, 0, eyeR * 0.17), 'eyes', true);
-    if (L.id !== 'mole') rig.add(BOX(0.085 * s, 0.022 * s, 0.024 * s), '#241812', trs(ex, eyeY + eyeR * 2.0, ezz + 0.006, 0, sg * -0.25, sg * 0.3), n);
+    const ex = sg * SKIN.eye, c = onFace(ex, eyeV), dd = 0.035;
+    // (Laid against the face where it is, most of the way: turned out and tipped back with the skin, so that from the
+    // side the far one doesn't stand off like a button.)
+    const yaw = sg * Math.atan2(skull.front(SKIN.eye, eyeV) - skull.front(SKIN.eye + dd, eyeV), dd * hs) * 0.6;
+    const tip = -Math.atan2(skull.front(SKIN.eye, eyeV) - skull.front(SKIN.eye, eyeV + dd), dd * hs) * 0.5;
+    const E = trs(c.x, eyeY, c.z - eyeR * 0.24, tip, yaw, 0), part = (x, y, z, sx, sy, sz) => E.clone().multiply(trs(x * eyeR, y * eyeR, z * eyeR, 0, 0, 0, sx * eyeR, sy * eyeR, sz * eyeR));
+    // A dark rim, the brown of the eye, the black of it nearly filling that, and one clean glint up and to the left.
+    rig.add(SPH(N(14), N(10)), '#1a100b', part(0, 0, -0.05, 1.14, 1.36, 0.5), 'eyes', true);
+    rig.add(SPH(N(14), N(10)), L.id === 'mole' ? '#1c120e' : '#55331c', part(0, 0, 0, 1, 1.22, 0.56), 'eyes', true);
+    rig.add(SPH(N(12), N(8)), '#130c09', part(0, 0.09, 0.4, 0.74, 0.95, 0.22), 'eyes', true);
+    rig.add(SPH(8, 6), '#fffaf0', part(-0.3, 0.5, 0.56, 0.3, 0.32, 0.12), 'eyes', true);
+    rig.add(SPH(6, 4), '#bfae9c', part(0.36, -0.54, 0.5, 0.13, 0.13, 0.08), 'eyes', true);
+    // The brow: a thick dark bar lying on the skin above the eye, clear of it, its inner end lower.
+    const eR = eyeR / hs;
+    rig.add(drape(ex + sg * 0.008, eyeV + eR * 1.86, eR * (L.id === 'mole' ? 2.3 : L.id === 'hare' ? 2.25 : 2.9), eR * (L.id === 'mole' ? 0.84 : L.id === 'wolf' ? 1.16 : 1.1), sg * 0.32, 0.014, 0.4), L.id === 'wolf' || L.id === 'badger' ? '#2a1d17' : '#3a2416', null, n, true);
   }
   // Ears on bones of their own, the hare's on three each so they bend.
   for (const [i, sg] of [[0, -1], [1, 1]]) {
     if (L.ears === 'point') {
-      const h = L.earLen * 0.0066 * s, r = L.earW * 0.0029 * s, ex = sg * hrx * 0.56, ey0 = hy + hry * 0.7;
-      rig.bone('ear' + i, V(ex, ey0, -0.01), 'head');
-      rig.addPainted(earGeometry(L, false).applyMatrix4(trs(ex, ey0, -0.01, -0.08, -sg * 0.32, -sg * 0.3, r, h, r * 0.75)), 'ear' + i);
+      // (A fox's are big, set wide and tipped out; a wolf's stand taller and closer together.)
+      const fx = L.id === 'fox', h = L.earLen * 0.0066 * hs, r = L.earW * 0.0029 * hs, at = skull.surf(SKIN.ear[0], SKIN.ear[1], sg).multiplyScalar(0.94);
+      const ex = at.x, ey0 = hy + at.y, ez = at.z, em = trs(ex, ey0, ez, -0.08, sg * 0.32, -sg * (fx ? 0.4 : 0.22), r, h, r * 0.75);
+      rig.bone('ear' + i, V(ex, ey0, ez + hz), 'head');
+      rig.addPainted(earGeometry(L, false).applyMatrix4(em), 'ear' + i);
+      rig.addPainted(earHollow(false, earLining(L)).applyMatrix4(em), 'ear' + i, true);
+      // Pale fur in the mouth of the ear.
+      rig.addPainted(fringe([[-0.36, 0.14, -0.16], [-0.14, 0.23, -0.07], [0.08, 0.25, 0.02], [0.3, 0.16, 0.14]].map(([x, l, lean]) => ({ p: V(sg * x, 0.03, 0.3), d: V(sg * lean, l, 0.04), n: V(0, 0, 1), c: L.light })), { thick: 0.1, notch: 0.5, bow: 0.5 }).applyMatrix4(em), 'ear' + i, true);
     } else if (L.ears === 'long') {
-      const h = L.earLen * 0.0062 * s, ex = sg * hrx * 0.34, ey0 = hy + hry * 0.78;
+      const h = L.earLen * 0.0062 * hs, at = skull.surf(SKIN.ear[0], SKIN.ear[1], sg).multiplyScalar(0.94);
+      const ex = at.x, ey0 = hy + at.y, ez = at.z;
       const seg = ['ear' + i, 'ear' + i + 'b', 'ear' + i + 'c'];
-      seg.forEach((n, j) => rig.bone(n, V(ex + sg * Math.sin(0.14) * h * j / 3, ey0 + h * j / 3, -0.03 - h * 0.04 * j), j ? seg[j - 1] : 'head'));
-      rig.addPainted(earGeometry(L, true).applyMatrix4(trs(ex, ey0, -0.03, -0.12, sg * 0.15, -sg * 0.14, 0.074 * s, h, 0.058 * s)), (p) => { const u = Math.max(0, Math.min(1.999, ((p.y - ey0) / h) * 3 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[seg[j], 1 - f], [seg[j + 1], f]]; });
+      seg.forEach((n, j) => rig.bone(n, V(ex + sg * Math.sin(0.26) * h * j / 3, ey0 + h * j / 3, ez - h * 0.04 * j + hz), j ? seg[j - 1] : 'head'));
+      const bend = (p) => { const u = Math.max(0, Math.min(1.999, ((p.y - ey0) / h) * 3 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[seg[j], 1 - f], [seg[j + 1], f]]; };
+      onHead.add(bend);
+      const lm = trs(ex, ey0, ez, -0.12, sg * 0.15, -sg * 0.26, 0.094 * hs, h, 0.054 * hs);
+      rig.addPainted(earGeometry(L, true).applyMatrix4(lm), bend);
+      rig.addPainted(earHollow(true, earLining(L)).applyMatrix4(lm), bend, true);
     } else if (L.ears === 'round') {
-      // (A beaver's are small, set low and well back.)
-      const k = L.id === 'beaver' ? 0.62 : 1, ex = sg * hrx * (L.id === 'beaver' ? 0.84 : 0.8), ey0 = hy + hry * (L.id === 'beaver' ? 0.5 : 0.62), ez = L.id === 'beaver' ? -0.05 : -0.03;
-      rig.bone('ear' + i, V(ex, ey0, ez), 'head');
-      rig.add(SPH(N(12), N(10)), L.dark, trs(ex, ey0 + hry * 0.14 * k, ez, 0, 0, 0, 0.075 * s * k, 0.078 * s * k, 0.04 * s * k), 'ear' + i);
-      rig.add(SPH(N(10), N(8)), L.id === 'beaver' ? L.inner : L.light, trs(ex, ey0 + hry * 0.17 * k, ez + 0.026 * k, 0, 0, 0, 0.046 * s * k, 0.044 * s * k, 0.026 * s * k), 'ear' + i);
+      // (A beaver's are small, set low and well back; a badger's sit out at the corners of that flat skull.)
+      const bv = L.id === 'beaver', k = bv ? 0.8 : 1.22, at = skull.surf(SKIN.ear[0], SKIN.ear[1], sg).multiplyScalar(0.97);
+      const ex = at.x, ey0 = hy + at.y, ez = at.z;
+      rig.bone('ear' + i, V(ex, ey0, ez + hz), 'head');
+      rig.add(SPH(N(12), N(10)), bv ? darken(L.fur, 0.1) : L.dark, trs(ex, ey0 + hry * 0.14 * k, ez, 0, 0, 0, 0.075 * hs * k, 0.078 * hs * k, 0.04 * hs * k), 'ear' + i);
+      rig.add(SPH(N(10), N(8)), bv ? L.dark : L.light, trs(ex, ey0 + hry * 0.17 * k, ez + 0.026 * k, 0, 0, 0, 0.046 * hs * k, 0.044 * hs * k, 0.026 * hs * k), 'ear' + i);
     }
   }
   if (L.id === 'mole') {
-    // Goggles pushed up on the brow, on a strap.
-    rig.add(TOR(1, 0.04, Math.PI * 2, N(28)), MAT.leather, trs(0, hy + hry * 0.42, -0.01, Math.PI / 2 - 0.3, 0, 0, hrx * 0.93, hrz * 0.95, 0.4), 'head');
+    // Goggles pushed up on the brow: two big brass rims with a bridge between, on a broad leather strap round the head.
+    const gy = 0.128 * hs, tilt = -0.42, gz = 0.2 * hs, gk = 1, band = '#9a5a24';
+    const strap = trs(0, hy + 0.036 * hs, -0.045 * hs, -0.5, 0, 0, 0.35 * hs, hs, 0.243 * hs);
+    rig.add(LATHE([[0.98, -0.038], [1.03, -0.038], [1.042, 0], [1.03, 0.038], [0.98, 0.038]], N(34)), band, strap, 'head');
+    for (const y of [-0.029, 0.029]) rig.add(LATHE([[1.03, y - 0.004], [1.046, y], [1.03, y + 0.004]], N(34)), darken(band, 0.35), strap, 'head', true);
+    rig.add(BOX(0.07 * hs, 0.022 * hs, 0.018 * hs), MAT.brass, trs(0, hy + gy, gz, tilt, 0, 0), 'head');
     for (const sg of [-1, 1]) {
-      const gx = sg * 0.075 * s, gyy = hy + hry * 0.6, gz = hrz * 0.78;
-      rig.add(TOR(0.048 * s, 0.017 * s, Math.PI * 2, N(16)), MAT.brass, trs(gx, gyy, gz, -0.45, 0, 0), 'head');
-      rig.add(CYL(0.04 * s, 0.04 * s, 0.014, N(14)), '#8fb7c2', trs(gx, gyy, gz, Math.PI / 2 - 0.45, 0, 0), 'head', true);
-      rig.add(SPH(6, 4), '#e9f4f4', trs(gx - 0.012 * s, gyy + 0.018 * s, gz + 0.012 * s, -0.45, 0, 0, 0.013 * s, 0.009 * s, 0.006 * s), 'head', true);
+      const G = trs(sg * 0.088 * hs, hy + gy, gz - 0.006 * hs, tilt, sg * 0.3, 0), g = (x, y, z, rx = 0, sx = gk, sy = sx, sz = sx) => G.clone().multiply(trs(x * hs * gk, y * hs * gk, z * hs * gk, rx, 0, 0, sx, sy, sz));
+      rig.add(TOR(0.052 * hs, 0.018 * hs, Math.PI * 2, N(18)), MAT.brass, g(0, 0, 0), 'head');
+      rig.add(CYL(0.052 * hs, 0.06 * hs, 0.034 * hs, N(18)), darken(MAT.brass, 0.25), g(0, 0, -0.02, Math.PI / 2), 'head');
+      rig.add(CYL(0.043 * hs, 0.043 * hs, 0.012 * hs, N(16)), '#aebfbf', g(0, 0, 0.004, Math.PI / 2), 'head', true);
+      rig.add(SPH(6, 4), '#f1f7f4', g(-0.016, 0.018, 0.012, 0, 0.016 * hs * gk, 0.011 * hs * gk, 0.004 * hs), 'head', true);
     }
-    for (const sg of [-1, 1]) for (const a of [0.25, 0, -0.25]) rig.add(BOX(0.11 * s, 0.004, 0.004), '#cfc3cf', trs(sg * 0.1 * s, snoutY - 0.015 * s, sz + 0.07 * s, 0, sg * -0.35, a * sg), 'head', true);
   }
 
   // ---------------- bushy tail on four bones ----------------
   if (L.tail === 'bush' || L.tail === 'fox') {
-    const k = L.tail === 'fox' ? 1.3 : 1.05, base = V(0, hipY + 0.04 * s, -bd * 0.85);
-    const pts = L.tail === 'fox'
-      ? [base, V(0, hipY - 0.01 * s, -bd - 0.14 * s), V(0, hipY, -bd - 0.34 * s), V(0, hipY + 0.1 * s, -bd - 0.54 * s)]
-      : [base, V(0, hipY - 0.04 * s, -bd - 0.13 * s), V(0, hipY - 0.13 * s, -bd - 0.29 * s), V(0, hipY - 0.2 * s, -bd - 0.44 * s)];
-    const tipCol = L.tail === 'fox' ? L.light : L.dark;
+    // (The fox's sweeps out to its right and curls up to a white tip; the wolf's hangs out and down in a crescent, dark.)
+    const fx = L.tail === 'fox', base = V(0, hipY + 0.04 * s, -bd * 0.85);
+    const pts = [base, ...(fx ? [[-0.11, -0.04, -0.12], [-0.25, -0.04, -0.2], [-0.33, 0.11, -0.24], [-0.29, 0.31, -0.24]]
+      : [[-0.11, -0.03, -0.12], [-0.22, -0.11, -0.19], [-0.3, -0.22, -0.22], [-0.33, -0.34, -0.21]]).map(([x, y, z]) => V(x * s, hipY + y * s, -bd + z * s))];
+    const furCol = fx ? L.fur : darken(L.fur, 0.08), tipCol = fx ? L.light : darken(L.fur, 0.26), tipAt = fx ? 0.66 : 0.7;
     const TB = ['tail0', 'tail1', 'tail2', 'tail3'], curve = new THREE.CatmullRomCurve3(pts);
     TB.forEach((n, i) => rig.bone(n, curve.getPointAt(i / 4), i ? TB[i - 1] : 'hips'));
-    const z0 = base.z, z1 = pts[3].z;
-    const onTail = (p) => { const u = Math.max(0, Math.min(2.999, ((p.z - z0) / (z1 - z0)) * 4 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[TB[j], 1 - f], [TB[Math.min(3, j + 1)], f]]; };
-    const rad = (t) => (0.032 + Math.sin(Math.min(1, t * 1.1) * Math.PI) * 0.092 * k + (t < 0.2 ? 0 : 0.01)) * s * (t > 0.82 ? Math.sqrt(Math.max(0.002, (1 - t) / 0.18)) : 1);
-    rig.addPainted(taperTube(pts, rad, (t) => (t > 0.7 ? tipCol : L.fur), DETAIL ? 22 : 12, N(14)), onTail);
-    // Tufts along it, so the edge isn't a clean sausage.
-    if (DETAIL) for (const [t, a] of [[0.35, 0.9], [0.45, -1.1], [0.55, 2.4], [0.62, -2.5], [0.7, 0.4], [0.78, 1.9], [0.84, -0.8]]) {
-      const c = curve.getPointAt(t), r = rad(t) * 0.82;
-      rig.add(TUFT(), t > 0.7 ? tipCol : L.fur, toward(c.x + Math.sin(a) * r * 0.8, c.y + Math.cos(a) * r * 0.8, c.z, Math.sin(a) * 0.5, Math.cos(a) * 0.5, -1, 0.045 * s * k, 0.12 * s * k, 0.03 * s * k), onTail);
+    // (Each bit of it goes with the bones nearest along its length.)
+    const along = Array.from({ length: 33 }, (_, i) => curve.getPointAt(i / 32));
+    const onTail = (p) => {
+      let best = 0, near = Infinity;
+      along.forEach((q, i) => { const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2; if (d < near) { near = d; best = i; } });
+      const u = Math.max(0, Math.min(2.999, (best / 32) * 4 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j);
+      return [[TB[j], 1 - f], [TB[Math.min(3, j + 1)], f]];
+    };
+    const rad = (t) => s * (fx ? (0.035 + 0.1 * smooth(0, 0.38, t)) * (t > 0.58 ? Math.max(0.003, (1 - t) / 0.42) ** 0.62 : 1) : (0.04 + 0.07 * smooth(0, 0.3, t)) * (t > 0.55 ? Math.max(0.05, (1 - t) / 0.45) ** 0.7 : 1));
+    rig.addPainted(taperTube(pts, rad, (t) => (t > tipAt ? tipCol : furCol), DETAIL ? 26 : 12, DETAIL ? 16 : 7), onTail);
+    if (DETAIL) {
+      // Clumps of fur standing off the outside of its curve.
+      const mid = base.clone().add(pts[pts.length - 1]).multiplyScalar(0.5);
+      const lobes = (ts, k, col, notch = 0.45, lean = 0.75, ref = null) => fringe(ts.map((t) => {
+        const c = curve.getPointAt(t), tan = curve.getTangentAt(t), out = ref ? ref.clone() : c.clone().sub(mid), r = rad(t);
+        out.addScaledVector(tan, -out.dot(tan)).normalize();
+        return { p: c.addScaledVector(out, r * 0.55), d: out.clone().addScaledVector(tan, lean).normalize().multiplyScalar(r * k + 0.025 * s), n: tan.clone().cross(out).normalize(), c: col };
+      }), { thick: 0.036 * s, notch, bow: 0.3 });
+      if (!fx) rig.addPainted(lobes([0.42, 0.6, 0.78], 1.1, tipCol, 0.75, 1.2, V(-0.2, -1, 0)), onTail); // dark locks hanging off the underside
+      // (The fox's white tip meets the red in points: a collar of them lying on the fur, pointing back up the tail.)
+      if (fx) {
+        const ref = V(1, 0, -1).normalize(), n = 9;
+        const on = (t, a, k) => { const c = curve.getPointAt(t), tan = curve.getTangentAt(t), side = ref.clone().addScaledVector(tan, -ref.dot(tan)).normalize(), up = tan.clone().cross(side), out = side.multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a)); return { p: c.addScaledVector(out, rad(t) * k), out }; };
+        rig.addPainted(fringe(Array.from({ length: n }, (_, i) => {
+          const a = (i / n) * Math.PI * 2, root = on(tipAt + 0.03, a, 1.03), tip = on(tipAt - (i % 2 ? 0.09 : 0.15), a, 1.05);
+          return { p: root.p, d: tip.p.sub(root.p), n: root.out, c: tipCol };
+        }), { thick: 0.005 * s, notch: 0.92, closed: true, bow: 0 }), onTail, true);
+        rig.addPainted(lobes([0.24, 0.37, 0.5, 0.62], 0.55, furCol, 0.5, 1.1), onTail);
+        rig.addPainted(lobes([0.82, 0.91], 0.5, tipCol, 0.5, 1.3), onTail);
+      }
     }
   }
 
   // ---------------- legs ----------------
-  const trousers = L.id === 'mole' ? darken(L.fur, 0.1) : darken(L.dark, 0.05), bootCol = darken(L.dark, 0.18);
+  const trousers = L.id === 'mole' ? darken(L.fur, 0.1) : darken(L.dark, 0.05), bootCol = L.id === 'fox' ? '#6a3f26' : L.id === 'beaver' ? L.dark : darken(L.dark, 0.18);
   for (const [n, sg] of [['R', -1], ['L', 1]]) {
     const x = sg * hipX, kneeY = footH + shin;
     const leg = (p) => { const f = smooth(kneeY + 0.04 * s, kneeY - 0.04 * s, p.y); return [['thigh' + n, 1 - f], ['shin' + n, f]]; };
-    const g = LATHE([[0.001, 0], [0.06, 0.004], [0.066, 0.05], [0.07, 0.12], [0.08, 0.18], [0.088, 0.25], [0.094, 0.31], [0.09, 0.36], [0.001, 0.4]].map(([r, y]) => [r * (L.wide > 1.1 ? 1.12 : 1), y]), N(14));
+    // Thick or slight by the creature, the thigh swelling into a haunch on those that spring.
+    const lw = L.legW, lk = L.leg;
+    const g = LATHE([[0.001, 0], [0.06, 0.004], [0.066, 0.05], [0.07, 0.12], [0.08, 0.18], [0.088, 0.25], [0.094, 0.31], [0.09, 0.36], [0.001, 0.4]].map(([r, y]) => [r * lw * (1 + L.haunch * smooth(0.13, 0.29, y)), y * lk]), N(14));
+    if (L.haunch) { const p = g.getAttribute('position'); for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0) p.setZ(i, p.getZ(i) * (1 + L.haunch * 0.9 * smooth(0.13 * lk, 0.29 * lk, p.getY(i)))); g.computeVertexNormals(); }
     const seg = new THREE.Matrix4().multiply(trs(x, footH - 0.03 * s, 0, 0, 0, 0, s));
     rig.add(g, trousers, seg, leg);
     // Leg wraps on the shin, and a patch at the knee.
-    for (const y of [0.055, 0.1, 0.145]) rig.add(TOR(0.071 * s * (L.wide > 1.1 ? 1.12 : 1), 0.012 * s, Math.PI * 2, N(14)), L.id === 'hare' || L.id === 'fox' ? MAT.leather : MAT.rope, trs(x, footH - 0.03 * s + y * s, 0, Math.PI / 2 + 0.12, 0, 0), leg, true);
-    // A paw of a foot: heel, ball, and three toes.
-    const big = L.id === 'hare' ? 1.28 : 1;
-    rig.add(SPH(N(14), N(10)), bootCol, trs(x, footH * 0.92, 0.045 * s * big, 0, 0, 0, 0.085 * s, 0.052 * s, 0.135 * s * big), 'foot' + n);
-    for (const t of [-1, 0, 1]) rig.add(SPH(N(8), N(6)), lighten(bootCol, 0.06), trs(x + t * 0.048 * s, footH * 0.62, (0.155 - Math.abs(t) * 0.02) * s * big, 0, 0, 0, 0.034 * s, 0.032 * s, 0.045 * s), 'foot' + n);
+    for (const y of [0.055, 0.1, 0.145]) rig.add(TOR(0.071 * s * lw, 0.012 * s, Math.PI * 2, N(14)), L.id === 'hare' || L.id === 'fox' ? MAT.leather : MAT.rope, trs(x, footH - 0.03 * s + y * s * lk, 0, Math.PI / 2 + 0.12, 0, 0), leg, true);
+    // A paw of a foot: heel, ball, and three toes (long for the hare, broad and webbed for the beaver, clawed for those that dig).
+    const [big, fw] = L.foot, toe = lighten(bootCol, 0.06);
+    rig.add(SPH(N(14), N(10)), bootCol, trs(x, footH * 0.92, 0.045 * s * big, 0, 0, 0, 0.085 * s * fw, 0.052 * s, 0.135 * s * big), 'foot' + n);
+    const bg = L.id === 'badger';
+    for (const t of bg ? [-1.2, -0.4, 0.4, 1.2] : [-1, 0, 1]) {
+      const tx = x + t * 0.048 * s * fw, tz = (0.155 - Math.abs(t) * 0.02) * s * big;
+      rig.add(SPH(N(8), N(6)), toe, trs(tx, footH * 0.62, tz, 0, t * 0.22 * (fw - 1), 0, (bg ? 0.03 : 0.034) * s * fw ** 0.5, 0.032 * s, 0.045 * s * (L.id === 'beaver' ? 1.35 : 1)), 'foot' + n);
+      if (L.id === 'badger' || L.id === 'mole' || L.id === 'wolf') rig.add(CONE((bg ? 0.015 : 0.011) * s, (L.id === 'wolf' ? 0.03 : bg ? 0.056 : 0.045) * s, 5), L.id === 'mole' ? '#f3e7d6' : '#d9cfbb', trs(tx, footH * 0.5, tz + 0.05 * s, Math.PI / 2 + 0.25, 0, 0), 'foot' + n, !bg);
+    }
+    // (The web between a beaver's toes.)
+    if (L.id === 'beaver') rig.add(SPH(N(12), N(6)), darken(bootCol, 0.12), trs(x, footH * 0.45, 0.13 * s * big, 0, 0, 0, 0.088 * s * fw, 0.012 * s, 0.07 * s * big), 'foot' + n);
   }
 
   // ---------------- arms ----------------
@@ -466,7 +852,7 @@ function buildIt(speciesId, teamId) {
     const x = sg * shX, elbowY = shY - paw * 0.5;
     const arm = (p) => { const f = smooth(elbowY + 0.035 * s, elbowY - 0.035 * s, p.y), h = smooth(shY - paw + 0.05 * s, shY - paw + 0.01 * s, p.y); return [['arm' + n, 1 - f], ['fore' + n, f * (1 - h)], ['hand' + n, f * h]]; };
     const at = trs(x, shY, shZ), A = paw;
-    const thick = L.id === 'badger' ? 1.12 : L.id === 'mole' ? 1.08 : L.id === 'hare' ? 0.92 : 1;
+    const thick = L.armW;
     rig.add(LATHE([[0.001, -A * 0.98], [0.045 * s, -A * 0.96], [0.052 * s, -A * 0.8], [0.06 * s, -A * 0.6], [0.058 * s, -A * 0.46], [0.062 * s, -A * 0.25], [0.062 * s, 0], [0.04 * s, 0.045 * s], [0.001, 0.06 * s]].map(([r, y]) => [r * thick, y]), N(14)), L.fur, at, arm);
     // Sleeve, with its cuff.
     rig.add(LATHE([[0.001, -A * 0.5], [0.078 * s, -A * 0.5], [0.075 * s, -A * 0.3], [0.074 * s, -A * 0.05], [0.06 * s, 0.045 * s], [0.001, 0.075 * s]].map(([r, y]) => [r * thick, y]), N(14)), T.dark, at, arm);
@@ -474,16 +860,24 @@ function buildIt(speciesId, teamId) {
     // Bracer.
     if (L.id !== 'mole') {
       rig.add(LATHE([[0.061 * s, -A * 0.9], [0.066 * s, -A * 0.88], [0.072 * s, -A * 0.64], [0.067 * s, -A * 0.62]].map(([r, y]) => [r * thick, y]), N(14)), L.id === 'wolf' || L.id === 'badger' ? '#7c868c' : MAT.leather, at, arm);
-      for (const y of [-0.87, -0.65]) rig.add(TOR((y < -0.8 ? 0.064 : 0.07) * s * thick, 0.008 * s, Math.PI * 2, N(14)), L.id === 'wolf' || L.id === 'badger' ? MAT.steelDark : MAT.brass, at.clone().multiply(trs(0, y * A, 0, Math.PI / 2, 0, 0)), arm, true);
+      for (const y of [-0.87, -0.65]) rig.add(TOR((y < -0.8 ? 0.064 : 0.07) * s * thick, 0.008 * s, Math.PI * 2, N(14)), MAT.brass, at.clone().multiply(trs(0, y * A, 0, Math.PI / 2, 0, 0)), arm, true);
+    }
+    // Fur spilling out between sleeve and bracer (a velvet cuff on the mole): shaggier by the creature.
+    const shag = { badger: [6, 0.13, 0.05], wolf: [5, 0.085, 0.04], fox: [5, 0.07, 0.034], beaver: [5, 0.06, 0.036], hare: [4, 0.055, 0.03], mole: [0, 0, 0] }[L.id];
+    for (let i = 0; i < (DETAIL ? shag[0] : Math.min(3, shag[0])); i++) {
+      const a = (i / shag[0]) * Math.PI * 2 + 0.5, out = V(Math.cos(a), 0, Math.sin(a)), r = 0.066 * s * thick;
+      rig.add(TUFT(), i % 2 ? L.fur : L.id === 'badger' ? L.dark : lighten(L.fur, 0.1), flatTuft(V(x + out.x * r, shY - A * 0.5, shZ + out.z * r), V(out.x * 0.3, -1, out.z * 0.3), out, shag[2] * s * thick, shag[1] * s, shag[2] * 0.5 * s), arm);
     }
     // Paw: palm, three digits curled over the grip, a thumb.
-    const handCol = L.id === 'mole' ? L.inner : L.dark, pr = (L.id === 'mole' ? 0.082 : 0.062) * s;
+    const handCol = L.id === 'mole' ? L.inner : L.dark, pr = 0.062 * s * L.paw;
     const H = rig.on('hand' + n);
     H.add(SPH(N(14), N(10)), handCol, trs(0, 0, 0, 0, 0, 0, pr, pr * 0.92, pr));
     const digit = lighten(handCol, 0.06);
     for (const z of [-0.58, 0, 0.58]) H.add(SPH(N(8), N(6)), digit, trs(sg * -pr * 0.12, -pr * 0.72, z * pr, 0, 0, 0, pr * 0.46, pr * 0.44, pr * 0.34));
     H.add(SPH(N(8), N(6)), digit, trs(-sg * pr * 0.75, pr * 0.05, pr * 0.42, 0, 0, sg * 0.5, pr * 0.34, pr * 0.5, pr * 0.36));
-    if (L.id === 'mole') for (const f of [-1, 0, 1]) H.add(CONE(0.016 * s, 0.06 * s, 6), '#f3e7d6', trs(f * 0.035 * s, -0.075 * s, 0.03 * s, Math.PI, 0, 0));
+    // (A digger's claws: the mole's long and pale, the badger's shorter and horn-coloured.)
+    if (L.id === 'mole') for (const f of [-1, 0, 1]) H.add(CONE(pr * 0.19, pr * 0.74, 6), '#f3e7d6', trs(f * pr * 0.44, -pr * 0.94, pr * 0.36, Math.PI, 0, 0));
+    if (L.id === 'badger') for (const f of [-1, 0, 1]) H.add(CONE(pr * 0.15, pr * 0.5, 6), '#d9cfbb', trs(f * pr * 0.46, -pr * 0.98, pr * 0.3, Math.PI, 0, 0));
     weaponOn(rig.on('wpn' + n), L, T, sg, 0, s, 1);
   }
   if (L.weapon === 'crossbow') {
@@ -507,7 +901,7 @@ export function weaponTips(speciesId, s) {
   const at = (t) => (t ? t.map((p) => V(...p)) : null);
   const T = {
     swordShield: [[[0, 0, 0.81], [0, 0, 0.22]], null], maul: [[[0, 0, 0.82 * s], [0, 0, 0.55 * s]], null],
-    knives: [[[0, 0, 0.34], [0, 0, 0.1]], [[0, 0, 0.34], [0, 0, 0.1]]], pick: [[[0, -0.15 * s, 0.56 * s], [0, 0, 0.36 * s]], null],
+    knives: [[[0, 0, 0.4], [0, 0, 0.1]], [[0, 0, 0.4], [0, 0, 0.1]]], pick: [[[0, -0.15 * s, 0.56 * s], [0, 0, 0.36 * s]], null],
   }[LOOKS[speciesId].weapon] || [null, null];
   return { R: at(T[0]), L: at(T[1]) };
 }
@@ -522,7 +916,7 @@ export function weaponTips(speciesId, s) {
 export function buildArm(speciesId, teamId, sg, { lenScale = 1, weaponScale = 1, girth = 1, wrist = false, fingers = false } = {}) {
   const L = { id: speciesId, ...LOOKS[speciesId] };
   const T = TEAMS[teamId];
-  const s = L.scale, ws = weaponScale;
+  const s = L.fp, ws = weaponScale;
   const armLen = 0.27 * s * lenScale;
   const handY = -armLen - 0.02 * s;
   const handCol = L.id === 'mole' ? L.inner : L.dark;
@@ -552,7 +946,7 @@ export function buildArm(speciesId, teamId, sg, { lenScale = 1, weaponScale = 1,
   const nt = DETAIL ? 9 : 6;
   for (let i = 0; i < nt; i++) { const a = (i / nt) * Math.PI * 2 + 0.3, r = rad(0.1) * 0.86; k.add(TUFT(), i % 2 ? L.fur : lighten(L.fur, 0.1), toward(Math.cos(a) * r, at(b0 - 0.01), Math.sin(a) * r, Math.cos(a) * 0.32, -1, Math.sin(a) * 0.32, 0.02 * s * gr, 0.052 * s, 0.012 * s, -a + Math.PI / 2)); }
   // Sleeve.
-  k.add(LATHE([[0.001, at(0.6)], [0.086, at(0.6)], [0.088, at(0.72)], [0.084, at(1)], [0.001, at(1.04)]].map(([r, y]) => [r * s * gr, y]), R), T.dark, null);
+  k.add(LATHE([[0.001, at(0.6)], [0.086, at(0.6)], [0.088, at(0.72)], [0.084, at(1)], [0.001, at(1.04)]].map(([r, y]) => [r * s * gr, y]), R), mixHex(T.main, T.dark, 0.3), null);
   k.add(TOR(0.085 * s * gr, 0.015 * s * gr, Math.PI * 2, R), T.trim, trs(0, at(0.605), 0, Math.PI / 2, 0, 0));
 
   // The paw. On a wrist it turns with the weapon it holds; digits round the grip (the weapon's line), thumb over them.
@@ -736,42 +1130,6 @@ export function updateBow(bow, flex, nock, showArrow, buzz = 0, carried = null) 
   }
 }
 
-// Where markings go on the head, on a unit sphere: +z forward, +y up, x across.
-function headPattern(L) {
-  return (x, y, z) => {
-    const az = Math.atan2(x, z), el = Math.asin(Math.max(-1, Math.min(1, y)));
-    const a = Math.abs(az);
-    switch (L.id) {
-      case 'badger':
-        if (a > 1.62 + el * 0.25) return L.fur;                        // back of the head
-        if (a > 0.2 + Math.max(0, el) * 0.12 && a < 0.82 - el * 0.16 && el > -0.34 + (a - 0.5) * 0.5) return L.dark; // the two stripes through the eyes
-        return L.light;
-      case 'fox':
-        // White cheeks and chin, cut up in a point at the sides, the bridge of the nose left red.
-        if (el < -0.2 + 0.36 * Math.exp(-(((a - 0.95) / 0.3) ** 2)) && a < 1.4) return L.light;
-        return L.fur;
-      case 'wolf':
-        if (el < -0.2 + 0.34 * Math.exp(-(((a - 0.85) / 0.3) ** 2)) && a < 1.3) return L.light; // pale cheeks
-        if (((a - 0.4) / 0.15) ** 2 + ((el - 0.3) / 0.1) ** 2 < 1) return L.light; // brow spots
-        if (el > 0.62 - 0.3 * Math.exp(-((a / 0.22) ** 2)) || a > 1.75 + el * 0.3) return L.dark; // crown, with a peak between the brows, and nape
-        return L.fur;
-      case 'hare':
-        if (el < -0.22 + 0.2 * Math.exp(-(((a - 0.8) / 0.35) ** 2)) && a < 1.15) return L.light;
-        if (((a - 0.4) / 0.2) ** 2 + ((el - 0.06) / 0.2) ** 2 < 1) return lighten(L.fur, 0.4); // pale eye rings
-        if (el > 0.75 || a > 1.9) return darken(L.fur, 0.12);
-        return L.fur;
-      case 'mole':
-        if (((a) / 0.95) ** 2 + ((el + 0.25) / 0.6) ** 2 < 1) return lighten(L.fur, 0.18); // lighter face so the features read
-        return L.fur;
-      case 'beaver':
-        if (el < -0.16 + 0.22 * Math.exp(-(((a - 0.7) / 0.35) ** 2)) && a < 1.2) return L.light; // pale cheeks and chin
-        if (el > 0.7 || a > 1.85) return darken(L.fur, 0.14); // darker crown and nape
-        return L.fur;
-    }
-    return L.fur;
-  };
-}
-
 // ---------------- poses and motion ----------------
 // A pose is the direction from shoulder to paw, plus the direction the weapon points, in creature
 // space (+z forward, +y up, +x the creature's left).
@@ -789,7 +1147,7 @@ export const POSES = {
     r: { rest: P([0.34, -0.7, 0.75], [0, 1, 0]), pull0: P([0.85, -0.2, 0.45], [0, 1, 0]), pull1: P([0.92, 0.36, 0.12], [0, 1, 0]) },
     l: { rest: P([0.1, -0.62, 0.85], [0.1, 1, 0.1]), aim: P([1, 0.06, 0.04], [0, 1, 0.12]) },
   },
-  mole: { r: { rest: P([-0.15, -0.8, 0.55], [0.15, 0.95, 0.2]), block: P([-0.1, -0.35, 0.93], [1, 0.3, 0]) }, l: { rest: P([0.2, -0.9, 0.3], [0, 1, 0]), block: P([0.2, -0.4, 0.9], [0, 1, 0]) } },
+  mole: { r: { rest: P([-0.3, -0.8, 0.45], [0.26, 0.88, 0.38]), block: P([-0.1, -0.35, 0.93], [1, 0.3, 0]) }, l: { rest: P([0.2, -0.9, 0.3], [0, 1, 0]), block: P([0.2, -0.4, 0.9], [0, 1, 0]) } },
   // The crossbow held level at the chest, pointing where the beaver looks (the third vector keeps the stock on top of
   // the fist); the left paw is placed under the fore-end in front of the right (see HAFT). Guarding, it's held across
   // the face like a bar. Loading, its nose dips while the left paw goes over the shoulder for the next bundle.
@@ -1011,8 +1369,9 @@ export function crossbowParts(s = 1, ws = 1) {
   // The bow across the front: thick in the middle, tapering to the tips, bound on with cord; a stirrup below the nose.
   const tip = 0.3, bowZ = 0.4;
   const bow = taperTube([V(-tip, 0.07, bowZ - 0.07), V(-tip * 0.5, 0.068, bowZ - 0.012), V(0, 0.066, bowZ), V(tip * 0.5, 0.068, bowZ - 0.012), V(tip, 0.07, bowZ - 0.07)].map((v) => v.multiplyScalar(k)),
-    (t) => (0.009 + 0.017 * (1 - Math.abs(2 * t - 1) ** 1.5)) * k, (t) => (Math.abs(2 * t - 1) < 0.12 ? MAT.rope : '#8f5a30'), 18, 7);
+    (t) => (0.019 + 0.01 * (1 - Math.abs(2 * t - 1) ** 2)) * k, (t) => (Math.abs(2 * t - 1) < 0.14 || Math.abs(2 * t - 1) > 0.88 ? MAT.brass : '#a8672e'), 22, 8);
   body.push([bow, null, null, false]);
+  for (const x of [-tip, tip]) add(SPH(8, 6), MAT.brass, M(x, 0.07, bowZ - 0.07, 0, 0, 0, 0.027));
   add(TOR(0.045, 0.009, Math.PI * 1.2, 10), MAT.steelDark, M(0, 0.03, bowZ + 0.05, 0, 0, Math.PI * 0.9));
   // String: drawn back to the latch (loaded), or straight across between the tips (let go).
   const cord = (a, b) => { const d = b.clone().sub(a), l = d.length(); const g = CYL(0.0045 * k, 0.0045 * k, l, 4); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.normalize())); g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); return g; };
@@ -1048,7 +1407,7 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
       } else {
         // The shield's face runs across the forearm, so its axis follows the arm (local Y). Planked behind, with two
         // battens and a strap; painted in front, with an iron rim, studs and a boss.
-        const R = 0.29 * s;
+        const R = 0.325 * s;
         for (let i = -3; i <= 3; i++) {
           const x = i * R * 0.286, hw = R * 0.139, hl = Math.sqrt(Math.max(0, (R * 0.985) ** 2 - (Math.abs(x) + hw * 0.4) ** 2));
           if (hl > 0.03) k.add(BOX(hw * 2, 0.026, hl * 2), i % 2 ? MAT.wood : darken(MAT.wood, 0.1), hand(x, -0.014, 0.02), true);
@@ -1057,7 +1416,7 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         for (const z of [-0.52, 0.52]) k.add(BOX(R * 1.5, 0.02, 0.045 * s), MAT.woodDark, hand(0, 0.006, 0.02 + z * R), true);
         k.add(BOX(0.052 * s, 0.034, R * 1.04), MAT.leather, hand(0.055 * s, 0.012, 0.02), true);
         for (const z of [-0.5, 0.5]) k.add(SPH(6, 5), MAT.brass, hand(0.055 * s, 0.03, 0.02 + z * R, 0, 0, 0, 0.014 * s), true);
-        k.add(TOR(R * 1.0, 0.019 * s, Math.PI * 2, 34), '#8a8f94', hand(0, -0.026, 0.02, Math.PI / 2, 0, 0));
+        k.add(TOR(R * 1.0, 0.022 * s, Math.PI * 2, 34), MAT.brass, hand(0, -0.03, 0.02, Math.PI / 2, 0, 0));
         k.add(CYL(R * 0.95, R * 0.97, 0.026, 30), T.main, hand(0, -0.044, 0.02));
         k.add(CYL(R * 0.95, R * 0.95, 0.01, 24, false, 0.25 * Math.PI, 0.5 * Math.PI), T.dark, hand(0, -0.054, 0.02), true);
         k.add(CYL(R * 0.95, R * 0.95, 0.01, 24, false, 1.25 * Math.PI, 0.5 * Math.PI), T.dark, hand(0, -0.054, 0.02), true);
@@ -1076,15 +1435,16 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         for (const z of [0.18 - butt, -0.1, 0.06]) k.add(CYL(0.031, 0.031, 0.08 * s, 12), MAT.leather, hand(0, 0, z * s, Math.PI / 2, 0, 0));
         // Oak head, bevelled, running along local Y (the way the blow travels; see rollOf), both faces capped and banded
         // in iron on the same eight sides.
-        const hz = 0.68 * s, hw = 0.17 * s;
-        k.add(CYL(0.125 * s, 0.125 * s, hw * 1.8, 8), MAT.woodDark, hand(0, 0, hz, 0, Math.PI / 8, 0));
+        const hz = 0.68 * s, m = 0.88 * s, hw = 0.19 * m;
+        k.add(CYL(0.14 * m, 0.14 * m, hw * 1.8, 8), mixHex(MAT.woodDark, MAT.wood, 0.35), hand(0, 0, hz, 0, Math.PI / 8, 0));
         for (const y of [-1, 1]) {
-          k.add(CYL(0.138 * s, 0.138 * s, 0.05 * s, 8), MAT.steelDark, hand(0, y * hw * 0.86, hz, 0, Math.PI / 8, 0));
-          k.add(CYL(0.122 * s, 0.132 * s, 0.026 * s, 8), '#879299', hand(0, y * (hw + 0.016 * s), hz, y > 0 ? 0 : Math.PI, Math.PI / 8, 0));
-          for (let i = 0; i < 8; i += 2) { const a = (i / 8) * Math.PI * 2; k.add(SPH(6, 5), '#9aa4aa', hand(Math.sin(a) * 0.128 * s, y * hw * 0.86, hz + Math.cos(a) * 0.128 * s, 0, 0, 0, 0.015 * s), true); }
+          k.add(CYL(0.158 * m, 0.158 * m, 0.07 * m, 8), '#7d868c', hand(0, y * hw * 0.84, hz, 0, Math.PI / 8, 0));
+          k.add(CYL(0.108 * m, 0.152 * m, 0.046 * m, 8), '#9aa3a8', hand(0, y * (hw * 0.84 + 0.057 * m), hz, y > 0 ? 0 : Math.PI, Math.PI / 8, 0));
+          for (let i = 0; i < 8; i += 2) { const a = (i / 8) * Math.PI * 2; k.add(SPH(6, 5), '#9aa4aa', hand(Math.sin(a) * 0.148 * m, y * hw * 0.84, hz + Math.cos(a) * 0.148 * m, 0, 0, 0, 0.015 * m), true); }
         }
-        k.add(BOX(0.06 * s, 0.07 * s, 0.1 * s), MAT.wood, hand(0, 0, hz + 0.12 * s));
-        for (const z of [-0.17, -0.145]) k.add(TOR(0.03, 0.007, Math.PI * 2, 12), MAT.rope, hand(0, 0, hz + z * s, 0.2, 0, 0), true);
+        k.add(BOX(0.085 * m, 0.085 * m, 0.03 * m), MAT.brass, hand(0, 0, hz + 0.135 * m, 0, 0, Math.PI / 4));
+        for (const x of [-1, 1]) k.add(BOX(0.018 * m, 0.085 * m, 0.085 * m), MAT.brass, hand(x * 0.13 * m, 0, hz, Math.PI / 4, 0, 0));
+        for (const z of [-0.17, -0.145]) k.add(TOR(0.03, 0.007, Math.PI * 2, 12), MAT.rope, hand(0, 0, hz + z * m, 0.2, 0, 0), true);
       }
       break;
     case 'knives':
@@ -1093,7 +1453,7 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
       k.add(BOX(0.022, 0.1, 0.02), MAT.brass, hand(0, 0, 0.06));
       for (const sy of [-1, 1]) k.add(SPH(8, 6), MAT.brass, hand(0, sy * 0.052, 0.062, 0, 0, 0, 0.0145));
       k.add(SPH(8, 6), MAT.brass, hand(0, 0, -0.06, 0, 0, 0, 0.021));
-      k.addPainted(bladeGeometry(0.27, 0.044, 0.012).applyMatrix4(hand(0, 0, 0.07, 0, 0, Math.PI / 2)));
+      k.addPainted(bladeGeometry(0.33, 0.052, 0.013).applyMatrix4(hand(0, 0, 0.07, 0, 0, Math.PI / 2)));
       break;
     case 'bow':
       break; // built separately by buildBow so the string and limbs can move
@@ -1109,8 +1469,8 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         const hz = 0.56 * s;
         const bar = taperTube([V(0, -0.27 * s, -0.085 * s), V(0, -0.14 * s, -0.012 * s), V(0, 0, 0.012 * s), V(0, 0.14 * s, -0.012 * s), V(0, 0.27 * s, -0.085 * s)], (t) => (0.004 + 0.036 * (1 - Math.abs(2 * t - 1) ** 1.6)) * s, (t) => (Math.abs(2 * t - 1) > 0.62 ? '#93a0a8' : MAT.steelDark), 16, 8);
         k.addPainted(bar.applyMatrix4(hand(0, 0, hz)));
-        k.add(BOX(0.07 * s, 0.085 * s, 0.085 * s), '#586269', hand(0, 0, hz));
-        for (const y of [-0.028, 0.028]) k.add(SPH(6, 5), '#9aa4aa', hand(0.036 * s, y * s, hz, 0, 0, 0, 0.011 * s), true);
+        k.add(BOX(0.084 * s, 0.1 * s, 0.098 * s), '#6a747b', hand(0, 0, hz));
+        for (const x of [-0.043, 0.043]) k.add(SPH(8, 6), MAT.brass, hand(x * s, 0, hz, 0, 0, 0, 0.017 * s), true);
       }
       break;
   }
