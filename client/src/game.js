@@ -267,6 +267,7 @@ export class ClientGame {
     const x = mine ? this.pred.x : av.group.position.x, z = mine ? this.pred.z : av.group.position.z, yaw = mine ? this.yaw : av.lastYaw || 0;
     const px = x - Math.sin(yaw) * 1.3, pz = z - Math.cos(yaw) * 1.3, py = mine ? this.pred.y : av.group.position.y;
     for (let i = 0; i < 6; i++) this.r.fx.dust(px + (Math.random() - 0.5) * 0.9, py, pz + (Math.random() - 0.5) * 0.9, 0.4);
+    this.r.ripple(px, pz, 0.85, 10, 0.6); this.r.life.blast(px, pz, 2.6, 0.6); // (the grass round it flattens, and springs back)
     play('thump', mine ? null : [px, py, pz], mine ? 0.8 : 0.9);
     const d = this.r.camera.position.distanceTo({ x: px, y: py, z: pz });
     if (d < 8) this.r.fx.shake(mine ? 0.35 : 0.3 * (1 - d / 8));
@@ -386,7 +387,7 @@ export class ClientGame {
     const fx = this.r.fx;
     const me = this.me;
     switch (e[0]) {
-      case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
+      case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); if (pos) this.r.life.swing(pos[0], pos[2], this.r.avatars.get(e[1])?.lastYaw ?? 0); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
       case 'fire': if (e[1] !== me) play('twang', this.posOf(e[1])); break;
       case 'shot': { // a beaver's crossbow (my own was drawn as I pulled the trigger)
         if (e[1] === me) break;
@@ -489,6 +490,7 @@ export class ClientGame {
         if (mine && this.pred) { const av = this.r.avatar(me, this.pred.species, this.myTeam(), this.nameOf(me), true); av.group.position.set(x, y, z); av.lastYaw = this.yaw; this.tp = 0; this.kickBy(0.12, (Math.random() - 0.5) * 0.3, 6); fx.shake(0.6); this.input.rumble(1, 0.7, 300); }
         this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
         for (let i = 0; i < 4; i++) fx.dust(x + (Math.random() - 0.5) * 0.9, y, z + (Math.random() - 0.5) * 0.9, 0.35);
+        this.r.life.blast(x, z, 1.2, 0.4);
         fx.word('oof', x, y + 1.4, z, 0.8);
         play('knockout', [x, y, z], 0.8); setTimeout(() => { if (this.active) play('thump', [x, y, z], 0.7); }, 330);
         voice(this.speciesOf(victim), 'die', mine ? null : [x, y, z], victim);
@@ -608,7 +610,7 @@ export class ClientGame {
         // A call as the skill goes off: the battle cry, but a fox throws its smoke bomb with an effort's grunt.
         if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' || ab === 'barricade' ? 'attack' : 'cry', id === me ? null : pos, id);
         this.r.abilityAvatar(id, ab);
-        if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
+        if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); this.r.ripple(pos[0], pos[2], 0.5, 8, 1.1); }
         if (ab === 'dash' && id !== me) play('dash', pos);
         if (ab === 'charge' && id !== me) play('charge', pos);
         if (ab === 'keg') play('fuse', pos);
@@ -618,6 +620,7 @@ export class ClientGame {
       case 'boom': {
         const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100;
         fx.explosion(x, y, z); play('boom', [x, y, z], 1.4);
+        this.r.ripple(x, z, 1.3, 15, 1.1); this.r.life.blast(x, z, 7, 1);
         const near = this.world.map.trees.map((t) => [t, Math.hypot(t.x - x, t.z - z)]).filter(([, d]) => d < 24).sort((a, b) => a[1] - b[1]).slice(0, 3);
         near.forEach(([t], i) => { fx.birds(t.x, t.y + 3.5 * t.s, t.z, x, z, 3 + Math.floor(Math.random() * 3)); if (i === 0) play('flutter', [t.x, t.y + 4, t.z], 0.9); });
         const p = this.pred || this.deathAt;
@@ -939,6 +942,7 @@ export class ClientGame {
       const sp = this.pred.species;
       if (ev.strike) {
         this.swingSound(sp, ev.strike, null, 0.7);
+        if (this.pred.onGround) this.r.life.swing(this.pred.x, this.pred.z, this.yaw);
         if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
         // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
         // The view goes with the blow a little.

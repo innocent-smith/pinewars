@@ -104,6 +104,14 @@ One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (an
 - `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners, weirs, and the wildlife:
   ducks, frogs, fish, bats, the heron); `client/src/minimap.js` the Conquest map in the corner
 - Conquest's opening fly-over (`introCam`) and end-of-battle view over the valley (`endCam`) are in `client/src/game.js`
+- The grass, both maps: `client/src/art/world.js` paints blades onto the ground (`turfTexture`), keeps a ring of turf
+  tufts round the camera (`turfRing`, High only, kept off roads, water, floors and tree shade by `turfMask`, and thinned
+  by `Renderer.thinTurf` on a machine that can't keep up) and plants the tall clumps and flowers (`grassField`).
+  `client/src/render/meadow.js` is what lives in it and what a battle does to it: dandelion clocks, bushes that shake,
+  birds feeding on the ground, falling leaves, clippings off a blade's swing; `Renderer.ripple` flattens a ring of
+  grass round a blast
+- What the world costs to draw, to compare two builds: `tools/scratch/world-bench.js` (it runs in the page; how is in
+  its first lines)
 - Brackenford pictures from a local server: `node tools/scratch/cq-view.mjs <tag> [quality] [spots] [time of day]`
   (spots named in the file; `e-*` ones are at eye height), plus `cq-live.mjs` (take a banner, get knocked out, come
   back), `cq-end.mjs` (a battle's end and results), `cq-intro.mjs`, `cq-bats.mjs`, `cq-ducks.mjs` (`WHAT=frogs|fish`),

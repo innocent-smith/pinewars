@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, tickToon, initToon, shared, outlineMaterial } from '../art/toon.js';
-import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush } from '../art/world.js';
+import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush, grassRipple, turfMask, turfRing, turfAt } from '../art/world.js';
 import { setCreatureDetail } from '../art/creature3d.js';
 import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, strideOff } from '../art/motion.js';
 import { Pen } from '../art/paint2d.js';
@@ -14,6 +14,7 @@ import { CampRibbons } from './ribbon.js';
 import { Effects } from './effects.js';
 import { Viewmodel } from './viewmodel.js';
 import { Butterflies } from './butterflies.js';
+import { Meadow } from './meadow.js';
 import { SwingTrail } from './trail.js';
 import { swingPhase } from '../art/creature3d.js';
 import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
@@ -168,8 +169,9 @@ export class Renderer {
         else if (d < 0.05) c.lerp(stones, 0.55 + Math.sin(x * 3.1 + z * 2.3) * 0.15);
         else if (d < 0.45) c.lerp(mud, (1 - (d - 0.05) / 0.4) * 0.75);
       } : null;
-      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near, wetBank);
+      const t = buildTerrain(220, quality === 'high' ? 200 : 100, road, near, wetBank, quality === 'high');
       t.receiveShadow = true; scene.add(t);
+      this.ground = t.userData.ground; this.groundTurf = t.material.userData.turf;
     }
     this.road = road;
     // What a footfall sounds like here: boards, wet ground, the bare earth of the road, the yard and steep banks, or grass.
@@ -297,7 +299,29 @@ export class Renderer {
       for (const id of world.boxesIn(x - 0.5, z - 0.5, x + 0.5, z + 0.5)) return true;
       return false;
     };
-    grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks });
+    // Turf round the viewer (High only): thick underfoot, gone by a couple of dozen strides off.
+    for (const t of this.turfTex || []) t.dispose();
+    this.turf = null; this.turfTex = [this.ground.tex, this.groundTurf];
+    if (quality === 'high') {
+      const boxes = [];
+      for (const p of world.pieces) { const g = groundHeight(p.x, p.z); if (world.alive[p.id] && p.y < g + 0.6 && p.y + p.sy > g - 0.3) boxes.push([p.x, p.z, p.sx, p.sz]); }
+      const mask = turfMask(this.ground, {
+        water: map.water ? map.water.level : null, boxes,
+        clear: [...map.trees.map((t) => [t.x, t.z, 0.9 * t.s, 2.3 * t.s]), ...map.rocks.map((q) => [q.x, q.z, 1.05 * q.s, 1.5 * q.s]), ...bushes.map(([x, z]) => [x, z, 0.3, 0.9])],
+      });
+      this.turfTex.push(mask.tex);
+      this.turf = turfRing(this.ground, mask);
+      this.turf.count = this.turf.geometry.instanceCount;
+      this.thinTurf();
+      this.turfIn = mask.at;
+      scene.add(this.turf);
+    }
+    const grown = grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks, turf: !!this.turf });
+    // What lives in the meadow, and what the battle does to it (clocks blown, bushes shaken, birds put up).
+    this.life = new Meadow(this, scene, {
+      bushes: { mesh: bm.mesh, spots: this.bushSpots }, clocks: grown.clocks || null, blooms: grown.blooms || [], fine: quality === 'high',
+      leafy: map.trees.filter((t, i) => kindOf[i] >= 2).map((t) => ({ x: t.x, y: groundHeight(t.x, t.z), z: t.z, s: t.s })), hues: summer ? [2, 2, 3] : [0, 1, 3],
+    });
 
     this.pieces = new PieceRenderer(scene, world, quality === 'high');
     // A falling piece hitting the ground kicks up dust and thumps.
@@ -489,7 +513,18 @@ export class Renderer {
     sun.target.position.copy(p); sun.position.copy(p).addScaledVector(d, 95);
     sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
   }
-  dropShadows() { this.shadows = false; this.light.sun.castShadow = false; this.renderer.shadowMap.enabled = false; this.applyTimeOfDay(); }
+  dropShadows() { this.shadows = false; this.light.sun.castShadow = false; this.renderer.shadowMap.enabled = false; this.thinTurf(); this.applyTimeOfDay(); }
+  // A machine that can't keep up gets less turf as well: about half once it has given up its shadows, and less again
+  // with each step down in sharpness. (The tufts are in shuffled order, so drawing fewer thins it evenly.)
+  thinTurf() { if (this.turf) this.turf.geometry.instanceCount = Math.round(this.turf.count * (this.shadows === false ? 0.55 : 1) * 0.72 ** (this.sharpAt || 0)); }
+
+  // A ring spreading through the grass from (x, z): a blast, a slam, a howl. Two at once at most; a new one takes the fainter's place.
+  ripple(x, z, power = 1, speed = 13, life = 0.9) {
+    const l = this.ripples || (this.ripples = [{ k: 0 }, { k: 0 }]), q = l[0].k <= l[1].k ? l[0] : l[1], c = this.camera.position;
+    // (Two at once is all the grass is asked to show: a new one takes the fainter's place, unless it's fainter still or too far off to see.)
+    if (power <= q.k || Math.abs(x - c.x) > 55 || Math.abs(z - c.z) > 55) return;
+    Object.assign(q, { x, z, power, speed, life, t: 0, k: power });
+  }
 
   // Time of day: 0 is a bright afternoon, 1 is dusk. The second round of a match is fought at dusk.
   setTimeOfDay(k, instant = false) { this.todTarget = k; if (instant) { this.tod = k; this.applyTimeOfDay(); } }
@@ -592,6 +627,7 @@ export class Renderer {
       if (this.fx.footprint) this.fx.footprint(x, W.level + 0.005, z, yaw, side, 0.32, 0.25, 1.2);
       return;
     }
+    this.life.step(x, z, this.turfIn ? this.turfIn(x, z) : 0);
     const k = Math.min(1, this.road(x, z));
     const str = this.weather === 'drizzle' ? 0.3 + 0.35 * k : k > 0.25 ? 0.15 + 0.25 * k : 0;
     if (str <= 0) return;
@@ -718,7 +754,7 @@ export class Renderer {
       const st = STEP_FEEL[a.sp] || STEP_FEEL.wolf;
       if (!s.charging) play(this.stepSound(s.x, s.y, s.z), [s.x, s.y, s.z], 0.45 * st[0], st[1] * (0.95 + Math.random() * 0.1)); // (a charge's sound has its own feet)
       this.stepPrint(s.x, s.y, s.z, s.yaw, Math.floor(before / TAU) !== Math.floor(a.phase / TAU) ? 1 : -1, a.sp);
-      if (going > 4.2 && this.weather !== 'drizzle') this.fx.dust(s.x - a.vx * 0.05, s.y, s.z - a.vz * 0.05, a.sp === 'badger' ? 0.3 : 0.2);
+      if (going > 4.2 && this.weather !== 'drizzle' && !(this.turfIn && this.turfIn(s.x, s.z) > 0.5)) this.fx.dust(s.x - a.vx * 0.05, s.y, s.z - a.vz * 0.05, a.sp === 'badger' ? 0.3 : 0.2); // (off turf, it's blades that fly: see stepPrint)
       if (!s.charging && (a.sp === 'wolf' || a.sp === 'badger') && Math.random() < 0.6) play('jingle', [s.x, s.y + 1, s.z], 0.35, 0.92 + Math.random() * 0.16);
     }
     if (s.blocking && !a.wasBlocking && this.camera.position.distanceTo(a.group.position) < 12) play('guardUp', [s.x, s.y + 1, s.z], 0.8, a.sp === 'hare' ? 1.5 : a.sp === 'badger' ? 0.8 : 1);
@@ -1053,6 +1089,15 @@ export class Renderer {
         this._creakAt = this.t + 5 + Math.random() * 7;
       }
     }
+    // The turf goes where the viewer goes (a little ahead, where they're looking), and rings spread through it.
+    {
+      const c = this.camera.position, f = this.camera.getWorldDirection(this._tf || (this._tf = new THREE.Vector3())), l = Math.hypot(f.x, f.z) || 1;
+      turfAt.value.set(c.x + (f.x / l) * 4.2, c.z + (f.z / l) * 4.2);
+      (this.ripples || []).forEach((q, i) => {
+        if (q.k > 0) { q.t += dt; q.k = q.t >= q.life ? 0 : q.power * (1 - q.t / q.life) ** 1.5; }
+        grassRipple.value[i].set(q.x || 0, q.z || 0, (q.t || 0) * (q.speed || 0), q.k);
+      });
+    }
     // Creatures push the grass aside as they walk through it (the nearest eight to the camera).
     {
       const c = this.camera.position, arr = grassPush.value, cand = this._pushC || (this._pushC = []);
@@ -1067,6 +1112,8 @@ export class Renderer {
       }
       cand.sort((u, v) => u[2] - v[2]);
       for (let i = 0; i < 8; i++) { const q = cand[i]; if (q) arr[i].set(q[0], q[1], q[3], 1); else arr[i].w = 0; }
+      const fair = (this.weather || 'fair') === 'fair';
+      this.life.update(Math.min(dt, 0.05), this.t, this.camera, cand, { gust: shared.gust.value, fair, day: this.tod < 0.5, tint: this.fx.tint });
     }
     if (this.rain && this.rain.visible) {
       // Under a roof the rain goes dull and stops falling right around you.
@@ -1118,7 +1165,7 @@ export class Renderer {
     if (this.lamps) this.lightLamps(dt);
     this.sky.update(this.t);
     // (By the river, whose battles all run late in the day, they're out through the golden afternoon too.)
-    if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < (this.cq ? 0.55 : 0.35));
+    if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < (this.cq ? 0.55 : 0.35), this._pushC);
     // Motes drift and wrap around the camera so there are always some nearby.
     {
       const p = this.motes.geometry.getAttribute('position'), c = this.camera.position;
@@ -1193,7 +1240,7 @@ export class Renderer {
     else if (this.sharpAt < this.sharps.length - 1) {
       const q = dt < 0.5 ? dt : 0.016;
       this.dragFor = this.avatars.size > 2 && q > 1 / 44 ? (this.dragFor || 0) + q : Math.max(0, (this.dragFor || 0) - q * 2);
-      if (this.dragFor > 4 && !this.keepShadows) { this.dragFor = 0; this.sharpAt++; this.renderer.setPixelRatio(this.sharps[this.sharpAt]); try { sessionStorage.setItem('pw.sharp.' + this.quality, this.sharpAt); } catch {} }
+      if (this.dragFor > 4 && !this.keepShadows) { this.dragFor = 0; this.sharpAt++; this.thinTurf(); this.renderer.setPixelRatio(this.sharps[this.sharpAt]); try { sessionStorage.setItem('pw.sharp.' + this.quality, this.sharpAt); } catch {} }
     }
     r.clear();
     r.render(this.scene, this.camera);

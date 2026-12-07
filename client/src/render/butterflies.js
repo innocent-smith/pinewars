@@ -19,7 +19,8 @@ export class Butterflies {
     this.o = new THREE.Object3D(); this.o.rotation.order = 'YXZ'; this.w = new THREE.Object3D(); this.o.add(this.w);
   }
 
-  update(dt, t, cam, on) {
+  // near: [x, z, …] for everyone on the ground close by; a butterfly makes off from anyone who comes within reach.
+  update(dt, t, cam, on, near = []) {
     this.mesh.visible = on;
     if (!on) return;
     const { o, w } = this, floor = this.floor || groundHeight, fort = this.fort !== false;
@@ -32,13 +33,18 @@ export class Butterflies {
         b.x = b.hx = x; b.z = b.hz = z; b.y = floor(x, z) + 0.6; b.next = b.t + 2;
       }
       if (b.t > b.next) { const a = Math.random() * 6.28, d = 0.6 + Math.random() * 2.6; b.hx += Math.cos(a) * d; b.hz += Math.sin(a) * d; b.next = b.t + 1 + Math.random() * 3; }
+      if (far < 26 && !(b.rush > b.t)) for (let k = 0; k < near.length && k < 10; k++) {
+        const ax = b.x - near[k][0], az = b.z - near[k][1], ad = Math.hypot(ax, az);
+        if (ad < 1.7) { const a = Math.atan2(az, ax) + (Math.random() - 0.5) * 1.2, d = 3 + Math.random() * 2.5; b.hx = b.x + Math.cos(a) * d; b.hz = b.z + Math.sin(a) * d; b.rush = b.t + 1.3; b.next = b.t + 2.5; break; }
+      }
+      const rush = b.rush > b.t ? 2.6 : 1;
       // Fluttering toward it, never straight.
       const dx = b.hx - b.x + Math.sin(b.t * 2.3 + b.ph) * 0.5, dz = b.hz - b.z + Math.cos(b.t * 1.9 + b.ph) * 0.5, want = Math.atan2(-dx, -dz);
       b.yaw += Math.atan2(Math.sin(want - b.yaw), Math.cos(want - b.yaw)) * Math.min(1, dt * 4);
-      b.x -= Math.sin(b.yaw) * b.sp * dt; b.z -= Math.cos(b.yaw) * b.sp * dt;
-      const wantY = floor(b.x, b.z) + 0.55 + Math.sin(b.t * 0.9 + b.ph) * 0.3 + Math.sin(b.t * 5.1 + b.ph) * 0.09;
+      b.x -= Math.sin(b.yaw) * b.sp * rush * dt; b.z -= Math.cos(b.yaw) * b.sp * rush * dt;
+      const wantY = floor(b.x, b.z) + 0.55 + (rush > 1 ? 0.7 : 0) + Math.sin(b.t * 0.9 + b.ph) * 0.3 + Math.sin(b.t * 5.1 + b.ph) * 0.09;
       b.y += (wantY - b.y) * Math.min(1, dt * 3);
-      const glide = Math.sin(b.t * 1.3 + b.ph * 2) > 0.75, flap = glide ? 0.5 : 0.15 + 0.95 * (0.5 + 0.5 * Math.sin(b.t * 24 + b.ph));
+      const glide = rush === 1 && Math.sin(b.t * 1.3 + b.ph * 2) > 0.75, flap = glide ? 0.5 : 0.15 + 0.95 * (0.5 + 0.5 * Math.sin(b.t * 24 + b.ph));
       o.position.set(b.x, b.y, b.z); o.rotation.set(0.25, b.yaw, Math.sin(b.t * 3 + b.ph) * 0.2);
       for (const sg of [1, -1]) { w.rotation.set(0, 0, sg * flap); w.scale.set(sg * 0.72, 0.72, 0.72); o.updateMatrixWorld(true); this.mesh.setMatrixAt(i * 2 + (sg > 0 ? 0 : 1), w.matrixWorld); }
     });

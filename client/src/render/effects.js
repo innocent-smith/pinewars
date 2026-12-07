@@ -435,7 +435,7 @@ export class Effects {
 
   // A burst of autumn leaves that flutter down.
   // Startled birds burst out of a tree and flap off away from (fromX, fromZ).
-  birds(x, y, z, fromX, fromZ, n = 4) {
+  birds(x, y, z, fromX, fromZ, n = 4, size = 1.05) {
     let ax = x - fromX, az = z - fromZ;
     const d = Math.hypot(ax, az) || 1; ax /= d; az /= d;
     for (let i = 0; i < n; i++) {
@@ -445,7 +445,7 @@ export class Effects {
       const sp = 5 + Math.random() * 3, j = (Math.random() - 0.5) * 1.3;
       b.vx = (ax * Math.cos(j) - az * Math.sin(j)) * sp; b.vz = (ax * Math.sin(j) + az * Math.cos(j)) * sp; b.vy = 3 + Math.random() * 2;
       b.ph = Math.random() * 6; b.rate = 10 + Math.random() * 5;
-      b.s.scale.set(1.05, 1.05, 1); b.s.visible = false;
+      b.s.scale.set(size, size, 1); b.s.visible = false;
     }
   }
 
@@ -505,6 +505,39 @@ export class Effects {
     l.wx = wx * sp; l.wz = wz * sp; l.vy = (Math.random() - 0.3) * 0.8;
     l.ph = Math.random() * 6; l.spin = (Math.random() - 0.5) * 9;
     l.s.visible = true; l.s.scale.setScalar(0.22 + Math.random() * 0.12);
+  }
+
+  // The next leaf of a given colour (each sprite keeps the colour it was made with), or none if it's busy with
+  // something that matters more: a capture's burst still in the air.
+  leafOf(hue) {
+    const n = this.leaves.length;
+    let i = this.lI; while (i % 4 !== hue) i = (i + 1) % n;
+    this.lI = (i + 1) % n;
+    const l = this.leaves[i];
+    return l.on && !l.wind && l.life - l.t > 1 ? null : l;
+  }
+
+  // A few leaves shaken out of a bush r across (hue: which of the leaf colours).
+  leafPuff(x, y, z, n = 3, hue = 2, r = 0.3) {
+    for (let i = 0; i < n; i++) {
+      const l = this.leafOf(hue);
+      if (!l) continue;
+      const a = Math.random() * Math.PI * 2, sp = 0.6 + Math.random() * 1.4;
+      l.wind = false; l.on = true; l.t = 0; l.life = 1.5 + Math.random();
+      l.x = x + Math.cos(a) * r; l.y = y + (Math.random() - 0.3) * r * 0.5; l.z = z + Math.sin(a) * r; l.vx = Math.cos(a) * sp; l.vz = Math.sin(a) * sp; l.vy = 1.4 + Math.random() * 1.8;
+      l.ph = Math.random() * 6; l.spin = (Math.random() - 0.5) * 6;
+      l.s.visible = true; l.s.scale.setScalar(0.14 + Math.random() * 0.08);
+    }
+  }
+
+  // One leaf let go by a tree, to come down as slowly as leaves do (pushed along a little if there's a gust).
+  leafFall(x, y, z, hue = 0, gust = 0) {
+    const l = this.leafOf(hue);
+    if (!l || l.on) return;
+    l.wind = false; l.on = true; l.t = 0; l.life = 7.5;
+    l.x = x; l.y = y; l.z = z; l.vx = 0.85 * gust * 3 + (Math.random() - 0.5) * 0.6; l.vz = 0.53 * gust * 3 + (Math.random() - 0.5) * 0.6; l.vy = -0.2;
+    l.ph = Math.random() * 6; l.spin = (Math.random() - 0.5) * 4;
+    l.s.visible = true; l.s.scale.setScalar(0.17 + Math.random() * 0.08);
   }
 
   leafBurst(x, y, z, n = 40) {
