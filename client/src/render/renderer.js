@@ -646,7 +646,7 @@ export class Renderer {
   // ---- avatars ----
   // How high the ground is under a foot (near enough: the earth, or the boards they're on).
   get underfoot() { return this._uf || (this._uf = (x, z) => groundHeight(x, z)); }
-  avatar(id, sp, team, name, isAlly) {
+  avatar(id, sp, team, name, isAlly, player = false) {
     let a = this.avatars.get(id);
     if (a && (a.sp !== sp || a.team !== team)) { this.dropAvatar(id); a = null; }
     if (!a) {
@@ -655,7 +655,7 @@ export class Renderer {
       const blob = blobShadow(this.shadows ? 0.42 : 0.6);
       group.add(c.root, blob);
       if (this.shadows) for (const me of c.meshes) { me.castShadow = me === c.meshes[0]; me.receiveShadow = me === c.meshes[0]; }
-      const tag = nameTag(name, team, isAlly);
+      const tag = nameTag(name, team, isAlly, player);
       tag.position.y = c.height + 0.45;
       group.add(tag);
       this.scene.add(group);
@@ -801,7 +801,7 @@ export class Renderer {
     // Something picked up is held over the head (and the name moves up out of its way).
     if ((s.carry | 0) !== (a.carryId | 0)) {
       if (a.carried) a.group.remove(a.carried);
-      a.carryId = s.carry | 0; a.carried = a.carryId ? this.pickups.mesh(a.carryId) : null;
+      a.carryId = s.carry | 0; a.carried = a.carryId ? this.pickups.item(a.carryId) : null;
       if (a.carried) { if (a.carryId === 3) a.carried.rotation.z = Math.PI / 2; a.group.add(a.carried); }
       a.tag.position.y = a.c.height + 0.45 + (a.carried ? 0.5 : 0);
     }
@@ -809,6 +809,24 @@ export class Renderer {
       a.carried.visible = s.alive && !down; a.carried.position.y = a.c.height + CARRY_UP[a.carryId] + Math.sin(this.t * 5 + a.id) * 0.02;
       // (A hive brings its bees along.)
       if (a.carryId === 4 && a.carried.visible && a.group.visible) { const w = a.carried.getWorldPosition(this._cw || (this._cw = new THREE.Vector3())); this.pickups.buzz(w.x, w.y, w.z); }
+    }
+    // A pumpkin that landed on them (wear()): pulled down over the eyes, wobbling, until it falls to bits.
+    if (a.hatUntil) {
+      if (this.t < a.hatUntil && s.alive && !down) {
+        const hb = a.c.parts.head, F = a.c.F, base = F.hy - F.neckY + F.hry * 0.42;
+        if (!a.hat || a.hat.gold !== !!a.hatGold) { if (a.hat && a.hat.parent) a.hat.parent.remove(a.hat); a.hat = this.pickups.item(a.hatGold ? 5 : 2); a.hat.gold = !!a.hatGold; }
+        if (a.hat.parent !== hb) { const k = (F.hrx / 0.25) * 1.08; a.hat.scale.set(k, k * 1.3, k); hb.add(a.hat); }
+        const e = Math.min(1, (this.t - a.hatAt) * 6), w = Math.max(0, 1 - (this.t - a.hatAt) * 0.9);
+        a.hat.position.set(0, base + (1 - e) * 0.35, F.hz * 0.6);
+        a.hat.rotation.set(Math.sin(this.t * 13 + a.id) * 0.1 * w, a.id * 1.3, Math.sin(this.t * 11 + a.id * 2) * 0.12 * w);
+      } else {
+        if (a.hat && a.hat.parent) {
+          const p = a.hat.getWorldPosition(this._cw || (this._cw = new THREE.Vector3()));
+          if (a.group.visible) { this.fx.splinters(p.x, p.y, p.z, a.hat.gold ? '#f6cf3a' : '#e8862e', 6, 3, 0.15); this.fx.splinters(p.x, p.y, p.z, a.hat.gold ? '#fff6c8' : '#f4c27a', 3, 2.2, 0.1); }
+          a.hat.parent.remove(a.hat);
+        }
+        a.hatUntil = 0;
+      }
     }
     // Cartoon stars circle a stunned head.
     if ((s.stunned || down) && s.alive) {
@@ -860,7 +878,7 @@ export class Renderer {
     const rest = camD < 3 ? 0 : ahead < -1.5 ? 4 : camD > 45 ? 2 : camD > 26 ? 1 : 0;
     if (a.due < 0 || (rest === 0)) { a.due = rest;
     animateCreature(a.c, {
-      shuffle, gust: shared.gust.value, cheer: this.cheer && s.alive ? (a.team === this.cheer.team ? 1 : -1) : 0, cheerT: this.cheer ? Math.max(0, this.t - this.cheer.at - (a.id % 5) * 0.13) : 0,
+      shuffle, gust: shared.gust.value, cheer: this.cheer && s.alive ? (a.team === this.cheer.team ? 1 : -1) : s.alive && this.t - (a.cheerAt ?? -9) < 1.3 ? 1 : 0, cheerT: this.cheer ? Math.max(0, this.t - this.cheer.at - (a.id % 5) * 0.13) : Math.max(0, this.t - (a.cheerAt ?? -9)),
       hurtPF: hPF, hurtPR: hPR, look: a.look, fidget: a.fidget, fidgetT: this.t - (a.fidgetAt ?? -9), fall: a.fall, bank: a.bank, abil: a.abil, abilT: this.t - (a.abilAt ?? -9),
       t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: s.swingN, combo: s.combo | 0, windup: sd.windup, recover: sd.recover,
       lungeC: s.lungeC && s.alive, lungeCT: this.t - a.lungeAt, lunging: s.lunging && s.alive, nocking: s.nocking && s.alive, nockU: w.nock ? Math.min(1, (this.t - a.nockAt) / w.nock) : 0, building: s.building && s.alive, buildT: this.t - a.buildAt,
@@ -957,6 +975,10 @@ export class Renderer {
     this.mark.scale.setScalar(Math.max(0.6, d * 0.075));
   }
 
+  // A fallen friend calls for help: their mark flares (see fallenMarks).
+  // A pumpkin lands on this creature's head and stays there for `secs`.
+  wear(id, secs, gold = false) { const a = this.avatars.get(id); if (a) { a.hatAt = this.t; a.hatUntil = this.t + secs; a.hatGold = gold; } }
+  callMark(id) { (this.calls || (this.calls = new Map())).set(id, this.t); }
   // Over each fallen friend: a paw print in a ring that runs down with their time (gold, filling, while they're being
   // helped up), seen through walls so you can find them. list: [{ id, x, y, z, left, help }].
   fallenMarks(list) {
@@ -987,9 +1009,11 @@ export class Renderer {
       }
       const d = this.camera.position.distanceTo(m.sp.position.set(f.x, f.y + 1.75 + Math.sin(this.t * 3 + f.id) * 0.06, f.z));
       const near = Math.max(0, Math.min(1, (d - 1.2) / 1.2)), far = Math.max(0, Math.min(1, (60 - d) / 12));
-      m.sp.material.opacity = near * far * (f.left < 0.35 && !(f.help > 0) ? 0.7 + 0.3 * Math.sin(this.t * 9) : 0.95);
+      // Just called for help: the mark swells and rings twice, and shows from further off.
+      const cu = (this.t - (this.calls?.get(f.id) ?? -9)) / 1.6, call = cu >= 0 && cu < 1 ? Math.abs(Math.sin(cu * Math.PI * 2)) * (1 - cu) : 0;
+      m.sp.material.opacity = Math.max(near * far * (f.left < 0.35 && !(f.help > 0) ? 0.7 + 0.3 * Math.sin(this.t * 9) : 0.95), call ? near : 0);
       m.sp.visible = m.sp.material.opacity > 0.02;
-      m.sp.scale.setScalar(Math.max(0.55, d * 0.06));
+      m.sp.scale.setScalar(Math.max(0.55, d * 0.06) * (1 + call * 0.7));
     }
     for (const [id, m] of M) if (!keep.has(id)) { this.scene.remove(m.sp); m.tex.dispose(); m.sp.material.dispose(); M.delete(id); }
   }
@@ -1310,7 +1334,7 @@ export function campFire(r, scene, x, z, worldMat) {
 }
 
 // How far over the top of a head each thing picked up is carried, so it rests there (by its number: shared/pickups.js).
-const CARRY_UP = [0, 0.15, 0.16, 0.11, 0.23];
+const CARRY_UP = [0, 0.15, 0.16, 0.11, 0.23, 0.16];
 
 // The ribbons round one camp (Siege) or both (Conquest, each in its own side's colours), driven as one.
 function ribbonSet(list, own) {
@@ -1324,13 +1348,20 @@ function ribbonSet(list, own) {
 export { ribbonSet };
 
 // Floating name over a creature: allies by name in team colour, foes unlabelled.
-function nameTag(name, team, isAlly) {
+// (player: one of us, not a bot: a gold star before the name, so friends can find each other in the crowd.)
+function nameTag(name, team, isAlly, player = false) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const x = c.getContext('2d');
   x.font = '800 30px "Alegreya Sans", system-ui, sans-serif';
   x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-  x.lineWidth = 7; x.strokeStyle = '#f6ecd4'; x.strokeText(name, 128, 32);
-  x.fillStyle = TEAMS[team].dark; x.fillText(name, 128, 32);
+  const star = player ? 15 : 0, mid = 128 + star;
+  x.lineWidth = 7; x.strokeStyle = '#f6ecd4'; x.strokeText(name, mid, 32);
+  x.fillStyle = TEAMS[team].dark; x.fillText(name, mid, 32);
+  if (player) {
+    const cx = Math.max(17, mid - x.measureText(name).width / 2 - 19), cy = 31;
+    x.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 6 : 13.5; x[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r, cy + Math.sin(a) * r); } x.closePath();
+    x.lineWidth = 6; x.strokeStyle = '#2a1d15'; x.stroke(); x.fillStyle = '#f2b93b'; x.fill();
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
   s.scale.set(1.2, 0.3, 1);

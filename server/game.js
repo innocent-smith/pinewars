@@ -2,13 +2,14 @@
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
 import { World, circleRect, rayCyl, barBox } from '../shared/physics.js';
-import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, PERFECT, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, PERFECT, CHEER, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
 import { KINDS, FORT_KEG } from '../shared/map.js';
 import { RAM, NOSE, along, ends, fromRam, rayRam } from '../shared/ram.js';
-import { ITEMS, ITEM_IDS, PICKUP, SWARM } from '../shared/pickups.js';
+import { ITEMS, ITEM_IDS, PICKUP, SWARM, HIVE, GOURD, GOLD } from '../shared/pickups.js';
+import { pickHonors } from '../shared/honors.js';
 
 export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
@@ -46,7 +47,12 @@ export class Game {
     this.projectiles = [];
     this.smokes = [];
     this.swarms = [];                           // bees out of a broken hive
+    this.hives = this.map.pickups.map((p, i) => (p.kind === 'hive' ? i : -1)).filter((i) => i >= 0);
+    this.gourds = this.map.pickups.map((p, i) => (p.kind === 'pumpkin' ? i : -1)).filter((i) => i >= 0);
+    this.targets = [...this.hives, ...this.gourds]; // what a shot can find lying there (hiveOn)
     this.pk = this.map.pickups.map(() => 0);    // seconds until each thing to pick up is back (0: it's there)
+    this.gold = new Set();                      // which pumpkins are golden ones just now (GOLD in shared/pickups.js)
+    this.growGold();
     this.events = [];
     this.round = 0;
     this.phase = 'prep';
@@ -94,7 +100,7 @@ export class Game {
       id, name, team, bot: bot ? new Bot(this, id) : null, want: species || 'wolf',
       st: null, hp: 0, alive: false, respawnT: 0.5, cmds: [], lastSeq: 0, wait: 0, idle: 0, lastCmd: null,
       hist: [], viewLag: 0, spawnAt: -1, // spawnAt: the banner to come back at in Conquest (-1 the camp)
-      stats: { k: 0, d: 0, wreck: 0, cap: 0, mend: 0, up: 0 }, chargeHit: new Set(), lastHitBy: null,
+      stats: { k: 0, d: 0, wreck: 0, cap: 0, mend: 0, up: 0, pb: 0, rip: 0, head: 0, far: 0, toss: 0, sting: 0, kick: 0, took: 0, best: 0, cheer: 0, nick: 0, five: 0, gold: 0 }, run: 0, chargeHit: new Set(), lastHitBy: null,
       downAt: -9, downT: 0, downHp: 0, revive: 0, helpAt: -9, helper: 0, // knocked down: time left, what it can still take, how far it's been helped up, and by whom
     };
     this.players.set(id, P);
@@ -406,7 +412,7 @@ export class Game {
       let keen = q.keen > 0 && cause !== 'kick';
       if (keen && !again && Q.bot && Math.random() >= PERFECT.bot) { q.keen = 0; keen = false; }
       if (keen) {
-        if (!again) q.guard = Math.min(sp.block.guard, q.guard + Math.round(sp.block.guard * PERFECT.back));
+        if (!again) { q.guard = Math.min(sp.block.guard, q.guard + Math.round(sp.block.guard * PERFECT.back)); Q.stats.pb++; }
         Q.perfectAt = this.time;
         hit(0, 2);
         if (o.melee) {
@@ -427,11 +433,30 @@ export class Game {
       if (Q.bot) Q.bot.onHurt(P, o, true);
       return true;
     }
+    Q.stats.took = (Q.stats.took || 0) + Math.min(dmg, Math.max(0, Q.hp));
+    if (P && P !== Q) this.tally(P, Q, cause, o);
     Q.hp -= dmg;
     hit(dmg, 0, o.head ? 1 : 0);
     if (Q.hp <= 0) { if (this.phase === 'live') this.fell(Q, P, cause); else this.kill(Q, P, cause); }
     else if (Q.bot) Q.bot.onHurt(P, o, false);
     return false;
+  }
+
+  // What a blow that landed adds to the honors read out at the end (shared/honors.js).
+  tally(P, Q, cause, o) {
+    const s = P.stats;
+    if (o.rip) s.rip++;
+    if (o.head) s.head++;
+    if (cause === 'kick') s.kick++;
+    else if (cause === 'bees') s.sting++;
+    else if (ITEMS[cause]) s.toss++;
+    if (o.far) s.far = Math.max(s.far, o.far);
+  }
+  // A knockout for P, a defeat for Q: the counts, and how many P has had in a row since last going down.
+  // (lost: false when it's no defeat, a change of side before the horn.)
+  score(Q, P, lost = true) {
+    if (lost) { Q.stats.d++; Q.run = 0; }
+    if (P && P !== Q) { P.stats.k++; P.stats.best = Math.max(P.stats.best || 0, P.run = (P.run || 0) + 1); }
   }
 
   // Knocked down: on the ground, but not out of it yet.
@@ -441,10 +466,20 @@ export class Game {
     dropAll(q);
     q.down = true; q.downA = 0; q.quitT = -1; q.h = DOWN.h;
     Q.downAt = this.time; Q.downT = DOWN.time; Q.downHp = DOWN.hp; Q.revive = 0; Q.helper = 0; Q.helpAt = -9;
-    Q.stats.d++;
-    if (P && P !== Q) P.stats.k++;
+    this.score(Q, P);
     this.events.push(['down', Q.id, P ? P.id : 0, cause, r2(q.x), r2(q.y), r2(q.z)]);
-    if (Q.bot) Q.bot.onDown();
+    Q.callDue = 0; Q.upBy = 0;
+    if (Q.bot) { Q.bot.onDown(); this.botCall(Q); }
+  }
+  // A bot on the ground with a player of its side close by calls to them, a moment after it falls (CHEER.botCall).
+  botCall(Q) {
+    const at = (this.botCallAt ||= [-9, -9]);
+    if (this.time - at[Q.team] < CHEER.botGap) return;
+    for (const P of this.players.values()) {
+      if (P.bot || !P.alive || P.st.down || P.team !== Q.team || Math.hypot(P.st.x - Q.st.x, P.st.z - Q.st.z) > CHEER.botCall) continue;
+      at[Q.team] = this.time; Q.callDue = this.time + 0.9 + Math.random() * 0.8;
+      return;
+    }
   }
 
   // Time running out for those on the ground; it stands still while a friend is at work on them.
@@ -452,6 +487,7 @@ export class Game {
     if (this.phase === 'end') return;
     for (const Q of this.players.values()) {
       if (!Q.alive || !Q.st.down) continue;
+      if (Q.callDue && this.time >= Q.callDue) { Q.callDue = 0; if (!Q.helper) this.events.push(['ch', Q.id, 1, 0]); }
       if (this.time - Q.helpAt < 0.4) continue; // (a late message isn't letting go)
       Q.helper = 0;
       Q.revive = Math.max(0, Q.revive - dt * DOWN.undo);
@@ -468,10 +504,22 @@ export class Game {
     const q = Q.st;
     q.down = false; q.downA = 0; q.quitT = -1; q.h = BODY_H;
     Q.hp = Math.round(SPECIES[q.species].hp * DOWN.back);
-    Q.downT = Q.downHp = Q.revive = Q.helper = 0;
-    P.stats.up++;
-    this.events.push(['up', Q.id, P.id]);
-    if (Q.bot) Q.bot.onUp();
+    const close = Q.downT <= DOWN.close; // (with moments to spare)
+    Q.downT = Q.downHp = Q.revive = Q.helper = 0; Q.callDue = 0;
+    P.stats.up++; if (close) P.stats.nick = (P.stats.nick || 0) + 1;
+    this.events.push(['up', Q.id, P.id, close ? 1 : 0]);
+    // Thanks: a bot says it at once; a player's next cheer, if it comes soon, says it for them.
+    Q.upBy = P.id; Q.upAt = this.time;
+    if (Q.bot) { Q.bot.onUp(); this.thank(Q, 450); }
+  }
+  // ['ch', who, 0, ms to wait, who it thanks]: a cheer for the one who got them up.
+  thank(Q, wait = 0) {
+    Q.cheerAt = this.time; Q.cheerDue = this.time + wait / 1000;
+    // (A bot turns to whoever it's thanking.)
+    const H = this.players.get(Q.upBy);
+    if (Q.bot && H && Number.isFinite(Q.bot.yaw)) Q.st.yaw = Q.bot.yaw = Math.atan2(Q.st.x - H.st.x, Q.st.z - H.st.z);
+    this.events.push(['ch', Q.id, 0, wait, Q.upBy]);
+    Q.upBy = 0;
   }
 
   // Out of it until they come back at their own end.
@@ -485,13 +533,54 @@ export class Game {
     const chose = cause === 'swap' || cause === 'change';
     Q.respawnT = chose ? this.wait(Q) : Math.max(RESPAWN.pick, was ? this.wait(Q) - left : this.wait(Q));
     // Being knocked down has counted already. Changing places before the battle starts, or after it's over, isn't a defeat.
-    if (!was) {
-      if (this.phase === 'live' || (cause !== 'swap' && cause !== 'change')) Q.stats.d++;
-      if (P && P !== Q) P.stats.k++;
-    }
+    if (!was) this.score(Q, P, this.phase === 'live' || (cause !== 'swap' && cause !== 'change'));
     // Conquest: every creature knocked out of the battle costs its side a ticket (one got back up costs nothing).
     if (this.cq && this.phase === 'live' && cause !== 'swap' && cause !== 'change') this.tickets[Q.team] = Math.max(0, this.tickets[Q.team] - 1);
     this.events.push(['die', Q.id, P ? P.id : 0, cause, r2(Q.st.x), r2(Q.st.y), r2(Q.st.z), was ? 1 : 0]);
+  }
+
+  // A cheer: nothing but show. Friends with nothing better to do answer in a moment (before the horn, the whole camp
+  // does). Knocked down, the same button calls for help instead. ['ch', who, down, ms to wait before it's heard].
+  cheer(id) {
+    const P = this.players.get(id);
+    if (!P || !P.alive || this.time - (P.cheerAt ?? -9) < CHEER.gap) return;
+    P.cheerAt = this.time;
+    const down = P.st.down ? 1 : 0;
+    if (!down) P.stats.cheer = (P.stats.cheer || 0) + 1;
+    this.events.push(['ch', P.id, down, 0]);
+    if (down) { P.calledAt = this.time; return; }
+    P.cheerDue = this.time;
+    // Just got up: this one is thanks to whoever did it.
+    if (P.upBy && this.time - (P.upAt ?? -9) < CHEER.thanksT && this.players.get(P.upBy)?.alive) { this.events.pop(); this.thank(P); }
+    P.upBy = 0;
+    let n = 0;
+    for (const Q of this.players.values()) {
+      if (n >= CHEER.answers) break;
+      if (!Q.bot || !Q.alive || Q.st.down || Q.team !== P.team || this.time - (Q.cheerAt ?? -9) < CHEER.again) continue;
+      if (Math.hypot(Q.st.x - P.st.x, Q.st.z - P.st.z) > CHEER.reach) continue;
+      if (this.phase === 'live' && [...this.players.values()].some((F) => F.alive && F.team !== Q.team && !F.st.down && Math.hypot(F.st.x - Q.st.x, F.st.z - Q.st.z) < CHEER.clear)) continue;
+      Q.cheerAt = this.time; n++;
+      const wait = Math.round(250 + Math.random() * 700);
+      Q.cheerDue = this.time + wait / 1000;
+      this.events.push(['ch', Q.id, 0, wait]);
+    }
+    // A high five: the nearest friend close by who has cheered just now too (or is about to answer).
+    // ['hi', one, the other, ms until their paws meet]
+    if (this.time - (P.fiveAt ?? -9) < CHEER.fiveT) return;
+    // (Of several, the one in front of whoever cheered last: someone they can see counts as nearer.)
+    let mate = null, md = 1e9;
+    const fx = -Math.sin(P.st.yaw), fz = -Math.cos(P.st.yaw);
+    for (const Q of this.players.values()) {
+      if (Q === P || !Q.alive || Q.st.down || Q.team !== P.team || this.time - (Q.cheerAt ?? -9) > CHEER.fiveT || this.time - (Q.fiveAt ?? -9) < CHEER.fiveT) continue;
+      const dx = Q.st.x - P.st.x, dz = Q.st.z - P.st.z, d = Math.hypot(dx, dz);
+      if (d > CHEER.five || Math.abs(Q.st.y - P.st.y) > 1.2) continue;
+      const s = d * ((dx * fx + dz * fz) / (d || 1) > 0.5 ? 0.4 : 1);
+      if (s < md) { md = s; mate = Q; }
+    }
+    if (!mate) return;
+    P.fiveAt = mate.fiveAt = this.time;
+    P.stats.five = (P.stats.five || 0) + 1; mate.stats.five = (mate.stats.five || 0) + 1;
+    this.events.push(['hi', P.id, mate.id, Math.round(Math.max(0, (mate.cheerDue ?? 0) - this.time) * 1000 + 140)]);
   }
 
   wait(P) { return this.phase === 'prep' ? RESPAWN.prep : this.cq ? CQ.respawn : this.isAttacker(P) ? RESPAWN.attack : RESPAWN.defend; }
@@ -708,7 +797,7 @@ export class Game {
     const v = w.speedMin + (w.speedMax - w.speedMin) * charge;
     const id = this.nextProj++;
     this.projectiles.push({ id, kind: 'arrow', owner: P.id, team: P.team, x: ex + f[0] * 0.4, y: ey + f[1] * 0.4 - 0.05, z: ez + f[2] * 0.4,
-      vx: f[0] * v, vy: f[1] * v, vz: f[2] * v, dmg: w.dmgMin + (w.dmgMax - w.dmgMin) * charge, life: 4, lag: P.viewLag });
+      vx: f[0] * v, vy: f[1] * v, vz: f[2] * v, dmg: w.dmgMin + (w.dmgMax - w.dmgMin) * charge, life: 4, lag: P.viewLag, ox: ex, oz: ez });
     this.events.push(['fire', P.id, id]);
   }
 
@@ -735,6 +824,8 @@ export class Game {
         const [Q, q] = who, y = ey + dy * t, head = !Q.st.down && y > q.y + q.h * 0.78;
         const o = onFoe.get(Q) || { dmg: 0, head: false, q };
         o.dmg += stickDmg(w, t) * (head ? w.head : 1); o.head ||= head; onFoe.set(Q, o);
+      } else if (this.hitHive(ex, ey, ez, dx, dy, dz, t, P.team, P.id)) {
+        // (a stick that found a hive: the bees are out)
       } else if (wall && wall.kind === 'piece') {
         const o = onPiece.get(wall.id) || { dmg: 0, at: null };
         o.dmg += stickDmg(w, t) * w.structure; o.at = [ex + dx * t, ey + dy * t, ez + dz * t]; onPiece.set(wall.id, o);
@@ -784,10 +875,11 @@ export class Game {
         // Shields stop arrows from the front.
         const tfx = -Math.sin(q.yaw), tfz = -Math.cos(q.yaw);
         const facing = -(tfx * dx + tfz * dz) / (Math.hypot(dx, dz) || 1);
-        this.damage(Q, owner || null, pr.dmg * (head ? 1.5 : 1), 'arrow', { facing, head, raw: pr.dmg, from: [q.x - dx * 14, q.z - dz * 14] });
+        this.damage(Q, owner || null, pr.dmg * (head ? 1.5 : 1), 'arrow', { facing, head, raw: pr.dmg, from: [q.x - dx * 14, q.z - dz * 14], far: Math.round(Math.hypot(x - pr.ox, z - pr.oz)) });
         return false;
       }
     }
+    if (this.hitHive(pr.x, pr.y, pr.z, dx, dy, dz, maxT, pr.team, pr.owner)) return false;
     if (wall) {
       const x = pr.x + dx * wall.t, y = pr.y + dy * wall.t, z = pr.z + dz * wall.t;
       if (wall.kind === 'piece') this.damagePiece(wall.id, pr.dmg * 0.25, owner, x, y, z);
@@ -811,10 +903,17 @@ export class Game {
       if (d < bd && Math.abs(L[i].y - st.y) < 1.6) { bd = d; best = i; }
     }
     if (best < 0) return false;
-    const it = ITEMS[L[best].kind];
+    const gold = this.gold.delete(best), it = gold ? ITEMS.gold : ITEMS[L[best].kind];
     st.carry = it.id; this.pk[best] = it.back;
-    this.events.push(['grab', P.id, best]);
+    if (gold) P.stats.gold = (P.stats.gold || 0) + 1;
+    this.events.push(['grab', P.id, best, gold ? 1 : 0]); // (1: the golden pumpkin, found)
     return true;
+  }
+  // Which pumpkins come up golden: all of them afresh (i not given), or the one that's just grown back.
+  growGold(i) {
+    if (i == null) { this.gold.clear(); for (const k of this.gourds) this.growGold(k); return; }
+    this.gold.delete(i);
+    if (this.map.pickups[i].kind === 'pumpkin' && Math.random() < GOLD.odds) this.gold.add(i);
   }
 
   throwItem(P, id) {
@@ -835,8 +934,9 @@ export class Game {
     const dx = sx / len, dy = sy / len, dz = sz / len;
     const wall = this.world.raycast(pr.x, pr.y, pr.z, dx, dy, dz, len, { arrow: true });
     const maxT = wall ? wall.t : len, owner = this.players.get(pr.owner) || null;
-    const end = (x, y, z, Q) => {
-      this.events.push(['splat', pr.item, r2(x), r2(y), r2(z), Q ? Q.id : 0]);
+    // ['splat', what, x, y, z, who it hit (0 nobody), 1 if it landed on them unguarded and they're still standing]
+    const end = (x, y, z, Q, landed = false) => {
+      this.events.push(['splat', pr.item, r2(x), r2(y), r2(z), Q ? Q.id : 0, landed ? 1 : 0]);
       if (it.swarm) this.swarms.push({ x, y: Math.max(y, this.world.ground(x, z) + 0.9), z, t: SWARM.t, next: SWARM.every, team: pr.team, owner: pr.owner });
       return false;
     };
@@ -853,9 +953,10 @@ export class Game {
           if (it.push) { Q.st.vx += (dx / hl) * it.push; Q.st.vz += (dz / hl) * it.push; Q.st.vy = Math.max(Q.st.vy, 2.5); }
           if (it.stun) { Q.st.stunT = Math.max(Q.st.stunT, it.stun); Q.st.blocking = false; }
         }
-        return end(x, y, z, Q);
+        return end(x, y, z, Q, !stopped && Q.alive && !Q.st.down);
       }
     }
+    { const hv = this.hiveOn(pr.x, pr.y, pr.z, dx, dy, dz, maxT, it.r, pr.owner); if (hv >= 0) { const p = this.map.pickups[hv]; this.burstHive(hv, pr.team, pr.owner); return end(p.x, p.y + (p.kind === 'hive' ? HIVE : GOURD).up, p.z, null); } }
     if (wall) return end(pr.x + dx * wall.t, pr.y + dy * wall.t, pr.z + dz * wall.t, null);
     pr.x += sx; pr.y += sy; pr.z += sz;
     // (Out over the river, it's gone with a splash.)
@@ -863,14 +964,53 @@ export class Game {
     return true;
   }
 
+  // A hive on its stump, or a pumpkin where it lies (HIVE, GOURD in shared/pickups.js). The first whole one a shot
+  // along this line meets within len, or -1. (A golden pumpkin is for a player to find: a bot's shot passes it by.)
+  hiveOn(x, y, z, dx, dy, dz, len, pad = 0, owner = 0) {
+    const L = this.map.pickups, bot = this.gold.size > 0 && !!this.players.get(owner)?.bot; let best = -1, bt = len;
+    for (const i of this.targets) {
+      if (this.pk[i] > 0 || (bot && this.gold.has(i))) continue;
+      const p = L[i], T = p.kind === 'hive' ? HIVE : GOURD, cx = p.x - x, cy = p.y + T.up - y, cz = p.z - z, t = Math.max(0, Math.min(len, cx * dx + cy * dy + cz * dz));
+      if (t > bt || Math.hypot(cx - dx * t, cy - dy * t, cz - dz * t) > T.r + pad) continue;
+      best = i; bt = t;
+    }
+    return best;
+  }
+  // A pumpkin shot or blown apart where it lay: gone until another grows. A golden one is found by whoever did it.
+  // ['splat', pumpkin or golden pumpkin, x, y, z, 0, 0, who did it]
+  burstGourd(i, owner) {
+    const p = this.map.pickups[i], gold = this.gold.delete(i), P = this.players.get(owner);
+    this.pk[i] = ITEMS.pumpkin.back;
+    if (gold && P) P.stats.gold = (P.stats.gold || 0) + 1;
+    this.events.push(['splat', (gold ? ITEMS.gold : ITEMS.pumpkin).id, r2(p.x), r2(p.y + GOURD.up), r2(p.z), 0, 0, owner || 0]);
+  }
+  // Knocked off its stump: gone until another is there, and its bees are out for the side that did it.
+  // ['splat', hive, x, y, z, 0, 1 (off its stump), who did it]
+  burstHive(i, team, owner) {
+    if (this.map.pickups[i].kind !== 'hive') return this.burstGourd(i, owner);
+    const p = this.map.pickups[i], y = p.y + HIVE.up;
+    this.pk[i] = ITEMS.hive.back;
+    this.events.push(['splat', ITEMS.hive.id, r2(p.x), r2(y), r2(p.z), 0, 1, owner || 0]);
+    this.swarms.push({ x: p.x, y: Math.max(y, this.world.ground(p.x, p.z) + 0.9), z: p.z, t: SWARM.t, next: SWARM.every, team, owner });
+  }
+  hitHive(x, y, z, dx, dy, dz, len, team, owner) {
+    const i = this.hiveOn(x, y, z, dx, dy, dz, len, 0, owner);
+    if (i < 0) return false;
+    this.burstHive(i, team, owner);
+    return true;
+  }
+
   stepPickups(dt) {
-    for (let i = 0; i < this.pk.length; i++) if (this.pk[i] > 0) this.pk[i] = Math.max(0, this.pk[i] - dt);
+    for (let i = 0; i < this.pk.length; i++) if (this.pk[i] > 0 && (this.pk[i] = Math.max(0, this.pk[i] - dt)) === 0) this.growGold(i);
     const keep = [];
     for (const s of this.swarms) {
       if ((s.t -= dt) <= 0) continue;
       keep.push(s);
+      // Smoke settles them: in a smoke cloud they sting nobody.
+      s.calm = this.smokes.some((m) => Math.hypot(m.x - s.x, m.z - s.z) < m.r && Math.abs(m.y - s.y) < 4);
       if ((s.next -= dt) > 0) continue;
       s.next += SWARM.every;
+      if (s.calm) continue;
       const owner = this.players.get(s.owner) || null;
       for (const Q of this.players.values()) {
         if (!Q.alive || Q.team === s.team || Q.st.down) continue;
@@ -922,6 +1062,7 @@ export class Game {
       const push = this.damage(Q, owner, dmg, 'keg', { facing: facingTo(q, pr.x, pr.z), from: [pr.x, pr.z] }) ? 0.4 : 1;
       q.vx += hx * 10 * k * push; q.vz += hz * 10 * k * push; q.vy = Math.max(q.vy, 6 * k * push);
     }
+    for (const i of this.targets) { const p = this.map.pickups[i]; if (this.gold.has(i) && this.players.get(pr.owner)?.bot) continue; if (this.pk[i] <= 0 && Math.hypot(p.x - pr.x, p.y + (p.kind === 'hive' ? HIVE : GOURD).up - pr.y, p.z - pr.z) < R) this.burstHive(i, pr.team, pr.owner); }
     const bars = new Map(); // a barricade takes the blast once, at its nearest section
     for (const id of this.world.boxesIn(pr.x - R, pr.z - R, pr.x + R, pr.z + R, [])) {
       const p = this.world.pieces[id];
@@ -1195,7 +1336,7 @@ export class Game {
     this.events = this.events.filter((e) => !['bar', 'pb', 'pd', 'rb', 'mh', 'mw', 'stick'].includes(e[0]));
     this.brokenSince = []; this.work.clear(); this.mended.clear(); this.struck.clear();
     for (let b = 0; b < BAR.pool; b++) if (this.bars[b]) this.barGone(b, this.world.barIds(b)); // (world.reset took them down)
-    this.projectiles = []; this.smokes = []; this.swarms = []; this.pk.fill(0);
+    this.projectiles = []; this.smokes = []; this.swarms = []; this.pk.fill(0); this.growGold();
     for (const P of this.players.values()) this.spawn(P);
     this.room.sendInit();
   }
@@ -1259,7 +1400,8 @@ export class Game {
       sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
       // Things to pick up: a bit for each one that's there (in the map's order). The bees: where, and tenths of a second left.
       pk: this.pk.reduce((b, t, i) => (t > 0 ? b : b | (1 << i)), 0),
-      bz: this.swarms.length ? this.swarms.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10), s.team]) : undefined,
+      pg: this.gold.size ? [...this.gold].reduce((b, i) => b | (1 << i), 0) : undefined, // (the golden ones among them)
+      bz: this.swarms.length ? this.swarms.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10), s.team, s.calm ? 1 : 0]) : undefined,
       // Siege: round, attackers, phase, clock, banner pulled, banner in dispute, stage, outposts (see postView), which
       // outposts are in dispute (a bit each), overtime, the ram (see ramView).
       g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0,
@@ -1276,6 +1418,8 @@ export class Game {
     for (const k of PREDICTED) o[k] = typeof P.st[k] === 'number' ? Math.round(P.st[k] * 10000) / 10000 : P.st[k];
     return o;
   }
+
+  honors() { return pickHonors([...this.players.values()].map((P) => ({ id: P.id, bot: !!P.bot, stats: P.stats }))); }
 
   scoreboard() {
     return [...this.players.values()].map((P) => ({ id: P.id, k: P.stats.k, d: P.stats.d, w: Math.round(P.stats.wreck), c: Math.round(P.stats.cap), m: Math.round(P.stats.mend || 0), u: P.stats.up || 0 }));

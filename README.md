@@ -55,9 +55,20 @@ and press the mend button (F, Y, or the Grab button on a phone) to take one; the
 nothing else until it has. Another turns up where it lay after 15 to 45 s. A guard stops a thrown thing as it does an
 arrow (a perfect block too); being knocked down drops it. Players only: bots take nothing and throw nothing, and only
 walk out of a foe's bees. A whole hive keeps a few bees about it, on its stump, over a carrier's head and in the air.
+A hive needn't be picked up: an arrow, a Beaver's sticks, a thrown thing or a keg's blast that reaches one on its stump
+knocks it off there and lets the bees out for the side of whoever did it (a stray shot counts), and the stump stays
+bare until another hive turns up. Bees inside a Fox's smoke go drowsy: they sink, slow down and sting nobody until the
+smoke clears. A pumpkin that lands on a standing creature who isn't guarding stays on its head for 3.2 s (`hat`), and a
+player wearing one sees the field through its carved face for the first 2.2 s (`blind`); being knocked down or out
+takes it off. The harm and the knockback are as before. A pumpkin lying where it grew is fair game like a hive: a shot
+or a blast bursts it, harming nobody (`GOURD`, `burstGourd`). And now and then a pumpkin comes up **golden** (`GOLD`:
+one in 14, rolled when a round starts and each time one grows back): it twinkles where it lies, the feed tells
+everyone who found it, it throws and hits like any pumpkin, bursts in a shower of gold, and stays on a head for 5 s.
+A fish that lands full in a standing foe's face says Slap!; one thrown into the river swims off.
 Numbers and where they lie (worked out from the map, the same on the server and the page): `shared/pickups.js`; the
 rules are `grab`, `throwItem`, `stepItem` and `stepPickups` in `server/game.js`, and `carry` in `shared/sim.js`; drawn
-by `client/src/render/pickups.js`. Test: `node tools/netsim/pickup-test.mjs`.
+by `client/src/render/pickups.js`; `hitHive` and `burstHive` in `server/game.js` are the hive coming off its stump.
+Test: `node tools/netsim/pickup-test.mjs`.
 
 ## Before the horn
 
@@ -65,12 +76,43 @@ While a battle musters (the countdown, with the attackers held inside the ribbon
 the other side: arrows, blades, kicks, charges, kegs, thrown things and bees all do nothing until the horn. What's in
 the air still flies and lands. The rule is `truce` in `server/game.js`. Test: `node tools/netsim/truce-test.mjs`.
 
+## Cheering, and calling for help
+
+**C** (D-pad down on a controller, the Cheer button on a phone) throws your creature's arms up with a shout. Up to five
+bots of your side within 11 m cheer back a moment later (once the horn has gone, only those with no foe within 14 m);
+other players answer by cheering themselves. It changes nothing in the fight. Knocked down, the same button calls for
+help instead: a mark goes up over you, and for the next 6 s your side's bots come from as far as 28 m to get you up,
+where they'd otherwise come from 16. Numbers: `CHEER` in `shared/species.js`; the rule is `cheer` in `server/game.js`
+and `helpUp` in `server/bot.js`. Test: `node tools/netsim/cheer-test.mjs`.
+
+Three more things hang on the cheer, none of which changes the fight. **A high five:** two of a side who cheer within
+1.2 s of each other, no more than 2.4 m apart, clap paws (`['hi', a, b, ms]`; of several, the one in front of whoever
+cheered last). **Thanks:** a bot that's been got back up turns to its helper and cheers them; a player's own cheer
+within 4 s of getting up says it for them (the fifth field of `['ch']`). **A bot's call:** a bot knocked down with a
+player of its side within 14 m calls to them a moment after it falls (at most one such call a side every 5 s): it
+flares the mark over it and brings no bot any sooner. A friend got up with 3 s or less to spare is told as "just in
+time" (`DOWN.close`, the fourth field of `['up']`).
+
+## Honors
+
+When a battle ends everyone is named for what they did best. The server counts, for each creature: knockouts and the
+longest run of them, perfect blocks, ripostes landed, the farthest arrow that hit, shots to the head, throws on target,
+bee stings, friends got back up (and how many of those with moments to spare), wood mended and broken, seconds on the
+banner, kicks, harm taken, cheers, high fives, golden pumpkins found and times knocked out. Each honor has a par (about a good battle's worth); a creature's honor is the one where it did most
+against par. Players choose before bots, and where it's close (within 60% of their best) take one nobody has yet, so
+a table of friends hears different honors read out. Anyone with nothing to show is Good company. The results screen
+shows yours first, then the other players' (five at most), then the best of the bots' to make three. A player's name
+tag in the field has a gold star before it, so friends can find each other among the bots. The list and the choosing:
+`shared/honors.js`; the counting: `stats`, `tally` and `score` in `server/game.js`. Test:
+`node tools/test/honors-check.mjs`.
+
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.
 - **Left click**: attack (hold to lunge). **Right click** or **Q** (hold): block.
 - **Space**: jump. **E** (or Shift): your creature's skill.
 - **F**: build or mend, or pick up what's lying beside you (left click throws it). **B**: switch creature or side.
+- **C**: cheer, or call for help when knocked down.
 - **Tab**: scoreboard. **Esc**: pause.
 - Conquest, when knocked out: **Q** and **E** choose where to come back (your camp or a banner you hold).
 

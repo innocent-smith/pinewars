@@ -189,6 +189,7 @@ function onText(ws, data) {
       case 'species': if (r) r.setSpecies(c, m.sp); break;
       case 'switch': if (r) r.change(c, m.team, m.sp); break;
       case 'spawnat': if (r) r.setSpawn(c, m.f); break;
+      case 'cheer': if (r && r.game) r.game.cheer(c.id); break;
       case 'settings': if (r) r.setSettings(c, m); break;
       case 'start': if (r) r.start(c); break;
       case 'lobby': if (r) r.backToLobby(c); break;
@@ -217,6 +218,15 @@ function onText(ws, data) {
           if (Number.isFinite(m.ramAt) && r.game.ram) r.game.ram.s = Math.max(0, Math.min(r.game.map.ram.length, m.ramAt));
           if (Array.isArray(m.tickets) && r.game.cq) r.game.tickets = m.tickets.slice(0, 2).map((v) => Math.max(0, Number(v) || 0));
           if (Number.isFinite(m.downT)) for (const Q of r.game.players.values()) if (Q.alive && Q.st.down) Q.downT = m.downT;
+          // Something in my paw; a thrown thing coming at me from a foe a few metres in front; counts toward the honors.
+          if (P && Number.isInteger(m.carry)) P.st.carry = m.carry;
+          if (P && Number.isInteger(m.pelt)) { const F = [...r.game.players.values()].find((q) => q.team !== P.team); const d = m.d ?? 5, fx = -Math.sin(P.st.yaw), fz = -Math.cos(P.st.yaw), sp = 12; r.game.projectiles.push({ id: r.game.nextProj++, kind: 'item', item: m.pelt, owner: F ? F.id : 0, team: 1 - P.team, lag: 0, x: P.st.x + fx * d, y: P.st.y + 1.5, z: P.st.z + fz * d, vx: -fx * sp, vy: 1.6 + (m.up || 0), vz: -fz * sp, life: 5 }); }
+          // A friend gets me back on my feet (from wherever they are); a foe of my choosing (who: an id) put 2 m in front of me.
+          if (P && m.rise && P.st.down) { const H = [...r.game.players.values()].find((q) => q !== P && q.team === P.team && q.alive && !q.st.down); if (H) r.game.help(H, P.id, 9); }
+          if (P && Number.isInteger(m.who)) { const Q = r.game.players.get(m.who); if (Q && Q.alive && Q.bot) { const d = m.d ?? 2; Object.assign(Q.st, { x: P.st.x - Math.sin(P.st.yaw) * d, z: P.st.z - Math.cos(P.st.yaw) * d, y: P.st.y + 0.1, vx: 0, vz: 0, yaw: P.st.yaw + Math.PI }); Q.bot.yaw = Q.st.yaw; Q.bot.think = () => ({ mx: 0, mz: 0, yaw: Q.st.yaw, pitch: 0, b: 0 }); if (Number.isFinite(m.hp)) Q.hp = m.hp; } }
+          // The pumpkin nearest me comes up golden (and is there to take).
+          if (P && m.gold) { let best = -1, bd = 1e9; r.game.map.pickups.forEach((q, i) => { const d = Math.hypot(q.x - P.st.x, q.z - P.st.z); if (q.kind === 'pumpkin' && d < bd) { bd = d; best = i; } }); if (best >= 0) { r.game.pk[best] = 0; r.game.gold.add(best); } }
+          if (P && m.stats && typeof m.stats === 'object') for (const [k, v] of Object.entries(m.stats)) if (k in P.stats && Number.isFinite(v)) P.stats[k] = v;
           if (Number.isInteger(m.piece)) { const pc = r.game.world.pieces[m.piece]; if (pc) r.game.damagePiece(m.piece, Number.isFinite(m.frac) ? pc.hp * m.frac : 1e6, null, m.hx ?? pc.x, pc.y + pc.sy / 2, m.hz ?? pc.z); }
         }
         break;

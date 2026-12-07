@@ -6,18 +6,34 @@
 // dmg: harm on a hit. speed, up: how hard it's thrown, and how much of that is lift (m/s). r: how big it is, for
 // hitting someone. back: seconds until another is there to take. push: how hard a hit knocks them back (m/s).
 // stun: seconds a hit leaves them reeling. swarm: what bursts out where a hive lands (see SWARM).
+// hat: a pumpkin that lands on someone standing stays on their head for this many seconds (only for show: nothing in the
+// rules changes), and for `blind` seconds of that they see out through its carved face (client/src/ui.js: pumpkined).
 export const ITEMS = {
   cone: { id: 1, name: 'pine cone', dmg: 12, speed: 21, up: 2.5, r: 0.14, back: 15 },
-  pumpkin: { id: 2, name: 'pumpkin', dmg: 34, speed: 13.5, up: 4.5, r: 0.3, back: 28, push: 6, heavy: true },
+  pumpkin: { id: 2, name: 'pumpkin', dmg: 34, speed: 13.5, up: 4.5, r: 0.3, back: 28, push: 6, heavy: true, hat: 3.2, blind: 2.2 },
   fish: { id: 3, name: 'fish', dmg: 14, speed: 17, up: 3, r: 0.2, back: 25, stun: 0.45 },
   hive: { id: 4, name: 'beehive', dmg: 8, speed: 13, up: 4.5, r: 0.28, back: 45, swarm: true },
+  // Now and then a pumpkin comes up golden (GOLD). It throws and hits like any other, and nothing in the rules
+  // changes: it's a thing to find. It bursts in a shower of gold, and stays on a head a little longer.
+  gold: { id: 5, name: 'golden pumpkin', dmg: 34, speed: 13.5, up: 4.5, r: 0.3, back: 28, push: 6, heavy: true, hat: 5, blind: 2.2, gold: true },
 };
-export const ITEM_IDS = ['', 'cone', 'pumpkin', 'fish', 'hive']; // what a creature carries, by number (0: nothing)
+export const ITEM_IDS = ['', 'cone', 'pumpkin', 'fish', 'hive', 'gold']; // what a creature carries, by number (0: nothing)
+// odds: the chance that a pumpkin is a golden one, each time one grows (at the start of a round, and whenever one
+// comes back where another was taken). With nine or so on a map, that's one in most battles.
+export const GOLD = { odds: 1 / 14 };
 // reach: how near (m, on the flat) to take one. grav: what pulls a thrown one down (m/s2).
 export const PICKUP = { reach: 1.8, grav: 18, max: 30 };
 // The bees out of a broken hive: a cloud r metres across that lasts t seconds and stings every foe of whoever threw it
 // for dmg every `every` seconds. No guard stops a sting.
 export const SWARM = { r: 3.2, t: 6, dmg: 4, every: 0.5 };
+// A hive still on its stump is fair game: an arrow, a bundle of sticks, a thrown thing or a keg's blast knocks it off,
+// and the bees come out for whoever did it (they sting that side's foes), just as if it had been thrown there.
+// r: how near its middle a shot must pass (m). up: how far its middle is above the ground it stands on.
+// Smoke settles bees: a swarm inside a smoke cloud stings nobody until the smoke clears or blows off.
+export const HIVE = { r: 0.42, up: 0.67 };
+// A pumpkin lying where it grew is fair game too: a shot or a blast bursts it (no harm to anyone; it's gone until
+// another grows). r, up: as for a hive.
+export const GOURD = { r: 0.34, up: 0.24 };
 
 // Where they lie on this map: [{ kind, x, y, z }], at most PICKUP.max.
 export function placePickups(map) {
