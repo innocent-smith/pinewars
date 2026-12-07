@@ -1,5 +1,5 @@
 // Screens (title, lobby, results, menus) and the in-battle HUD.
-import { SPECIES, SPECIES_IDS, RESPAWN, KICK } from '../../shared/species.js';
+import { SPECIES, SPECIES_IDS, RESPAWN, KICK, RIPOSTE } from '../../shared/species.js';
 import { TEAMS } from './art/palette.js';
 import { Picker, TEAM_NAME } from './picker.js';
 import { Minimap } from './minimap.js';
@@ -642,6 +642,19 @@ export class UI {
       set('#guard-aim', 'gAim', !!bl && !p.down && (p.blocking || p.guardOut || p.guard < bl.guard - 0.5 || p.ripT > 0), (e, v) => { e.classList.toggle('on', v); });
       // A blow just held on the guard: gold while the attack button will riposte.
       set('#guard-aim', 'gRip', !!bl && !p.down && p.ripT > 0, (e, v) => { e.classList.toggle('rip', v); });
+      // ...and, so it can't be missed in a melee: a ring at the crosshair running down with the moment left, the button
+      // to press, a gold edge to the screen and a chime as it opens, and the first time ever, a word on what it is.
+      const ripOn = !!bl && !p.down && p.ripT > 0;
+      set('#rip', 'rip', ripOn, (e, v) => {
+        e.classList.toggle('on', v); $('.tb.attack')?.classList.toggle('rip', v);
+        if (!v) return;
+        $('#rip-key').textContent = this.mode === 'touch' ? 'Attack!' : this.mode === 'pad' ? 'RT!' : 'Click!';
+        const f = $('#rip-flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+        if (this.onRiposte) this.onRiposte();
+        let told = true; try { told = !!localStorage.getItem('pw-riposte'); localStorage.setItem('pw-riposte', '1'); } catch {}
+        if (!told) this.toast(`Your guard held! ${this.mode === 'touch' ? 'Tap Attack' : this.mode === 'pad' ? 'Press RT' : 'Click'} now to hit straight back.`, 3200);
+      });
+      if (ripOn) set('#rip-ring', 'ripK', Math.round(Math.min(1, p.ripT / RIPOSTE.window) * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(194.8 * (1 - v / 40))); });
       const w = SPECIES[p.species].weapon;
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });

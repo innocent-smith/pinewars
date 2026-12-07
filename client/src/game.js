@@ -428,8 +428,6 @@ export class ClientGame {
             this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(0.5, 0.2, 90);
             this.r.viewmodel.jolt(this.r.t);
             this.hud.guardHit();
-            // Held a blow: the guard bar flashes gold while there's a moment to hit straight back.
-            if (!kicked && this.pred.ripT > 0) play('guardUp', null, 0.7, 1.6);
           } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word('clang', pos[0], pos[1] + 0.6, pos[2], 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], 5, true, 3.5); }
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
