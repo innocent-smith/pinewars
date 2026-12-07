@@ -8,6 +8,7 @@ import { Nav } from './nav.js';
 import { Bot } from './bot.js';
 import { KINDS } from '../shared/map.js';
 import { RAM, NOSE, along, ends, fromRam, rayRam } from '../shared/ram.js';
+import { ITEMS, ITEM_IDS, PICKUP, SWARM } from '../shared/pickups.js';
 
 export const MAP = mapFor('pinehold');
 export const ROUND = { prep: 8, live: 300, end: 8, capture: 20, matchEnd: 14 };
@@ -43,6 +44,8 @@ export class Game {
     this.players = new Map();
     this.projectiles = [];
     this.smokes = [];
+    this.swarms = [];                           // bees out of a broken hive
+    this.pk = this.map.pickups.map(() => 0);    // seconds until each thing to pick up is back (0: it's there)
     this.events = [];
     this.round = 0;
     this.phase = 'prep';
@@ -238,6 +241,7 @@ export class Game {
     for (const P of this.players.values()) if (P.alive) { P.hist.push({ t: now, x: P.st.x, y: P.st.y, z: P.st.z, yaw: P.st.yaw }); if (P.hist.length > 16) P.hist.shift(); }
     this.stepProjectiles(dt);
     this.smokes = this.smokes.filter((s) => (s.t -= dt) > 0);
+    this.stepPickups(dt);
     this.stepRound(dt);
   }
 
@@ -260,6 +264,9 @@ export class Game {
     if (st.help) this.help(P, st.help, SIM_DT);
     if (ev.quit && P.alive && st.down) this.kill(P, null, 'quit');
     if (ev.crash) this.crash(P, ev.crash);
+    if (ev.threw) this.throwItem(P, ev.threw);
+    // (Players only: bots leave what's lying about alone.)
+    else if (!P.bot && (cmd.b & BTN.build) && !st.carry && P.alive && !st.down && st.build < 0 && !st.help && st.swing < 0 && st.lungeC < 0 && st.stunT <= 0 && st.chargeT <= 0) this.grab(P);
     if (st.chargeT > 0) this.chargeContact(P); else if (P.chargeHit.size) P.chargeHit.clear();
   }
 
@@ -374,7 +381,7 @@ export class Game {
     if (!Q.alive) return false;
     const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
     dmg = Math.round(dmg * boost);
-    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : 0, o.rip | 0]);
+    const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : cause === 'bees' ? 2 : 0, o.rip | 0]);
     // On the ground: a moment's grace, then what comes may finish them.
     if (q.down) {
       if (this.time - Q.downAt < DOWN.grace) return false;
@@ -734,6 +741,7 @@ export class Game {
       pr.life -= dt;
       if (pr.kind === 'arrow') { if (this.stepArrow(pr, dt) && pr.life > 0) keep.push(pr); }
       else if (pr.kind === 'keg') { if (this.stepKeg(pr, dt)) keep.push(pr); }
+      else if (pr.kind === 'item') { if (this.stepItem(pr, dt) && pr.life > 0) keep.push(pr); }
     }
     this.projectiles = keep;
   }
@@ -774,6 +782,87 @@ export class Game {
     }
     pr.x += sx; pr.y += sy; pr.z += sz;
     return true;
+  }
+
+  // ---- things to pick up and throw (shared/pickups.js) ----
+  // The nearest one within reach that's there to take goes into P's paw.
+  grab(P) {
+    const st = P.st, L = this.map.pickups;
+    let best = -1, bd = PICKUP.reach;
+    for (let i = 0; i < L.length; i++) {
+      if (this.pk[i] > 0) continue;
+      const d = Math.hypot(L[i].x - st.x, L[i].z - st.z);
+      if (d < bd && Math.abs(L[i].y - st.y) < 1.6) { bd = d; best = i; }
+    }
+    if (best < 0) return false;
+    const it = ITEMS[L[best].kind];
+    st.carry = it.id; this.pk[best] = it.back;
+    this.events.push(['grab', P.id, best]);
+    return true;
+  }
+
+  throwItem(P, id) {
+    const st = P.st, it = ITEMS[ITEM_IDS[id]];
+    if (!it) return;
+    const f = this.fwd(st), [ex, ey, ez] = this.eye(st);
+    this.projectiles.push({ id: this.nextProj++, kind: 'item', item: id, owner: P.id, team: P.team, lag: P.viewLag,
+      x: ex + f[0] * 0.5, y: ey - 0.15, z: ez + f[2] * 0.5, vx: f[0] * it.speed + st.vx * 0.5, vy: f[1] * it.speed + it.up, vz: f[2] * it.speed + st.vz * 0.5, life: 5 });
+    this.events.push(['thr', P.id, id]);
+  }
+
+  // One in the air: it hits the first foe in its way (a guard facing it stops it, like an arrow), or comes down
+  // somewhere. Either way that's the end of it, and a hive lets its bees out there.
+  stepItem(pr, dt) {
+    const it = ITEMS[ITEM_IDS[pr.item]];
+    pr.vy -= PICKUP.grav * dt;
+    const sx = pr.vx * dt, sy = pr.vy * dt, sz = pr.vz * dt, len = Math.hypot(sx, sy, sz) || 1e-6;
+    const dx = sx / len, dy = sy / len, dz = sz / len;
+    const wall = this.world.raycast(pr.x, pr.y, pr.z, dx, dy, dz, len, { arrow: true });
+    const maxT = wall ? wall.t : len, owner = this.players.get(pr.owner) || null;
+    const end = (x, y, z, Q) => {
+      this.events.push(['splat', pr.item, r2(x), r2(y), r2(z), Q ? Q.id : 0]);
+      if (it.swarm) this.swarms.push({ x, y: Math.max(y, this.world.ground(x, z) + 0.9), z, t: SWARM.t, next: SWARM.every, team: pr.team, owner: pr.owner });
+      return false;
+    };
+    for (let t = 0; t <= maxT; t += 0.15) {
+      const x = pr.x + dx * t, y = pr.y + dy * t, z = pr.z + dz * t;
+      for (const Q of this.players.values()) {
+        if (!Q.alive || Q.team === pr.team) continue;
+        const q = this.asSeen(Q, pr.lag || 0);
+        if (y < q.y - it.r || y > q.y + q.h + it.r) continue;
+        if ((x - q.x) ** 2 + (z - q.z) ** 2 > (q.r + it.r) ** 2) continue;
+        const hl = Math.hypot(dx, dz) || 1, facing = -(-Math.sin(q.yaw) * dx - Math.cos(q.yaw) * dz) / hl;
+        const stopped = this.damage(Q, owner, it.dmg, ITEM_IDS[pr.item], { facing, raw: it.dmg, heavy: !!it.heavy, from: [q.x - dx * 8, q.z - dz * 8] });
+        if (!stopped && Q.alive && !Q.st.down) {
+          if (it.push) { Q.st.vx += (dx / hl) * it.push; Q.st.vz += (dz / hl) * it.push; Q.st.vy = Math.max(Q.st.vy, 2.5); }
+          if (it.stun) { Q.st.stunT = Math.max(Q.st.stunT, it.stun); Q.st.blocking = false; }
+        }
+        return end(x, y, z, Q);
+      }
+    }
+    if (wall) return end(pr.x + dx * wall.t, pr.y + dy * wall.t, pr.z + dz * wall.t, null);
+    pr.x += sx; pr.y += sy; pr.z += sz;
+    // (Out over the river, it's gone with a splash.)
+    if (this.world.water && pr.y < this.world.water.level) return end(pr.x, this.world.water.level, pr.z, null);
+    return true;
+  }
+
+  stepPickups(dt) {
+    for (let i = 0; i < this.pk.length; i++) if (this.pk[i] > 0) this.pk[i] = Math.max(0, this.pk[i] - dt);
+    const keep = [];
+    for (const s of this.swarms) {
+      if ((s.t -= dt) <= 0) continue;
+      keep.push(s);
+      if ((s.next -= dt) > 0) continue;
+      s.next += SWARM.every;
+      const owner = this.players.get(s.owner) || null;
+      for (const Q of this.players.values()) {
+        if (!Q.alive || Q.team === s.team || Q.st.down) continue;
+        if (Math.hypot(Q.st.x - s.x, Q.st.z - s.z) > SWARM.r || Math.abs(Q.st.y + 0.8 - s.y) > 3) continue;
+        this.damage(Q, owner, SWARM.dmg, 'bees');
+      }
+    }
+    this.swarms = keep;
   }
 
   stepKeg(pr, dt) {
@@ -1070,7 +1159,7 @@ export class Game {
     this.events = this.events.filter((e) => !['bar', 'pb', 'pd', 'rb', 'mh', 'mw', 'stick'].includes(e[0]));
     this.brokenSince = []; this.work.clear(); this.mended.clear(); this.struck.clear();
     for (let b = 0; b < BAR.pool; b++) if (this.bars[b]) this.barGone(b, this.world.barIds(b)); // (world.reset took them down)
-    this.projectiles = []; this.smokes = [];
+    this.projectiles = []; this.smokes = []; this.swarms = []; this.pk.fill(0);
     for (const P of this.players.values()) this.spawn(P);
     this.room.sendInit();
   }
@@ -1114,7 +1203,8 @@ export class Game {
       if (!s) continue;
       const sp = SPECIES[s.species];
       let flags = (P.alive ? 1 : 0) | (s.blocking ? 2 : 0) | (s.onGround ? 4 : 0) | (s.stunT > 0 ? 8 : 0) | (s.chargeT > 0 ? 16 : 0) | (s.buffT > 0 ? 32 : 0) | (s.dashT > 0 ? 64 : 0)
-        | (s.build >= 0 && P.alive ? 1024 : 0) | (s.down && P.alive ? 2048 : 0) | (s.help && P.alive ? 4096 : 0) | (s.guardOut ? 8192 : 0) | (s.kickT >= 0 && P.alive ? 16384 : 0) | (s.lungeC >= 0 ? 128 : 0) | (s.nockT > 0 ? 256 : 0) | (s.lungeT > 0 && s.combo === 3 ? 512 : 0);
+        | (s.build >= 0 && P.alive ? 1024 : 0) | (s.down && P.alive ? 2048 : 0) | (s.help && P.alive ? 4096 : 0) | (s.guardOut ? 8192 : 0) | (s.kickT >= 0 && P.alive ? 16384 : 0) | (s.lungeC >= 0 ? 128 : 0) | (s.nockT > 0 ? 256 : 0) | (s.lungeT > 0 && s.combo === 3 ? 512 : 0)
+        | ((s.carry | 0) << 15); // (what's in paw to throw: three bits)
       const row = [P.id, r2(s.x), r2(s.y), r2(s.z), Math.round(s.yaw * 1000), Math.round(s.pitch * 1000), Math.max(0, Math.round(P.hp)), flags,
         s.swingN, SPECIES_IDS.indexOf(s.species), Math.round(s.draw * 100), P.team, Math.round(Math.hypot(s.vx, s.vz) * 10), s.combo | 0,
         sp.block ? Math.round((s.guard / sp.block.guard) * 100) : 0];
@@ -1122,7 +1212,7 @@ export class Game {
       if (s.down && P.alive) row.push(Math.round((Math.max(0, P.downT) / DOWN.time) * 100), Math.round(P.revive * 100), P.helper);
       ps.push(row);
     }
-    const pr = this.projectiles.map((p) => [p.id, p.kind === 'arrow' ? 0 : 1, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), p.owner]);
+    const pr = this.projectiles.map((p) => [p.id, p.kind === 'arrow' ? 0 : p.kind === 'item' ? 1 + p.item : 1, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), p.owner]);
     // Repairs under way: how far a broken piece has been raised, or how whole a damaged one is again.
     for (const id of this.mended) this.events.push(this.world.alive[id] ? ['mh', id, Math.round(this.world.hp[id])] : ['mw', id, Math.round((this.work.get(id) || 0) * 100)]);
     this.mended.clear();
@@ -1131,6 +1221,9 @@ export class Game {
     return {
       t: 's', tm: Math.round(this.time * 1000), p: ps, pr, ev,
       sm: this.smokes.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10)]),
+      // Things to pick up: a bit for each one that's there (in the map's order). The bees: where, and tenths of a second left.
+      pk: this.pk.reduce((b, t, i) => (t > 0 ? b : b | (1 << i)), 0),
+      bz: this.swarms.length ? this.swarms.map((s) => [r2(s.x), r2(s.y), r2(s.z), Math.round(s.t * 10), s.team]) : undefined,
       // Siege: round, attackers, phase, clock, banner pulled, banner in dispute, stage, outposts (see postView), which
       // outposts are in dispute (a bit each), overtime, the ram (see ramView).
       g: [this.round, this.attackers(), this.phase, Math.max(0, Math.round(this.phaseT * 10)), Math.round(this.progress * 10), this.contested ? 1 : 0,

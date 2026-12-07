@@ -20,6 +20,7 @@ export function newPlayerState(species, x, y, z, yaw) {
     cd: 0, uses: sp.ability.uses || 1, dashT: 0, // cd: seconds till the skill (or its next use) is back; uses: how many are ready
     chargeT: 0, stunT: 0, buffT: 0,
     guard: sp.block ? sp.block.guard : 0, guardT: 0, guardOut: false, // what's left of the guard, seconds till it starts coming back, worn right down
+    carry: 0, // what's in paw to throw (a number from ITEM_IDS in shared/pickups.js; 0 nothing)
     keen: 0, keenCd: 0, // seconds left in which a blow met by this raise of the guard is a perfect block, and until a raise can be one again
     kickT: -1, kickCd: 0, kickN: 0, // how far into a kick, seconds until the next, and how many
     down: false, downA: 0, quitT: -1, // knocked down, for how long, and how long the give-up button has been held
@@ -30,7 +31,7 @@ export function newPlayerState(species, x, y, z, yaw) {
 
 // Fields the server sends back for its own player so the client can rewind and replay.
 export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'deck', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
-  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'keen', 'keenCd', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
+  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'keen', 'keenCd', 'carry', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
 
 // The fallen friend someone standing here could help up: the nearest within reach that they're facing, with
 // nothing solid between. fallen: [{ id, x, y, z }]. 0 if there's nobody.
@@ -59,7 +60,7 @@ function cool(p, sp, dt) {
 // Everything a creature was in the middle of, dropped.
 export function dropAll(p) {
   p.swing = -1; p.queued = false; p.foil = false; p.ripT = 0; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
-  p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.keen = 0; p.build = -1; p.help = 0;
+  p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.keen = 0; p.build = -1; p.help = 0; p.carry = 0;
 }
 
 // cmd: { mx, mz (-1..1 strafe/forward), yaw, pitch, b (buttons), idle (a stand-in step while input is late),
@@ -81,11 +82,16 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   // Mending a wall takes both paws: no attacking, guarding or skills while at it.
   p.build = !p.help && cmd.defend && (b & BTN.build) && p.stunT <= 0 && p.chargeT <= 0 && p.dashT <= 0 && p.swing < 0 && p.lungeC < 0 ? world.mendTarget(p) : -1;
   if (p.build >= 0) { b &= ~(BTN.attack | BTN.block | BTN.ability); p.draw = 0; }
-  const pressed = b & ~p.prevBtn;
+  let pressed = b & ~p.prevBtn;
   p.prevBtn = b;
   cool(p, sp, dt);
   for (const k of ['dashT', 'chargeT', 'stunT', 'buffT', 'comboT', 'lungeT', 'ripT']) if (p[k] > 0) p[k] = tickDown(p[k], dt);
   const stunned = p.stunT > 0;
+  // Something picked up is in paw (shared/pickups.js): the attack button throws it, and does nothing else until it has.
+  if (p.carry) {
+    if ((pressed & BTN.attack) && !stunned && p.chargeT <= 0 && p.swing < 0 && p.lungeC < 0) { ev.threw = p.carry; p.carry = 0; }
+    b &= ~BTN.attack; pressed &= ~BTN.attack; p.draw = 0;
+  }
 
   // ---- attacks ----
   const w = sp.weapon;

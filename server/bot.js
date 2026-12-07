@@ -6,6 +6,7 @@
 import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 import { RAM, along, ends, fromRam } from '../shared/ram.js';
+import { SWARM } from '../shared/pickups.js';
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -109,6 +110,7 @@ export class Bot {
     else if (ramJ >= 0) this.atRam(ramJ, atk, cmd, dt);
     else if (T) this.hunt(T, K, cmd, dt, atk);
     else this.travel(this.goalFor(atk), cmd, dt, atk);
+    this.shunBees(cmd);
 
     // Holding a spot on the wall isn't being stuck.
     if (this.held) { this.held = false; this.stuckT = this.unstickT = 0; }
@@ -121,6 +123,20 @@ export class Bot {
     if (this.unstickT > 0) { this.unstickT -= dt; cmd.mx = this.strafe; cmd.mz = -0.4; if (Math.random() < 0.1) cmd.b |= BTN.jump; }
     this.lastX = st.x; this.lastZ = st.z;
     return cmd;
+  }
+
+  // ---- the bees out of a thrown hive (shared/pickups.js) ----
+  // Bots leave the things lying about to the players: they don't pick them up or throw them. But nobody stands about
+  // in a swarm of bees: out of it, the shortest way.
+  shunBees(cmd) {
+    const P = this.P, st = P.st;
+    for (const s of this.game.swarms) {
+      const dx = st.x - s.x, dz = st.z - s.z, d = Math.hypot(dx, dz);
+      if (s.team === P.team || d > SWARM.r + 0.8 || Math.abs(st.y + 0.8 - s.y) > 3) continue;
+      const a = d > 0.2 ? Math.atan2(dz, dx) : this.id;
+      this.steer(st.x + Math.cos(a) * 4, st.z + Math.sin(a) * 4, cmd, 1);
+      return;
+    }
   }
 
   // ---- perception ----

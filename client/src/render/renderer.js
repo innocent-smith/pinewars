@@ -15,6 +15,7 @@ import { Effects } from './effects.js';
 import { Viewmodel } from './viewmodel.js';
 import { Butterflies } from './butterflies.js';
 import { Meadow } from './meadow.js';
+import { Pickups } from './pickups.js';
 import { SwingTrail } from './trail.js';
 import { swingPhase } from '../art/creature3d.js';
 import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
@@ -199,6 +200,7 @@ export class Renderer {
     const fine = quality === 'high', kinds = [pineGeometry(7, { fine }), pineGeometry(23, { fine, tiers: fine ? 6 : 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' }),
       birchGeometry(5, summer ? ['#8fae4f', '#a9c062', '#7a9a43'] : undefined, fine), birchGeometry(9, summer ? ['#c8a33e', '#9bb257', '#6c8a3c'] : ['#b9592c', '#d98537', '#c46a2a'], fine),
       ...(summer ? [willowGeometry(13, fine), oakGeometry(17, fine)] : [])];
+    // (shared/pickups.js puts pine cones under the pines by this same rule: change the two together.)
     const kindOf = map.trees.map((t, i) => { if (t.kind === 'willow') return 4; if (t.kind === 'oak') return 5; const h = ((i * 2654435761) >>> 0) / 4294967296; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
     // Sink each trunk to the lowest ground around it so nothing floats on a slope.
     const low = (x, z, r) => Math.min(groundHeight(x - r, z - r), groundHeight(x + r, z - r), groundHeight(x - r, z + r), groundHeight(x + r, z + r), groundHeight(x, z));
@@ -322,6 +324,10 @@ export class Renderer {
       bushes: { mesh: bm.mesh, spots: this.bushSpots }, clocks: grown.clocks || null, blooms: grown.blooms || [], fine: quality === 'high',
       leafy: map.trees.filter((t, i) => kindOf[i] >= 2).map((t) => ({ x: t.x, y: groundHeight(t.x, t.z), z: t.z, s: t.s })), hues: summer ? [2, 2, 3] : [0, 1, 3],
     });
+
+    // Things lying about to pick up and throw.
+    if (this.pickups) this.pickups.held.removeFromParent();
+    this.pickups = new Pickups(scene, map, this.fx);
 
     this.pieces = new PieceRenderer(scene, world, quality === 'high');
     // A falling piece hitting the ground kicks up dust and thumps.
@@ -792,6 +798,18 @@ export class Renderer {
       }
       a.rally.visible = true; a.rally.material.opacity = 0.6 + Math.sin(this.t * 6) * 0.25;
     } else if (a.rally) a.rally.visible = false;
+    // Something picked up is held over the head (and the name moves up out of its way).
+    if ((s.carry | 0) !== (a.carryId | 0)) {
+      if (a.carried) a.group.remove(a.carried);
+      a.carryId = s.carry | 0; a.carried = a.carryId ? this.pickups.mesh(a.carryId) : null;
+      if (a.carried) { if (a.carryId === 3) a.carried.rotation.z = Math.PI / 2; a.group.add(a.carried); }
+      a.tag.position.y = a.c.height + 0.45 + (a.carried ? 0.5 : 0);
+    }
+    if (a.carried) {
+      a.carried.visible = s.alive && !down; a.carried.position.y = a.c.height + CARRY_UP[a.carryId] + Math.sin(this.t * 5 + a.id) * 0.02;
+      // (A hive brings its bees along.)
+      if (a.carryId === 4 && a.carried.visible && a.group.visible) { const w = a.carried.getWorldPosition(this._cw || (this._cw = new THREE.Vector3())); this.pickups.buzz(w.x, w.y, w.z); }
+    }
     // Cartoon stars circle a stunned head.
     if ((s.stunned || down) && s.alive) {
       if (!a.dizzy) { a.dizzy = this.fx.dizzyStars(); a.group.add(a.dizzy); }
@@ -1058,6 +1076,9 @@ export class Renderer {
     // Both paws swing round together behind a turn, and tip into a strafe.
     this.vmCam.rotation.set(sw.y * 0.5 - push.f * 0.02, -sw.x * 0.7, -sw.x * 0.5 + push.s * 0.03, 'YXZ');
     vm.update(p, moving, this.t);
+    // Something picked up fills both paws: it's what shows, until it's thrown.
+    this.pickups.hold(p.carry | 0, this.t, this.vmScene);
+    if (vm.cur) vm.cur.group.visible = !p.carry;
   }
 
   render(dt, showVm) {
@@ -1098,6 +1119,7 @@ export class Renderer {
         grassRipple.value[i].set(q.x || 0, q.z || 0, (q.t || 0) * (q.speed || 0), q.k);
       });
     }
+    this.pickups.update(Math.min(dt, 0.05), this.t, this.camera, this.fx.flying);
     // Creatures push the grass aside as they walk through it (the nearest eight to the camera).
     {
       const c = this.camera.position, arr = grassPush.value, cand = this._pushC || (this._pushC = []);
@@ -1286,6 +1308,9 @@ export function campFire(r, scene, x, z, worldMat) {
   });
   return { fire, spot, flames };
 }
+
+// How far over the top of a head each thing picked up is carried, so it rests there (by its number: shared/pickups.js).
+const CARRY_UP = [0, 0.15, 0.16, 0.11, 0.23];
 
 // The ribbons round one camp (Siege) or both (Conquest, each in its own side's colours), driven as one.
 function ribbonSet(list, own) {

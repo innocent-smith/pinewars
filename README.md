@@ -45,12 +45,26 @@ next can be perfect), a kick is never met perfectly, and a bot's guard, which go
 counts as one a fifth of the time. Numbers: `PERFECT` in `shared/species.js`; the rule is `keen` in `shared/sim.js` and
 `damage` in `server/game.js`. Test: `node tools/netsim/perfect-test.mjs`.
 
+## Things to pick up and throw
+
+Both fields have things lying about that a player can take and throw: **pine cones** under the pines (12 harm, thrown
+fast and flat), **pumpkins** by the buildings (34, heavy: it knocks them back), **fish** on the bank by Brackenford's
+weirs (14, and they reel for 0.45 s) and a **beehive** on a stump each side of the field (8, then a swarm 3.2 m across
+that stings every foe of whoever threw it for 4 every half second, for 6 s; no guard stops a sting). Stand within 1.8 m
+and press the mend button (F, Y, or the Grab button on a phone) to take one; the attack button throws it, and does
+nothing else until it has. Another turns up where it lay after 15 to 45 s. A guard stops a thrown thing as it does an
+arrow (a perfect block too); being knocked down drops it. Players only: bots take nothing and throw nothing, and only
+walk out of a foe's bees. A whole hive keeps a few bees about it, on its stump, over a carrier's head and in the air.
+Numbers and where they lie (worked out from the map, the same on the server and the page): `shared/pickups.js`; the
+rules are `grab`, `throwItem`, `stepItem` and `stepPickups` in `server/game.js`, and `carry` in `shared/sim.js`; drawn
+by `client/src/render/pickups.js`. Test: `node tools/netsim/pickup-test.mjs`.
+
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.
 - **Left click**: attack (hold to lunge). **Right click** or **Q** (hold): block.
 - **Space**: jump. **E** (or Shift): your creature's skill.
-- **F**: build or mend. **B**: switch creature or side.
+- **F**: build or mend, or pick up what's lying beside you (left click throws it). **B**: switch creature or side.
 - **Tab**: scoreboard. **Esc**: pause.
 - Conquest, when knocked out: **Q** and **E** choose where to come back (your camp or a banner you hold).
 
@@ -114,6 +128,8 @@ One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (an
   `maps.js` which map each kind of battle uses (every room runs on its own map)
 - `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners, weirs, and the wildlife:
   ducks, frogs, fish, bats, the heron); `client/src/minimap.js` the Conquest map in the corner
+- Things to pick up and throw: `shared/pickups.js` (what each does, and where they lie on a map) and
+  `client/src/render/pickups.js` (how they look lying, carried, thrown, and the bees)
 - Conquest's opening fly-over (`introCam`) and end-of-battle view over the valley (`endCam`) are in `client/src/game.js`
 - The grass, both maps: `client/src/art/world.js` paints blades onto the ground (`turfTexture`), keeps a ring of turf
   tufts round the camera (`turfRing`, High only, kept off roads, water, floors and tree shade by `turfMask`, and thinned

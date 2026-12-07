@@ -10,7 +10,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
-const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', cone: 'pine cone', pumpkin: 'pumpkin', fish: 'fish', hive: 'beehive', bees: 'swarm of bees', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
 const TEAM_COL = ['#c0502c', '#3d6d9b'];
 
 export class UI {
@@ -469,6 +469,14 @@ export class UI {
 
   guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
   guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
+  // Something picked up: the first time, a word on what to do with it.
+  picked(name) {
+    if (this.toldPick) return;
+    this.toldPick = true;
+    const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'Click';
+    this.toast(`You picked up a ${name}. ${press} to throw it${name === 'beehive' ? ': the bees sting every foe near where it breaks.' : '.'}`, 4200);
+  }
+  stung() { if (this.toldStung) return; this.toldStung = true; this.toast('Bees! Get out of the swarm.', 2600); }
   // A perfect block. mine: I made it (the guard bars flash gold); otherwise it was made against my blow. Either way,
   // the first time, a word on what just happened.
   guardPerfect(mine) {
@@ -567,10 +575,17 @@ export class UI {
       set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
     }
     // A friend to help up, or something to mend, in front of you.
-    const m = s.mend, h = s.help;
-    set('#mend', 'mendOn', !!(m || h), (e, v) => { e.hidden = !v; document.body.classList.toggle('canmend', v); });
-    set('.tb.build', 'helpBtn', !!h, (e, v) => { e.textContent = v ? 'Help' : 'Mend'; });
-    set('#mend-key', 'mendKey', h ? this.helpKey() : this.mendKey(), (e, v) => { e.textContent = v; });
+    // (Failing those: something within reach to pick up, or the thing in your paws to throw.)
+    const m = s.mend, h = s.help, pk = m || h || this.kid ? null : s.pick;
+    set('#mend', 'mendOn', !!(m || h || pk), (e, v) => { e.hidden = !v; });
+    set('#mend', 'mendBtn', !!(m || h || (pk && pk.take)), (e, v) => { document.body.classList.toggle('canmend', v); });
+    set('.tb.build', 'helpBtn', h ? 'Help' : pk ? 'Grab' : 'Mend', (e, v) => { e.textContent = v; });
+    set('#mend-key', 'mendKey', h ? this.helpKey() : pk ? (pk.carry ? (this.mode === 'pad' ? 'RT' : this.mode === 'touch' ? 'Attack' : 'Click') : this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Grab' : 'F') : this.mendKey(), (e, v) => { e.textContent = v; });
+    if (pk) {
+      set('#mend-text', 'mendT', pk.carry ? `Throw the ${pk.carry}` : `Pick up the ${pk.take}`, (e, v) => { e.textContent = v; });
+      set('#mend-bar', 'mendP', 0, (e, v) => { e.style.width = v + '%'; });
+      set('#mend', 'mendB', false, (e, v) => { e.classList.toggle('busy', v); });
+    }
     if (h) {
       set('#mend-text', 'mendT', h.busy ? `Getting ${h.name} up` : `${this.kid ? 'Stand still' : 'Hold'} to get ${h.name} up`, (e, v) => { e.textContent = v; });
       set('#mend-bar', 'mendP', Math.round(h.pct * 100), (e, v) => { e.style.width = v + '%'; });

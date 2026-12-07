@@ -6,6 +6,7 @@ import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
 import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, swingDef, sprayOf } from '../../shared/species.js';
 import { play, setListener, voice, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
+import { ITEMS, ITEM_IDS } from '../../shared/pickups.js';
 import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
@@ -154,6 +155,9 @@ export class ClientGame {
     // Your own arrows are already in the air on screen: learn the server's numbers for them first.
     for (const e of s.ev) if (e[0] === 'fire' && e[1] === this.me) this.r.fx.nameArrow(e[2]);
     if (s.pr) this.r.fx.setProjectiles(s.pr, (id) => this.r.bowOf(id));
+    // Things to pick up: which are there, and any bees about.
+    if (s.pk != null) this.r.pickups.set(s.pk);
+    this.r.pickups.swarms(s.bz || []);
     if (s.sb) for (const [id, k, d, w, c, m, u] of s.sb) this.sb.set(id, { k, d, w, c, m, u });
     const prevG = this.g;
     this.g = s.g; this.gAt = now;
@@ -415,6 +419,13 @@ export class ClientGame {
       case 'hit': {
         const [, att, tgt, dmg, blocked, head, heavy, worn, kicked, rip] = e; // (a kick has its own sound and look, below)
         const pos = this.posOf(tgt);
+        // A bee sting is a prick, not a blow: a spark and a yelp, and a nip at my own view.
+        if (kicked === 2) {
+          if (pos && tgt !== me) { fx.starBurst(pos[0], pos[1] + 0.5, pos[2], 1, true, 1.6); if (Math.random() < 0.3) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
+          if (att === me && tgt !== me) { this.hud.hitmarker(false, false); this.r.showHealth(tgt); }
+          if (tgt === me) { this.kickBy(0.012, (Math.random() - 0.5) * 0.03, 0.6); this.input.rumble(0.3, 0.3, 60); this.hud.hurt(dmg, null, this); if (Math.random() < 0.5) play('hurt', null, 0.5, 1.3); this.hud.stung(); }
+          break;
+        }
         if (att !== me && !kicked) this.r.holdAvatar(att, blocked ? 0.07 : heavy || dmg > 40 ? 0.08 : 0.05);
         if (blocked) {
           const perfect = blocked === 2; // a guard raised just as the blow came in (PERFECT in shared/species.js)
@@ -476,6 +487,39 @@ export class ClientGame {
           this.input.rumble(0.7, 0.3, 140);
           this.hud.hurt(dmg, from, this); play('hurt', null, 0.9); fx.shake(0.25);
         }
+        break;
+      }
+      case 'grab': { // someone took something up off the ground (shared/pickups.js)
+        const [, id, i] = e, p = this.world.map.pickups[i];
+        if (!p) break;
+        play('rustleBreak', id === me ? null : [p.x, p.y + 0.3, p.z], id === me ? 0.55 : 0.4, 1.3);
+        fx.puff(p.x, p.y + 0.15, p.z, { size: 0.3, grow: 0.8, life: 0.4 });
+        if (id === me) { this.input.rumble(0.2, 0.3, 60); this.hud.picked(ITEMS[p.kind].name); }
+        break;
+      }
+      case 'thr': { // ...and threw it
+        const [, id] = e, pos = this.posOf(id);
+        play('swingLight', id === me ? null : pos, 0.9, 0.85);
+        if (id === me) { this.kickBy(-0.012, 0, 1.2); this.input.rumble(0.3, 0.2, 70); }
+        break;
+      }
+      case 'splat': { // ...and it hit someone, or came down somewhere
+        const [, item, x0, y0, z0, hitId] = e, x = x0 / 100, y = y0 / 100, z = z0 / 100, at = [x, y, z], kind = ITEM_IDS[item];
+        if (kind === 'pumpkin') {
+          play('thump', at, 1, 1.15); play('plop', at, 0.9, 0.8);
+          fx.splinters(x, y, z, '#e8862e', 7, 3.6, 0.16); fx.splinters(x, y, z, '#f4c27a', 4, 2.6, 0.1);
+          fx.puff(x, y, z, { size: 0.5, grow: 1.4, life: 0.5 }); fx.word('thud', x, y + 0.7, z, 0.8);
+        } else if (kind === 'fish') {
+          play('plop', at, 1, 1.5); play('hit', at, 0.6, 1.4);
+          fx.starBurst(x, y, z, 4, true, 2.6); if (hitId) fx.word('splosh', x, y + 0.7, z, 0.7);
+        } else if (kind === 'hive') {
+          play('crack', at, 0.8, 1.3); play('strawHit', at, 0.9);
+          fx.splinters(x, y, z, '#e3b656', 8, 3.2, 0.14); fx.puff(x, y, z, { size: 0.5, grow: 1.2, life: 0.5 });
+        } else {
+          play('thunk', at, 0.8, 1.5);
+          fx.splinters(x, y, z, '#8a5a30', 3, 2.4, 0.08); fx.puff(x, y, z, { size: 0.2, grow: 0.6, life: 0.3 });
+        }
+        if (hitId === me) fx.shake(kind === 'pumpkin' ? 0.3 : 0.12);
         break;
       }
       case 'kick': { // an archer's kick landing (or not)
@@ -788,6 +832,15 @@ export class ClientGame {
   }
 
   // Something big going into the river: a ring of spray and a splash.
+  // What the prompt should say about things to pick up: one in paw to throw, or one within reach to take.
+  pickHint() {
+    const p = this.pred;
+    if (!p || p.down) return null;
+    if (p.carry) return { carry: ITEMS[ITEM_IDS[p.carry]]?.name || 'thing' };
+    const i = this.r.pickups.near(p.x, p.y, p.z);
+    return i < 0 ? null : { take: ITEMS[this.world.map.pickups[i].kind].name };
+  }
+
   splash(x, z, size = 1) {
     const L = this.world.map.water ? this.world.map.water.level : groundHeight(x, z);
     const fx = this.r.fx;
@@ -1071,7 +1124,7 @@ export class ClientGame {
         x: lerp(pa[1], pb[1], t) / 100, y: lerp(pa[2], pb[2], t) / 100, z: lerp(pa[3], pb[3], t) / 100,
         yaw: lerpAngle(pa[4] / 1000, pb[4] / 1000, t), pitch: lerp(pa[5], pb[5], t) / 1000, speed: pb[12] / 10, swingN: pb[8], combo: pb[13] | 0, draw: pb[10] / 100 / (SPECIES[sp].weapon.draw || 1),
         lungeC: !!(flags & 128), nocking: !!(flags & 256), lunging: !!(flags & 512), building: !!(flags & 1024), down: !!(flags & 2048), helping: !!(flags & 4096), guardOut: !!(flags & 8192), kicking: !!(flags & 16384), guard: SPECIES[sp].block ? (pb[14] ?? 100) / 100 : null,
-        blocking: !!(flags & 2), stunned: !!(flags & 8), charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
+        blocking: !!(flags & 2), stunned: !!(flags & 8), carry: (flags >> 15) & 7, charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
         hpFrac: Math.max(0, Math.min(1, pb[6] / (SPECIES[sp].hp || 100))),
       });
     }
@@ -1391,7 +1444,7 @@ export class ClientGame {
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       stage: this.mode === 'conquest' ? 0 : g[6] ?? 2, posts: g[7], postCont: g[8] ?? 0, overtime: !!g[9], postNames: this.world.map.outposts?.map((o) => o.name),
-      myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,
+      myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help, pick: this.pickHint(),
       down: this.pred && this.pred.down && this.meRow && this.meRow.length > 15 ? { left: this.meRow[15] / 100, help: this.meRow[16] / 100, by: this.meRow[17] ? this.nameOf(this.meRow[17]) : '', quit: Math.max(0, this.pred.quitT) / DOWN.quit } : null,
     });
   }

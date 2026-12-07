@@ -2,6 +2,7 @@
 import { buildMap, KINDS } from './map.js';
 import { buildBrackenford, KINDS_EXTRA } from './brackenford.js';
 import { BAR } from './species.js';
+import { placePickups } from './pickups.js';
 
 Object.assign(KINDS, KINDS_EXTRA);
 
@@ -10,7 +11,7 @@ export const MODE_MAP = { siege: 'pinehold', conquest: 'brackenford' };
 export const MODES = ['siege', 'conquest'];
 const built = new Map();
 export function mapFor(id) {
-  if (!built.has(id)) built.set(id, withSlots(id === 'brackenford' ? buildBrackenford(KINDS) : buildMap()));
+  if (!built.has(id)) { const map = withSlots(id === 'brackenford' ? buildBrackenford(KINDS) : buildMap()); map.pickups = placePickups(map); built.set(id, map); }
   return built.get(id);
 }
 
