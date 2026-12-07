@@ -10,7 +10,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
-const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', cone: 'pine cone', pumpkin: 'pumpkin', fish: 'fish', hive: 'beehive', bees: 'swarm of bees', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
 const TEAM_COL = ['#c0502c', '#3d6d9b'];
 
 export class UI {
@@ -469,6 +469,27 @@ export class UI {
 
   guardHit() { const g = $('#hud-guard'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
   guardBroke() { this.toast('Block broken! It needs a moment to come back', 2600); }
+  // Something picked up: the first time, a word on what to do with it.
+  picked(name) {
+    if (this.toldPick) return;
+    this.toldPick = true;
+    const press = this.mode === 'touch' ? 'Attack' : this.mode === 'pad' ? 'RT' : 'Click';
+    this.toast(`You picked up a ${name}. ${press} to throw it${name === 'beehive' ? ': the bees sting every foe near where it breaks.' : '.'}`, 4200);
+  }
+  stung() { if (this.toldStung) return; this.toldStung = true; this.toast('Bees! Get out of the swarm.', 2600); }
+  // A perfect block. mine: I made it (the guard bars flash gold); otherwise it was made against my blow. Either way,
+  // the first time, a word on what just happened.
+  guardPerfect(mine) {
+    if (mine) {
+      const G = [$('#hud-guard'), $('#guard-aim')];
+      for (const g of G) { g.classList.remove('perfect'); void g.offsetWidth; g.classList.add('perfect'); }
+      clearTimeout(this.gpT); this.gpT = setTimeout(() => G.forEach((g) => g.classList.remove('perfect')), 700);
+    }
+    this.toldPerfect = this.toldPerfect || {};
+    if (this.toldPerfect[mine]) return;
+    this.toldPerfect[mine] = true;
+    this.toast(mine ? 'Perfect block! A guard raised just before the blow costs nothing and leaves them reeling. Hit back now for more.' : 'They blocked that perfectly: guard up at the last moment. You reel for a moment.', mine ? 4600 : 3600);
+  }
 
   // Time is being added to the clock (an outpost taken, the fort opened): roll up to it when it arrives.
   timeAdded() { this.rollArmed = performance.now() + 2000; }
@@ -554,10 +575,17 @@ export class UI {
       set('#hud-cap-text', 'capText', capText, (e, v) => { e.textContent = v; });
     }
     // A friend to help up, or something to mend, in front of you.
-    const m = s.mend, h = s.help;
-    set('#mend', 'mendOn', !!(m || h), (e, v) => { e.hidden = !v; document.body.classList.toggle('canmend', v); });
-    set('.tb.build', 'helpBtn', !!h, (e, v) => { e.textContent = v ? 'Help' : 'Mend'; });
-    set('#mend-key', 'mendKey', h ? this.helpKey() : this.mendKey(), (e, v) => { e.textContent = v; });
+    // (Failing those: something within reach to pick up, or the thing in your paws to throw.)
+    const m = s.mend, h = s.help, pk = m || h || this.kid ? null : s.pick;
+    set('#mend', 'mendOn', !!(m || h || pk), (e, v) => { e.hidden = !v; });
+    set('#mend', 'mendBtn', !!(m || h || (pk && pk.take)), (e, v) => { document.body.classList.toggle('canmend', v); });
+    set('.tb.build', 'helpBtn', h ? 'Help' : pk ? 'Grab' : 'Mend', (e, v) => { e.textContent = v; });
+    set('#mend-key', 'mendKey', h ? this.helpKey() : pk ? (pk.carry ? (this.mode === 'pad' ? 'RT' : this.mode === 'touch' ? 'Attack' : 'Click') : this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Grab' : 'F') : this.mendKey(), (e, v) => { e.textContent = v; });
+    if (pk) {
+      set('#mend-text', 'mendT', pk.carry ? `Throw the ${pk.carry}` : `Pick up the ${pk.take}`, (e, v) => { e.textContent = v; });
+      set('#mend-bar', 'mendP', 0, (e, v) => { e.style.width = v + '%'; });
+      set('#mend', 'mendB', false, (e, v) => { e.classList.toggle('busy', v); });
+    }
     if (h) {
       set('#mend-text', 'mendT', h.busy ? `Getting ${h.name} up` : `${this.kid ? 'Stand still' : 'Hold'} to get ${h.name} up`, (e, v) => { e.textContent = v; });
       set('#mend-bar', 'mendP', Math.round(h.pct * 100), (e, v) => { e.style.width = v + '%'; });
@@ -655,6 +683,8 @@ export class UI {
         if (!told) this.toast(`Your guard held! ${this.mode === 'touch' ? 'Tap Attack' : this.mode === 'pad' ? 'Press RT' : 'Click'} now to hit straight back.`, 3200);
       });
       if (ripOn) set('#rip-ring', 'ripK', Math.round(Math.min(1, p.ripT / RIPOSTE.window) * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(194.8 * (1 - v / 40))); });
+      // A guard just raised glints for as long as a blow met on it would be a perfect block.
+      set('#guard-aim', 'gKeen', !!bl && !p.down && p.keen > 0, (e, v) => { e.classList.toggle('keen', v); });
       const w = SPECIES[p.species].weapon;
       const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });

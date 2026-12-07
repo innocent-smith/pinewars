@@ -6,6 +6,7 @@ import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
 import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, swingDef, sprayOf } from '../../shared/species.js';
 import { play, setListener, voice, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
+import { ITEMS, ITEM_IDS } from '../../shared/pickups.js';
 import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
@@ -95,6 +96,9 @@ export class ClientGame {
   // Fresh round: pieces back to whole, then whatever the server says is broken or damaged.
   init(msg) {
     this.mode = msg.mode || 'siege';
+    // (What the last battle said of its round is no news of this one: left to stand, a battle left while it raged
+    // would cut the next one's ribbons before its first word came.)
+    this.g = null; this.lastCount = null; this.r.prepLeft = null;
     this.cqv = msg.cq || null; this.tickets0 = msg.tickets0 || 0; this.cqWarned = {}; this.cqLead = undefined;
     this.endCamOff();
     this.hud.cqLast = null; // (so a battle joined under way doesn't show its tickets 'dropping' from the last one's)
@@ -154,6 +158,9 @@ export class ClientGame {
     // Your own arrows are already in the air on screen: learn the server's numbers for them first.
     for (const e of s.ev) if (e[0] === 'fire' && e[1] === this.me) this.r.fx.nameArrow(e[2]);
     if (s.pr) this.r.fx.setProjectiles(s.pr, (id) => this.r.bowOf(id));
+    // Things to pick up: which are there, and any bees about.
+    if (s.pk != null) this.r.pickups.set(s.pk);
+    this.r.pickups.swarms(s.bz || []);
     if (s.sb) for (const [id, k, d, w, c, m, u] of s.sb) this.sb.set(id, { k, d, w, c, m, u });
     const prevG = this.g;
     this.g = s.g; this.gAt = now;
@@ -267,6 +274,7 @@ export class ClientGame {
     const x = mine ? this.pred.x : av.group.position.x, z = mine ? this.pred.z : av.group.position.z, yaw = mine ? this.yaw : av.lastYaw || 0;
     const px = x - Math.sin(yaw) * 1.3, pz = z - Math.cos(yaw) * 1.3, py = mine ? this.pred.y : av.group.position.y;
     for (let i = 0; i < 6; i++) this.r.fx.dust(px + (Math.random() - 0.5) * 0.9, py, pz + (Math.random() - 0.5) * 0.9, 0.4);
+    this.r.ripple(px, pz, 0.85, 10, 0.6); this.r.life.blast(px, pz, 2.6, 0.6); // (the grass round it flattens, and springs back)
     play('thump', mine ? null : [px, py, pz], mine ? 0.8 : 0.9);
     const d = this.r.camera.position.distanceTo({ x: px, y: py, z: pz });
     if (d < 8) this.r.fx.shake(mine ? 0.35 : 0.3 * (1 - d / 8));
@@ -386,7 +394,7 @@ export class ClientGame {
     const fx = this.r.fx;
     const me = this.me;
     switch (e[0]) {
-      case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
+      case 'sw': if (e[2] === 4) this.leapSlam(e[1] === me ? null : e[1]); if (e[1] !== me) { const sp = this.speciesOf(e[1]), pos = this.posOf(e[1]); if (pos) this.r.life.swing(pos[0], pos[2], this.r.avatars.get(e[1])?.lastYaw ?? 0); this.swingSound(sp, e[2] || 1, pos, 0.8); if (Math.random() < (e[2] >= 3 ? 0.7 : 0.3)) voice(sp, 'attack', pos, e[1]); } break;
       case 'fire': if (e[1] !== me) play('twang', this.posOf(e[1])); break;
       case 'shot': { // a beaver's crossbow (my own was drawn as I pulled the trigger)
         if (e[1] === me) break;
@@ -414,31 +422,54 @@ export class ClientGame {
       case 'hit': {
         const [, att, tgt, dmg, blocked, head, heavy, worn, kicked, rip] = e; // (a kick has its own sound and look, below)
         const pos = this.posOf(tgt);
+        // A bee sting is a prick, not a blow: a spark and a yelp, and a nip at my own view.
+        if (kicked === 2) {
+          if (pos && tgt !== me) { fx.starBurst(pos[0], pos[1] + 0.5, pos[2], 1, true, 1.6); if (Math.random() < 0.3) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
+          if (att === me && tgt !== me) { this.hud.hitmarker(false, false); this.r.showHealth(tgt); }
+          if (tgt === me) { this.kickBy(0.012, (Math.random() - 0.5) * 0.03, 0.6); this.input.rumble(0.3, 0.3, 60); this.hud.hurt(dmg, null, this); if (Math.random() < 0.5) play('hurt', null, 0.5, 1.3); this.hud.stung(); }
+          break;
+        }
         if (att !== me && !kicked) this.r.holdAvatar(att, blocked ? 0.07 : heavy || dmg > 40 ? 0.08 : 0.05);
         if (blocked) {
+          const perfect = blocked === 2; // a guard raised just as the blow came in (PERFECT in shared/species.js)
           this.r.guardAvatar(tgt);
-          play(GUARD_SOUND[this.speciesOf(tgt)] || 'clang', pos, 1, (worn || 0) > 45 ? 0.84 : null);
+          // A perfect block rings: the sword clash, pitched right up, whatever the guard is made of.
+          if (perfect) play('clang', pos, 1.15, 1.6);
+          else play(GUARD_SOUND[this.speciesOf(tgt)] || 'clang', pos, 1, (worn || 0) > 45 ? 0.84 : null);
           if ((worn || 0) > 45) play('knockHeavy', pos, 0.45);
           if (this.speciesOf(att) === 'fox' && !kicked) play('thunk', pos, 0.9);
           if (tgt === me && this.pred) {
             // I parried: sparks right in front of me.
             const c = this.r.camera.position, f = { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
-            fx.starBurst(c.x + f.x * 0.9, c.y - 0.25, c.z + f.z * 0.9, 6, true, 2.5);
-            const w = Math.min(1.6, 0.6 + (worn || 0) / 60);
-            this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(0.5, 0.2, 90);
+            fx.starBurst(c.x + f.x * 0.9, c.y - 0.25, c.z + f.z * 0.9, perfect ? 12 : 6, true, perfect ? 4 : 2.5);
+            // (A perfect one hardly moves me: it's whoever swung that reels.)
+            const w = perfect ? 0.4 : Math.min(1.6, 0.6 + (worn || 0) / 60);
+            this.kickBy(0.015 * w, (Math.random() - 0.5) * 0.02 * w, -1 * w); this.input.rumble(perfect ? 0.9 : 0.5, perfect ? 0.5 : 0.2, perfect ? 140 : 90);
             this.r.viewmodel.jolt(this.r.t);
-            this.hud.guardHit();
-          } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word('clang', pos[0], pos[1] + 0.6, pos[2], 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], 5, true, 3.5); }
+            if (perfect) {
+              // The word for it hangs between us, a little above where I'm looking.
+              const ap = this.posOf(att); let wx = c.x + f.x * 1.8, wz = c.z + f.z * 1.8;
+              if (ap) { const dx = ap[0] - c.x, dz = ap[2] - c.z, d = Math.hypot(dx, dz) || 1, k = Math.min(d, 2) / d; wx = c.x + dx * k; wz = c.z + dz * k; }
+              fx.word('perfect', wx, c.y + 0.3, wz, 0.8);
+              this.hud.guardPerfect(true);
+            } else this.hud.guardHit();
+          } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word(perfect ? 'perfect' : 'clang', pos[0], pos[1] + 0.6, pos[2], perfect ? 0.85 : 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], perfect ? 10 : 5, true, perfect ? 4.5 : 3.5); }
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }
           if (pos) { fx.puff(pos[0], pos[1], pos[2], { size: 0.35, grow: 0.9, life: 0.5 }); fx.starBurst(pos[0], pos[1] + 0.4, pos[2], dmg > 40 ? 6 : 3); if (!kicked && (att === me || tgt === me || Math.random() < 0.35)) fx.word('thwack', pos[0], pos[1] + 0.7, pos[2], 0.6); } if (!kicked) { play(heavy ? 'hitHeavy' : HIT_SOUND[this.speciesOf(att)] || 'hit', pos); if (ARMOURED.has(this.speciesOf(tgt))) play('jingle', pos, 1.2, 0.85); } this.r.hurtAvatar(tgt, this.posOf(att)); if (this.speciesOf(att) === 'fox' && !kicked) this.r.arrowInto(tgt, this.posOf(att));
           if (this.speciesOf(att) === 'beaver') for (let i = dmg > 40 ? 3 : dmg > 15 ? 2 : 1; i > 0; i--) this.r.arrowInto(tgt, this.posOf(att), true);
           if (pos) { const ap = this.posOf(att); let dx = 0, dz = 0; if (ap) { const d = Math.hypot(pos[0] - ap[0], pos[2] - ap[2]) || 1; dx = (pos[0] - ap[0]) / d; dz = (pos[2] - ap[2]) / d; } fx.fur(pos[0], pos[1] + 0.2, pos[2], (LOOKS[this.speciesOf(tgt)] || LOOKS.wolf).fur, dmg > 40 ? 5 : 3, dx, dz); } if (tgt !== me && Math.random() < 0.75) voice(this.speciesOf(tgt), 'hurt', pos, tgt); }
         // A riposte that lands: a word for it, and a bright ring to the blow.
-        if (rip && !blocked && pos) { fx.word('riposte', pos[0], pos[1] + 0.8, pos[2], 0.75); play('guardUp', pos, 0.8, 1.9); }
+        // (Harder, and brighter, when it answers a perfect block.)
+        if (rip && !blocked && pos) { fx.word('riposte', pos[0], pos[1] + 0.8, pos[2], rip === 2 ? 0.95 : 0.75); play('guardUp', pos, rip === 2 ? 1 : 0.8, rip === 2 ? 2.2 : 1.9); if (rip === 2) fx.starBurst(pos[0], pos[1] + 0.5, pos[2], 6, true, 4); }
         if (att === me && tgt !== me) {
           // My blow met a guard: a jolt back up the arm (and no combo after it).
-          if (blocked && !kicked && SPECIES[this.speciesOf(me)]?.weapon.kind === 'melee') { this.kickBy(0.02, (Math.random() - 0.5) * 0.02, -2); this.r.viewmodel.jolt(this.r.t); this.input.rumble(0.35, 0.2, 80); }
+          // Met a perfect block, it throws me right off balance.
+          if (blocked && !kicked && SPECIES[this.speciesOf(me)]?.weapon.kind === 'melee') {
+            const k = blocked === 2 ? 2 : 1;
+            this.kickBy(0.02 * k, (Math.random() - 0.5) * 0.02 * k, -2 * k); this.r.viewmodel.jolt(this.r.t); this.input.rumble(k > 1 ? 0.8 : 0.35, k > 1 ? 0.5 : 0.2, k > 1 ? 200 : 80);
+            if (k > 1) { fx.shake(0.3); this.hud.guardPerfect(false); }
+          }
           this.hud.hitmarker(!!head, !!blocked); play(head ? 'headshot' : 'hitmark', null, 0.8);
           this.r.showHealth(tgt);
           if (!blocked) this.input.rumble(0.2, 0.6, dmg > 40 ? 120 : 60);
@@ -457,6 +488,39 @@ export class ClientGame {
           this.input.rumble(0.7, 0.3, 140);
           this.hud.hurt(dmg, from, this); play('hurt', null, 0.9); fx.shake(0.25);
         }
+        break;
+      }
+      case 'grab': { // someone took something up off the ground (shared/pickups.js)
+        const [, id, i] = e, p = this.world.map.pickups[i];
+        if (!p) break;
+        play('rustleBreak', id === me ? null : [p.x, p.y + 0.3, p.z], id === me ? 0.55 : 0.4, 1.3);
+        fx.puff(p.x, p.y + 0.15, p.z, { size: 0.3, grow: 0.8, life: 0.4 });
+        if (id === me) { this.input.rumble(0.2, 0.3, 60); this.hud.picked(ITEMS[p.kind].name); }
+        break;
+      }
+      case 'thr': { // ...and threw it
+        const [, id] = e, pos = this.posOf(id);
+        play('swingLight', id === me ? null : pos, 0.9, 0.85);
+        if (id === me) { this.kickBy(-0.012, 0, 1.2); this.input.rumble(0.3, 0.2, 70); }
+        break;
+      }
+      case 'splat': { // ...and it hit someone, or came down somewhere
+        const [, item, x0, y0, z0, hitId] = e, x = x0 / 100, y = y0 / 100, z = z0 / 100, at = [x, y, z], kind = ITEM_IDS[item];
+        if (kind === 'pumpkin') {
+          play('thump', at, 1, 1.15); play('plop', at, 0.9, 0.8);
+          fx.splinters(x, y, z, '#e8862e', 7, 3.6, 0.16); fx.splinters(x, y, z, '#f4c27a', 4, 2.6, 0.1);
+          fx.puff(x, y, z, { size: 0.5, grow: 1.4, life: 0.5 }); fx.word('thud', x, y + 0.7, z, 0.8);
+        } else if (kind === 'fish') {
+          play('plop', at, 1, 1.5); play('hit', at, 0.6, 1.4);
+          fx.starBurst(x, y, z, 4, true, 2.6); if (hitId) fx.word('splosh', x, y + 0.7, z, 0.7);
+        } else if (kind === 'hive') {
+          play('crack', at, 0.8, 1.3); play('strawHit', at, 0.9);
+          fx.splinters(x, y, z, '#e3b656', 8, 3.2, 0.14); fx.puff(x, y, z, { size: 0.5, grow: 1.2, life: 0.5 });
+        } else {
+          play('thunk', at, 0.8, 1.5);
+          fx.splinters(x, y, z, '#8a5a30', 3, 2.4, 0.08); fx.puff(x, y, z, { size: 0.2, grow: 0.6, life: 0.3 });
+        }
+        if (hitId === me) fx.shake(kind === 'pumpkin' ? 0.3 : 0.12);
         break;
       }
       case 'kick': { // an archer's kick landing (or not)
@@ -487,6 +551,7 @@ export class ClientGame {
         if (mine && this.pred) { const av = this.r.avatar(me, this.pred.species, this.myTeam(), this.nameOf(me), true); av.group.position.set(x, y, z); av.lastYaw = this.yaw; this.tp = 0; this.kickBy(0.12, (Math.random() - 0.5) * 0.3, 6); fx.shake(0.6); this.input.rumble(1, 0.7, 300); }
         this.r.setFall(victim, killer && killer !== victim ? this.posOf(killer) : null);
         for (let i = 0; i < 4; i++) fx.dust(x + (Math.random() - 0.5) * 0.9, y, z + (Math.random() - 0.5) * 0.9, 0.35);
+        this.r.life.blast(x, z, 1.2, 0.4);
         fx.word('oof', x, y + 1.4, z, 0.8);
         play('knockout', [x, y, z], 0.8); setTimeout(() => { if (this.active) play('thump', [x, y, z], 0.7); }, 330);
         voice(this.speciesOf(victim), 'die', mine ? null : [x, y, z], victim);
@@ -606,7 +671,7 @@ export class ClientGame {
         // A call as the skill goes off: the battle cry, but a fox throws its smoke bomb with an effort's grunt.
         if (ab !== 'howl') voice(this.speciesOf(id), ab === 'smoke' || ab === 'barricade' ? 'attack' : 'cry', id === me ? null : pos, id);
         this.r.abilityAvatar(id, ab);
-        if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); }
+        if (ab === 'howl') { fx.howl(pos[0], pos[1] - 1, pos[2]); play('howl', pos); this.r.ripple(pos[0], pos[2], 0.5, 8, 1.1); }
         if (ab === 'dash' && id !== me) play('dash', pos);
         if (ab === 'charge' && id !== me) play('charge', pos);
         if (ab === 'keg') play('fuse', pos);
@@ -616,6 +681,7 @@ export class ClientGame {
       case 'boom': {
         const x = e[1] / 100, y = e[2] / 100, z = e[3] / 100;
         fx.explosion(x, y, z); play('boom', [x, y, z], 1.4);
+        this.r.ripple(x, z, 1.3, 15, 1.1); this.r.life.blast(x, z, 7, 1);
         const near = this.world.map.trees.map((t) => [t, Math.hypot(t.x - x, t.z - z)]).filter(([, d]) => d < 24).sort((a, b) => a[1] - b[1]).slice(0, 3);
         near.forEach(([t], i) => { fx.birds(t.x, t.y + 3.5 * t.s, t.z, x, z, 3 + Math.floor(Math.random() * 3)); if (i === 0) play('flutter', [t.x, t.y + 4, t.z], 0.9); });
         const p = this.pred || this.deathAt;
@@ -767,6 +833,15 @@ export class ClientGame {
   }
 
   // Something big going into the river: a ring of spray and a splash.
+  // What the prompt should say about things to pick up: one in paw to throw, or one within reach to take.
+  pickHint() {
+    const p = this.pred;
+    if (!p || p.down) return null;
+    if (p.carry) return { carry: ITEMS[ITEM_IDS[p.carry]]?.name || 'thing' };
+    const i = this.r.pickups.near(p.x, p.y, p.z);
+    return i < 0 ? null : { take: ITEMS[this.world.map.pickups[i].kind].name };
+  }
+
   splash(x, z, size = 1) {
     const L = this.world.map.water ? this.world.map.water.level : groundHeight(x, z);
     const fx = this.r.fx;
@@ -937,6 +1012,7 @@ export class ClientGame {
       const sp = this.pred.species;
       if (ev.strike) {
         this.swingSound(sp, ev.strike, null, 0.7);
+        if (this.pred.onGround) this.r.life.swing(this.pred.x, this.pred.z, this.yaw);
         if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
         // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
         // The view goes with the blow a little.
@@ -1049,7 +1125,7 @@ export class ClientGame {
         x: lerp(pa[1], pb[1], t) / 100, y: lerp(pa[2], pb[2], t) / 100, z: lerp(pa[3], pb[3], t) / 100,
         yaw: lerpAngle(pa[4] / 1000, pb[4] / 1000, t), pitch: lerp(pa[5], pb[5], t) / 1000, speed: pb[12] / 10, swingN: pb[8], combo: pb[13] | 0, draw: pb[10] / 100 / (SPECIES[sp].weapon.draw || 1),
         lungeC: !!(flags & 128), nocking: !!(flags & 256), lunging: !!(flags & 512), building: !!(flags & 1024), down: !!(flags & 2048), helping: !!(flags & 4096), guardOut: !!(flags & 8192), kicking: !!(flags & 16384), guard: SPECIES[sp].block ? (pb[14] ?? 100) / 100 : null,
-        blocking: !!(flags & 2), stunned: !!(flags & 8), charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
+        blocking: !!(flags & 2), stunned: !!(flags & 8), carry: (flags >> 15) & 7, charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
         hpFrac: Math.max(0, Math.min(1, pb[6] / (SPECIES[sp].hp || 100))),
       });
     }
@@ -1369,7 +1445,7 @@ export class ClientGame {
       gate, gateUp, gateWork: gateUp ? 0 : Math.max(0, ...doors.map((p) => this.r.pieces.work.get(p.id) || 0)),
       round: g[0], attackers: g[1], phase: g[2], phaseT, progress: prog / 20, contested: !!g[5],
       stage: this.mode === 'conquest' ? 0 : g[6] ?? 2, posts: g[7], postCont: g[8] ?? 0, overtime: !!g[9], postNames: this.world.map.outposts?.map((o) => o.name),
-      myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help,
+      myTeam: this.myTeam(), self: this.self, pred: this.pred, sb: this.sb, roster: this.roster, mend, help, pick: this.pickHint(),
       down: this.pred && this.pred.down && this.meRow && this.meRow.length > 15 ? { left: this.meRow[15] / 100, help: this.meRow[16] / 100, by: this.meRow[17] ? this.nameOf(this.meRow[17]) : '', quit: Math.max(0, this.pred.quitT) / DOWN.quit } : null,
     });
   }
