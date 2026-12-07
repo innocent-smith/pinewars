@@ -4,6 +4,7 @@ import { groundHeight } from '../../../shared/terrain.js';
 const groundHeightAt = (p) => groundHeight(p.x, p.z);
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { painted, trs, toonMaterial, outlinedInstanced } from '../art/toon.js';
+import { shapeFor, stumpShape } from './piece-shapes.js';
 import { mixHex } from '../art/palette.js';
 import { BAR } from '../../../shared/species.js';
 
@@ -190,6 +191,14 @@ function kindGeometry(k, fine) {
 // Some kinds draw a little differently from their collision box.
 // Uprights that sag as they weaken, so you can see what's about to go.
 const LEANS = new Set(['log', 'post', 'stakes', 'panel', 'sticks']);
+// No two uprights quite alike: each round timber is turned its own way (so its knots and flutes fall differently),
+// and a palisade log is a little thicker or thinner than the next and not quite plumb.
+const hash = (id, k) => ((Math.imul(id + 1, k) >>> 0) % 4096) / 4096;
+const ROUND = new Set(['log', 'post', 'stone', 'barrel']);
+const _turn = new THREE.Matrix4();
+// (And the gate's left leaf is its right one turned about, so the rings and the straps' leaves meet in the middle.)
+const turnOf = (p) => (p.k === 'door' ? (p.x < 0 ? Math.PI : 0) : ROUND.has(p.k) && Math.abs(p.sx - p.sz) < 0.02 ? hash(p.id, 2654435761) * 6.283 : 0);
+const turned = (m, p) => { const a = turnOf(p); return a ? m.multiply(_turn.makeRotationY(a)) : m; };
 function instanceMatrix(p, out, dmg = 0) {
   let sx = p.sx, sy = p.sy, sz = p.sz;
   // A barricade section is drawn at its true size, turned to its own angle (its box is the upright one round that).
@@ -199,12 +208,13 @@ function instanceMatrix(p, out, dmg = 0) {
   }
   if (p.k === 'roof' || p.k === 'thatch') { sx *= 1.15; sz *= 1.15; }
   let rx = 0, rz = 0;
+  if (p.k === 'log') { const g = 0.97 + hash(p.id, 40503) * 0.12; sx *= g; sz *= g; rx = (hash(p.id, 9973) - 0.5) * 0.045; rz = (hash(p.id, 7919) - 0.5) * 0.03; }
   if (dmg > 0 && LEANS.has(p.k)) {
     const h = ((p.id * 2654435761) >>> 0) / 4294967296;
     const lean = dmg * dmg * 0.16;
-    rx = Math.cos(h * 6.283) * lean; rz = Math.sin(h * 6.283) * lean;
+    rx += Math.cos(h * 6.283) * lean; rz += Math.sin(h * 6.283) * lean;
   }
-  return out.copy(trs(p.x, p.y, p.z, rx, 0, rz, sx, sy, sz));
+  return turned(out.copy(trs(p.x, p.y, p.z, rx, 0, rz, sx, sy, sz)), p);
 }
 
 // What's left standing when a log, post or stake breaks: a jagged stump.
@@ -221,6 +231,19 @@ const STUMPS = new Set(['log', 'post', 'stakes', 'door']);
 const TOPPLE = new Set(['log', 'post', 'stakes', 'panel', 'door', 'rail', 'pillar']);
 const SHATTER = new Set(['crate', 'barrel', 'hay', 'stone', 'logpile', 'ruin', 'sticks']);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+// On High each kind is built at each size it comes in (piece-shapes.js); a roof is one shape stretched, as it was.
+const SHAPED = new Set(['log', 'post', 'door', 'deck', 'step', 'rail', 'panel', 'roof', 'thatch', 'crate', 'barrel', 'hay', 'stakes', 'logpile', 'stone', 'pillar', 'ruin']);
+// Which of a kind's variants each piece is, most of them the plain one: the odd log has fungus or a sprig on it, the
+// odd crate is open and full of acorns, the odd bale has a nest. (A touch of the woods on everything.)
+const VARIANTS = { log: [0, 0, 0, 1, 1, 1, 2, 3], crate: [0, 0, 1, 2], barrel: [0, 0, 1], hay: [0, 1, 2], logpile: [0, 1], stone: [0, 1, 2, 0], panel: [0, 0, 0, 0, 0, 0, 1, 2], pillar: [0, 1, 2, 1], ruin: [0, 1] };
+const variantOf = (p) => { const V = VARIANTS[p.k]; return V ? V[Math.floor(hash(p.id, 7477) * V.length)] : 0; };
+// (Palisade logs come in a dozen heights a hand apart: bucketed, so they share a few shapes and are stretched to fit.)
+const batchKey = (p, fine) => (fine && SHAPED.has(p.k) ? `${p.k}|${p.sx.toFixed(1)}|${p.k === 'log' ? (Math.round(p.sy * 4) / 4).toFixed(2) : p.sy.toFixed(1)}|${p.sz.toFixed(1)}|${variantOf(p)}` : p.k);
+// A piece's own shade, so a wall of logs or a stack of crates doesn't look stamped.
+function shadeOf(p, c) {
+  const v = 0.88 + hash(p.id, 37) * 0.24, w = (hash(p.id, 101) - 0.5) * 0.07;
+  return c.setRGB(v * (1 + w), v * 0.985, v * (0.95 - w));
+}
 
 export class PieceRenderer {
   constructor(scene, world, fine = true) {
@@ -232,22 +255,22 @@ export class PieceRenderer {
     this.work = new Map(); // broken walls being raised: id -> 0..1
     this.rising = new Map(); // barricade sections just built: id -> seconds since
     this.onLand = null; // (x, y, z, size) when a falling piece hits the ground
-    const mat = toonMaterial({ vertexColors: true, cracks: true, wet: true });
+    const mat = toonMaterial({ vertexColors: true, cracks: true, wet: true, detail: true });
     const byKind = new Map();
     // (Pieces the scenery draws itself, like rock and bridge decks, aren't drawn here.)
-    world.pieces.forEach((p) => { if (p.hide) return; if (!byKind.has(p.k)) byKind.set(p.k, []); byKind.get(p.k).push(p); });
+    world.pieces.forEach((p) => { if (p.hide) return; const key = batchKey(p, fine); if (!byKind.has(key)) byKind.set(key, []); byKind.get(key).push(p); });
     const m = new THREE.Matrix4(), c = new THREE.Color();
     for (const [k, list] of byKind) {
-      const geo = kindGeometry(k, fine);
+      const p0 = list[0], shape = fine ? shapeFor(p0.k, p0.sx, p0.sy, p0.sz, variantOf(p0)) : null;
+      const geo = shape ? shape.geo : kindGeometry(p0.k, fine);
       // Per-piece damage for the crack shader (0 whole .. 1 broken).
       const dmgAttr = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
       geo.setAttribute('aDmg', dmgAttr);
-      const { mesh, line } = outlinedInstanced(geo, mat, list.length, 0.0021);
+      // (Only the timbers themselves are inked: a line round every nail and rope strand would be a scribble.)
+      const { mesh, line } = outlinedInstanced(geo, mat, list.length, 0.0021, false, shape ? shape.lined : geo);
       list.forEach((p, i) => {
         mesh.setMatrixAt(i, instanceMatrix(p, m));
-        // A little colour variation so a wall of logs doesn't look stamped.
-        const v = 0.9 + ((p.id * 37) % 11) / 55;
-        mesh.setColorAt(i, c.setRGB(v, v * 0.98, v * 0.95));
+        mesh.setColorAt(i, shadeOf(p, c));
         this.where[p.id] = [k, i];
       });
       mesh.instanceMatrix.needsUpdate = true;
@@ -260,7 +283,7 @@ export class PieceRenderer {
     this.barCount(); // (none built yet)
     // Stumps for broken uprights (drawing only; they're too low to block anyone).
     const ups = world.pieces.filter((p) => STUMPS.has(p.k) && p.y < groundHeightAt(p) + 0.6);
-    const sg = stumpGeometry();
+    const sg = fine ? stumpShape() : stumpGeometry();
     sg.setAttribute('aDmg', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, ups.length)), 1));
     const st = outlinedInstanced(sg, mat, ups.length, 0.0021);
     this.stumpIdx = new Map();
@@ -287,10 +310,10 @@ export class PieceRenderer {
 
   refresh(id) {
     if (!this.where[id]) return;
-    const [k, i] = this.where[id];
-    const b = this.batches.get(k), { mesh } = b;
+    const [key, i] = this.where[id];
+    const b = this.batches.get(key), { mesh } = b;
+    const p = this.world.pieces[id], k = p.k;
     if (k === 'sticks') this.barDirty = true;
-    const p = this.world.pieces[id];
     const dmg = 1 - this.world.hp[id] / p.hp;
     // Straw doesn't crack; everything else shows its damage as spreading ink cracks.
     b.dmg.setX(i, k === 'thatch' || k === 'hay' ? 0 : Math.min(1, Math.max(0, dmg)));
@@ -299,7 +322,7 @@ export class PieceRenderer {
     if (wk > 0) {
       // Going back up: rising out of the ground as it's worked on, pale and not yet solid.
       this.falling.delete(id);
-      mesh.setMatrixAt(i, trs(p.x, p.y, p.z, 0, 0, Math.sin(id * 5.1) * 0.05 * (1 - wk), p.sx * 0.92, p.sy * (0.12 + 0.88 * wk), p.sz * 0.92));
+      mesh.setMatrixAt(i, turned(trs(p.x, p.y, p.z, 0, 0, Math.sin(id * 5.1) * 0.05 * (1 - wk), p.sx * 0.92, p.sy * (0.12 + 0.88 * wk), p.sz * 0.92), p));
     } else if (!this.world.alive[id]) { if (!this.falling.has(id)) mesh.setMatrixAt(i, ZERO); }
     else { this.falling.delete(id); mesh.setMatrixAt(i, instanceMatrix(p, this._m, dmg)); }
     const si = this.stumpIdx.get(id);
@@ -309,9 +332,9 @@ export class PieceRenderer {
       this.stumps.instanceMatrix.needsUpdate = true;
     }
     // Damaged wood darkens toward charcoal.
-    const v = (0.9 + ((p.id * 37) % 11) / 55) * (1 - dmg * 0.45);
+    const v = 1 - dmg * 0.45;
     if (wk > 0) { b.dmg.setX(i, 0); mesh.setColorAt(i, this._c.setRGB(1.18, 1.12, 1.0)); }
-    else mesh.setColorAt(i, this._c.setRGB(v, v * (1 - dmg * 0.1), v * (1 - dmg * 0.15)));
+    else { shadeOf(p, this._c); mesh.setColorAt(i, this._c.setRGB(this._c.r * v, this._c.g * v * (1 - dmg * 0.1), this._c.b * v * (1 - dmg * 0.15))); }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor.needsUpdate = true;
   }
@@ -392,12 +415,12 @@ export class PieceRenderer {
         const F = f.float;
         if (f.t > f.tipT * 0.8) { F.fx += F.flow * (0.6 + Math.min(1, (f.t - f.tipT) * 0.5) * 0.5) * dt; f.spin += dt * 0.15 * Math.sign(f.dx || 1); }
         const x = p.x + F.fx, z = this.world.map.river.zAt(x, F.v), bob = f.t > f.tipT ? Math.sin(f.t * 2.4 + id) * 0.03 : 0;
-        mesh.setMatrixAt(i, trs(x, p.y + f.y + bob - g * 0.3, z, a * f.dz, f.spin * u, -a * f.dx, p.sx * (g > 0 ? sc : 1), p.sy * (g > 0 ? sc : 1), p.sz * (g > 0 ? sc : 1)));
+        mesh.setMatrixAt(i, turned(trs(x, p.y + f.y + bob - g * 0.3, z, a * f.dz, f.spin * u, -a * f.dx, p.sx * (g > 0 ? sc : 1), p.sy * (g > 0 ? sc : 1), p.sz * (g > 0 ? sc : 1)), p));
         mesh.instanceMatrix.needsUpdate = true;
         continue;
       }
       const slide = f.drop > 0.5 ? f.t * 0.9 : 0;
-      mesh.setMatrixAt(i, trs(p.x + f.dx * slide, p.y + f.y - g * 0.3, p.z + f.dz * slide, a * f.dz, (p.k === 'sticks' ? p.ry : 0) + f.spin * u, -a * f.dx, sx, sy, sz));
+      mesh.setMatrixAt(i, turned(trs(p.x + f.dx * slide, p.y + f.y - g * 0.3, p.z + f.dz * slide, a * f.dz, (p.k === 'sticks' ? p.ry : 0) + f.spin * u, -a * f.dx, sx, sy, sz), p));
       mesh.instanceMatrix.needsUpdate = true;
     }
     for (const [id, t] of this.shake) {

@@ -48,15 +48,22 @@ function puffTexture(seed, light, dark, line = 'rgba(58,42,30,.6)') {
 // Flames: a tongue of fire, hot at the heart.
 function flameTexture() {
   return canvasTex(128, 128, (x) => {
-    const tongue = (k, dx, col, ink) => {
-      x.beginPath(); x.moveTo(64 + dx, 8 + (1 - k) * 78);
-      x.bezierCurveTo(64 + 12 * k + dx, 40 + (1 - k) * 50, 64 + 46 * k, 58 + (1 - k) * 34, 64 + 40 * k, 92 + (1 - k) * 12);
-      x.bezierCurveTo(64 + 34 * k, 122, 64 - 34 * k, 122, 64 - 40 * k, 92 + (1 - k) * 12);
-      x.bezierCurveTo(64 - 44 * k, 66 + (1 - k) * 30, 64 - 16 * k, 62 + (1 - k) * 30, 64 + dx, 8 + (1 - k) * 78);
+    // (As a child draws fire: the tip curls over to one side, a smaller lick leaps beside it, and a spark has got away.)
+    const tongue = (k, col, ink) => {
+      const cx = 58, by = 119, h = 106 * k, w = 33 * k;
+      x.beginPath(); x.moveTo(cx - w, by - 22 * k);
+      x.bezierCurveTo(cx - w * 1.25, by - h * 0.5, cx - w * 0.2, by - h * 0.62, cx + w * 0.42, by - h);
+      x.bezierCurveTo(cx + w * 0.2, by - h * 0.74, cx + w * 0.75, by - h * 0.62, cx + w * 0.9, by - h * 0.47);
+      x.bezierCurveTo(cx + w * 1.02, by - h * 0.58, cx + w * 1.3, by - h * 0.66, cx + w * 1.38, by - h * 0.76);
+      x.bezierCurveTo(cx + w * 1.62, by - h * 0.4, cx + w * 1.25, by - 4 * k, cx, by);
+      x.bezierCurveTo(cx - w * 0.7, by, cx - w, by - 8 * k, cx - w, by - 22 * k);
+      x.closePath();
       if (ink) { x.lineWidth = 4; x.lineJoin = 'round'; x.strokeStyle = 'rgba(96,40,18,.75)'; x.stroke(); }
       x.fillStyle = col; x.fill();
     };
-    tongue(1, 5, '#e8652a', true); tongue(0.74, 2, '#f59a2f'); tongue(0.5, -1, '#fbd35c'); tongue(0.27, 0, '#fff6cf');
+    tongue(1, '#e8652a', true); tongue(0.76, '#f59a2f'); tongue(0.52, '#fbd35c'); tongue(0.3, '#fff6cf');
+    x.beginPath(); x.moveTo(27, 24); x.quadraticCurveTo(36, 37, 27, 42); x.quadraticCurveTo(19, 37, 27, 24); x.closePath();
+    x.lineWidth = 3; x.strokeStyle = 'rgba(96,40,18,.7)'; x.stroke(); x.fillStyle = '#f59a2f'; x.fill();
   });
 }
 
@@ -115,6 +122,8 @@ export class Effects {
     this.smokeTex = [puffTexture(21, '#bdb8ad', '#8d887f'), puffTexture(27, '#aaa69b', '#7d7971')];
     this.blastTex = puffTexture(33, '#ffe08a', '#ee8a2c', 'rgba(110,40,16,.75)');
     this.fireTex = flameTexture();
+    // (The same flame the other way round, so a fire of several isn't one flame stamped.)
+    this.fireTexFlip = this.fireTex.clone(); this.fireTexFlip.wrapS = THREE.RepeatWrapping; this.fireTexFlip.repeat.x = -1; this.fireTexFlip.offset.x = 1; this.fireTexFlip.needsUpdate = true;
     this.flashTex = [flashTexture('#fffdf2', '#f7cf62', 91), flashTexture('#ffffff', '#b9d3e6', 47)];
     this.flashes = [];
     for (let i = 0; i < 10; i++) { const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex[0], transparent: true, depthWrite: false, fog: false, depthTest: true })); f.visible = false; f.renderOrder = 4; scene.add(f); this.flashes.push({ s: f, t: 9 }); }

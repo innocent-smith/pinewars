@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, tickToon, initToon, shared, outlineMaterial } from '../art/toon.js';
-import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush, grassRipple, turfMask, turfRing, turfAt } from '../art/world.js';
+import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush, grassRipple, turfMask, turfRing, plantLook } from '../art/world.js';
 import { setCreatureDetail } from '../art/creature3d.js';
 import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, strideOff } from '../art/motion.js';
 import { Pen } from '../art/paint2d.js';
@@ -32,6 +32,8 @@ export const STEP_FEEL = { badger: [1.5, 0.65], mole: [1.15, 0.85], wolf: [1, 1]
 import { rng } from '../art/rng.js';
 import { buildConquest } from './conquest.js';
 import { buildOutposts } from './outposts.js';
+import { buildDressing } from './dressing.js';
+import { lanternPost, campfireShape } from './piece-shapes.js';
 import { buildRam } from './ram.js';
 
 export class Renderer {
@@ -45,6 +47,7 @@ export class Renderer {
     this.sharps = [dpr, dpr * 0.8, dpr * 0.64, 1].map((q) => Math.max(1, q)).filter((q, i, l) => l.indexOf(q) === i);
     this.sharpAt = 0; try { this.sharpAt = Math.min(this.sharps.length - 1, +sessionStorage.getItem('pw.sharp.' + quality) || 0); } catch {}
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high' || touch, powerPreference: 'high-performance' });
+    plantLook.soft = quality === 'high' || touch; // (the picture is smoothed, so plant cards can have feathered edges)
     this.renderer.setPixelRatio(this.sharps[this.sharpAt]);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.autoClear = false;
@@ -190,20 +193,21 @@ export class Renderer {
       return gx * gx + gz * gz > 0.17 ? 'step' : 'stepGrass';
     };
 
-    const worldMat = toonMaterial({ vertexColors: true, wet: true });
+    const worldMat = toonMaterial({ vertexColors: true, wet: true, detail: { scale: 0.42 } });
     // Trees and rocks.
-    const treeMat = toonMaterial({ vertexColors: true, sway: true, wet: true });
+    const treeMat = toonMaterial({ vertexColors: true, sway: true, wet: true, detail: { scale: 0.6, grain: 0, streak: 0.7 } });
     // Mostly pines, of two shapes, and here and there a birch turned gold.
     this.treeSpots = map.trees;
     // (By the river it's high summer: birches still green, willows over the water, an old oak on the isle.)
     const summer = map.mode === 'conquest';
     const fine = quality === 'high', kinds = [pineGeometry(7, { fine }), pineGeometry(23, { fine, tiers: fine ? 6 : 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' }),
       birchGeometry(5, summer ? ['#8fae4f', '#a9c062', '#7a9a43'] : undefined, fine), birchGeometry(9, summer ? ['#c8a33e', '#9bb257', '#6c8a3c'] : ['#b9592c', '#d98537', '#c46a2a'], fine),
-      ...(summer ? [willowGeometry(13, fine), oakGeometry(17, fine)] : [])];
+      ...(summer ? [willowGeometry(13, fine), oakGeometry(17, fine), willowGeometry(13, fine, 'body', 1), willowGeometry(13, fine, 'body', 2)] : [])];
     // (shared/pickups.js puts pine cones under the pines by this same rule: change the two together.)
-    const kindOf = map.trees.map((t, i) => { if (t.kind === 'willow') return 4; if (t.kind === 'oak') return 5; const h = ((i * 2654435761) >>> 0) / 4294967296; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
+    const kindOf = map.trees.map((t, i) => { const h = ((i * 2654435761) >>> 0) / 4294967296; if (t.kind === 'willow') return h < 0.56 ? 4 : h < 0.78 ? 6 : 7; if (t.kind === 'oak') return 5; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
     // Sink each trunk to the lowest ground around it so nothing floats on a slope.
     const low = (x, z, r) => Math.min(groundHeight(x - r, z - r), groundHeight(x + r, z - r), groundHeight(x - r, z + r), groundHeight(x + r, z + r), groundHeight(x, z));
+    let tresses = null, tressMat = null;
     kinds.forEach((geo, k) => {
       const list = map.trees.map((t, i) => [t, i]).filter(([, i]) => kindOf[i] === k);
       if (!list.length) return;
@@ -217,8 +221,9 @@ export class Renderer {
       trees.mesh.computeBoundingSphere(); trees.line.computeBoundingSphere();
       scene.add(trees.mesh, trees.line);
       // A willow's hanging tresses, as their own two-sided, unlined mesh in the same places.
-      if (k === 4) {
-        const hang = new THREE.InstancedMesh(willowGeometry(13, fine, 'tresses'), toonMaterial({ vertexColors: true, sway: true, wet: true, side: THREE.DoubleSide }), list.length);
+      // (Kinds 6 and 7 are willows too: one with a little door between its roots, one with a rope swing.)
+      if (k === 4 || k >= 6) {
+        const hang = new THREE.InstancedMesh(tresses ||= willowGeometry(13, fine, 'tresses'), tressMat ||= toonMaterial({ vertexColors: true, sway: 'hang', wet: true, side: THREE.DoubleSide }), list.length);
         list.forEach(([t, i], j) => { const mm = new THREE.Matrix4(); trees.mesh.getMatrixAt(j, mm); hang.setMatrixAt(j, mm); });
         hang.instanceMatrix.needsUpdate = true; hang.computeBoundingSphere(); hang.name = 'plants';
         scene.add(hang);
@@ -294,6 +299,8 @@ export class Renderer {
     bushes.forEach(([x, z], i) => bm.mesh.setMatrixAt(i, trs(x, low(x, z, 0.5) - 0.1, z, 0, i, 0, 0.7 + (i % 5) * 0.12)));
     bm.mesh.instanceMatrix.needsUpdate = true;
     scene.add(bm.mesh, bm.line);
+    // The well's roof and bucket, toadstools in rings and under the trees, acorns under the oaks.
+    buildDressing(scene, { map, world, road, worldMat, fine });
 
     const blocked = (x, z) => {
       if (road(x, z) > 0.45) return true;
@@ -301,7 +308,7 @@ export class Renderer {
       for (const id of world.boxesIn(x - 0.5, z - 0.5, x + 0.5, z + 0.5)) return true;
       return false;
     };
-    // Turf round the viewer (High only): thick underfoot, gone by a couple of dozen strides off.
+    // Turf round the viewer (High only): a thick coat underfoot, thinning away over a few dozen strides.
     for (const t of this.turfTex || []) t.dispose();
     this.turf = null; this.turfTex = [this.ground.tex, this.groundTurf];
     if (quality === 'high') {
@@ -312,8 +319,7 @@ export class Renderer {
         clear: [...map.trees.map((t) => [t.x, t.z, 0.9 * t.s, 2.3 * t.s]), ...map.rocks.map((q) => [q.x, q.z, 1.05 * q.s, 1.5 * q.s]), ...bushes.map(([x, z]) => [x, z, 0.3, 0.9])],
       });
       this.turfTex.push(mask.tex);
-      this.turf = turfRing(this.ground, mask);
-      this.turf.count = this.turf.geometry.instanceCount;
+      this.turf = turfRing(this.ground, mask); this.turfMask = mask;
       this.thinTurf();
       this.turfIn = mask.at;
       scene.add(this.turf);
@@ -372,24 +378,30 @@ export class Renderer {
         scene.add(group);
         this.pennants.push({ group, pair, on: d.on, home: group.position.clone(), state: 'up', t: 0, vy: 0, spin: 0 });
       }
-      // Torches: a post with a flame and a warm glow, lit at dusk.
+      // Lantern posts: a crooked pole with a little roofed lamp on an iron crook. The posts stand there all day; the
+      // flame and its warm glow come on at dusk.
       {
-        const glowTex = this.glowTex;
+        const glowTex = this.glowTex, lined = [], bare = [], flat = (list) => mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)), false);
         this.torches = [];
         const spots = [[-2.9, FORT.z1 + 0.6], [2.9, FORT.z1 + 0.6], [-3, -21], [3, -21], [0, FORT.z0 - 0.8]];
-        for (const [x, z] of spots) {
+        spots.forEach(([x, z], i) => {
+          const post = lanternPost(i), M = new THREE.Matrix4().makeRotationY(x > 0 ? Math.PI : x < 0 ? 0 : Math.PI / 2).setPosition(x, groundHeight(x, z) - 0.04, z);
+          for (const q of post.lined) lined.push(q.applyMatrix4(M));
+          for (const q of post.bare) bare.push(q.applyMatrix4(M));
           const g = new THREE.Group();
-          g.add(outlined(painted(new THREE.CylinderGeometry(0.05, 0.06, 2.2, 6), MAT.woodDark, trs(0, 1.1, 0)), worldMat, 0.002));
           const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.fx.fireTex, transparent: true, depthWrite: false }));
-          flame.position.y = 2.35; flame.scale.setScalar(0.45);
+          flame.scale.setScalar(0.2);
           const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-          glow.position.y = 2.35; glow.scale.setScalar(3.2);
+          glow.scale.setScalar(3.2);
           g.add(flame, glow);
-          g.position.set(x, groundHeight(x, z), z);
-          g.userData = { flame, glow, ph: Math.random() * 6 };
+          g.position.set(...post.lamp).applyMatrix4(M);
+          g.userData = { flame, glow, ph: Math.random() * 6, lampY: 0, fs: 0.2 };
           g.visible = false;
           scene.add(g); this.torches.push(g);
-        }
+        });
+        const posts = outlined(flat(lined), worldMat, 0.002);
+        posts.add(new THREE.Mesh(flat(bare), worldMat));
+        scene.add(posts);
       }
       // Capture ring drawn on the ground with ink dashes.
       const ringTex = (() => {
@@ -522,7 +534,15 @@ export class Renderer {
   dropShadows() { this.shadows = false; this.light.sun.castShadow = false; this.renderer.shadowMap.enabled = false; this.thinTurf(); this.applyTimeOfDay(); }
   // A machine that can't keep up gets less turf as well: about half once it has given up its shadows, and less again
   // with each step down in sharpness. (The tufts are in shuffled order, so drawing fewer thins it evenly.)
-  thinTurf() { if (this.turf) this.turf.geometry.instanceCount = Math.round(this.turf.count * (this.shadows === false ? 0.55 : 1) * 0.72 ** (this.sharpAt || 0)); }
+  // The turf laid anew in other rings (see TURF in world.js): for trying how thick it can be and what that costs.
+  setTurf(levels) {
+    if (!this.turf) return;
+    this.scene.remove(this.turf);
+    this.turf = turfRing(this.ground, this.turfMask, levels);
+    for (const m of this.turf.children) m.receiveShadow = !!this.shadows;
+    this.thinTurf(); this.scene.add(this.turf);
+  }
+  thinTurf() { if (this.turf) this.turf.userData.thin((this.shadows === false ? 0.55 : 1) * 0.72 ** (this.sharpAt || 0)); }
 
   // A ring spreading through the grass from (x, z): a blast, a slam, a howl. Two at once at most; a new one takes the fainter's place.
   ripple(x, z, power = 1, speed = 13, life = 0.9) {
@@ -1110,10 +1130,8 @@ export class Renderer {
         this._creakAt = this.t + 5 + Math.random() * 7;
       }
     }
-    // The turf goes where the viewer goes (a little ahead, where they're looking), and rings spread through it.
+    // Rings spread through the grass.
     {
-      const c = this.camera.position, f = this.camera.getWorldDirection(this._tf || (this._tf = new THREE.Vector3())), l = Math.hypot(f.x, f.z) || 1;
-      turfAt.value.set(c.x + (f.x / l) * 4.2, c.z + (f.z / l) * 4.2);
       (this.ripples || []).forEach((q, i) => {
         if (q.k > 0) { q.t += dt; q.k = q.t >= q.life ? 0 : q.power * (1 - q.t / q.life) ** 1.5; }
         grassRipple.value[i].set(q.x || 0, q.z || 0, (q.t || 0) * (q.speed || 0), q.k);
@@ -1264,6 +1282,8 @@ export class Renderer {
       this.dragFor = this.avatars.size > 2 && q > 1 / 44 ? (this.dragFor || 0) + q : Math.max(0, (this.dragFor || 0) - q * 2);
       if (this.dragFor > 4 && !this.keepShadows) { this.dragFor = 0; this.sharpAt++; this.thinTurf(); this.renderer.setPixelRatio(this.sharps[this.sharpAt]); try { sessionStorage.setItem('pw.sharp.' + this.quality, this.sharpAt); } catch {} }
     }
+    // The turf is laid where the viewer is looking, as the last thing before the picture's drawn.
+    if (this.turf) this.turf.userData.place(this.camera);
     r.clear();
     r.render(this.scene, this.camera);
     if (showVm && this.viewmodel.cur) { r.clearDepth(); r.render(this.vmScene, this.vmCam); }
@@ -1293,16 +1313,16 @@ export function tentGeometry(team = 0) {
 }
 
 // Logs leaning together in a ring of stones, with flames dancing on them and a glow for dusk.
-export function campFire(r, scene, x, z, worldMat) {
-  const fire = outlined(mergeGeometries([
-    ...[0, 1, 2, 3, 4, 5].map((i) => { const a = (i / 6) * Math.PI * 2 + 0.3; return painted(new THREE.CylinderGeometry(0.055, 0.085, 0.95, 7), i % 2 ? MAT.woodDark : '#6b4730', trs(Math.cos(a) * 0.27, 0.36, Math.sin(a) * 0.27, Math.sin(a) * -0.62, 0, Math.cos(a) * 0.62)); }),
-    ...Array.from({ length: 11 }, (_, i) => { const a = (i / 11) * Math.PI * 2, q = 0.16 + ((i * 7) % 5) * 0.018; return painted(new THREE.IcosahedronGeometry(q, 0), ['#8b8a84', '#77766f', '#9b988f'][i % 3], trs(Math.cos(a) * 0.74, 0.06, Math.sin(a) * 0.74, i, i * 2, 0, 1.15, 0.8, 1)); }),
-    painted(new THREE.CylinderGeometry(0.62, 0.66, 0.05, 14), '#4a3c34', trs(0, 0.02, 0)),
-  ].map((g) => { const o = g.index ? g.toNonIndexed() : g; return o; })), worldMat, 0.002);
+// (seats: stumps to sit on round it; a camp that brings its own leaves them out.)
+export function campFire(r, scene, x, z, worldMat, seats = true) {
+  const gy = groundHeight(x, z), shape = campfireShape(seats, (dx, dz) => groundHeight(x + dx, z + dz) - gy), flat = (list) => mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)), false);
+  const fire = outlined(flat(shape.lined), worldMat, 0.002);
+  fire.add(new THREE.Mesh(flat(shape.bare), worldMat));
   fire.position.set(x, groundHeight(x, z), z); scene.add(fire);
   const spot = [x, groundHeight(x, z) + 0.3, z];
-  const flames = [[0, 0.82, 0, 1.25], [-0.2, 0.62, 0.14, 0.85], [0.2, 0.6, -0.12, 0.8]].map(([fx, fy, fz, sc], i) => {
-    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: r.fx.fireTex, transparent: true, depthWrite: false }));
+  // Five tongues of flame, big and small, some the other way round.
+  const flames = [[0, 0.84, 0, 1.3], [-0.22, 0.62, 0.14, 0.88], [0.22, 0.6, -0.12, 0.82], [0.06, 0.5, 0.26, 0.62], [-0.08, 0.48, -0.26, 0.56]].map(([fx, fy, fz, sc], i) => {
+    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: i % 2 ? r.fx.fireTexFlip : r.fx.fireTex, transparent: true, depthWrite: false }));
     f.position.set(fx, fy, fz); f.scale.setScalar(sc); f.userData = { sc, ph: i * 2.1, y: fy };
     fire.add(f); return f;
   });

@@ -1050,9 +1050,19 @@ export function buildLeg(speciesId, teamId) {
 
 export function buildMallet() {
   const k = new Kit();
-  k.add(CYL(0.018, 0.022, 0.4, 7), MAT.wood, trs(0, 0, 0.13, Math.PI / 2, 0, 0));
-  k.add(CYL(0.062, 0.062, 0.2, 10), MAT.woodDark, trs(0, 0, 0.31));
-  for (const y of [-0.085, 0.085]) k.add(TOR(0.063, 0.012, Math.PI * 2, 12), MAT.leather, trs(0, y, 0.31, Math.PI / 2, 0, 0));
+  k.add(CYL(0.018, 0.023, 0.4, 7), MAT.wood, trs(0, 0, 0.13, Math.PI / 2, 0, 0));
+  for (const z of [-0.03, 0.0, 0.03]) k.add(TOR(0.022, 0.004, Math.PI * 2, 8), MAT.leather, trs(0, 0, z), true);
+  // The head: a short round of a branch, bark left on, its two faces sawn pale with the rings showing; bound to the
+  // haft with cord, and a twig stub where a shoot was lopped.
+  k.add(CYL(0.064, 0.068, 0.2, 9), mixHex(MAT.woodDark, '#5b3a22', 0.4), trs(0, 0, 0.31));
+  for (const y of [-1, 1]) {
+    k.add(CYL(0.058, 0.058, 0.012, 9), '#dfb67f', trs(0, y * 0.101, 0.31));
+    k.add(CYL(0.036, 0.036, 0.006, 9), '#c08f57', trs(0, y * 0.108, 0.31), true);
+    k.add(CYL(0.014, 0.014, 0.006, 7), '#dfb67f', trs(0, y * 0.111, 0.31), true);
+  }
+  for (const y of [-0.05, 0.05]) k.add(TOR(0.068, 0.009, Math.PI * 2, 12), MAT.rope, trs(0, y, 0.31, Math.PI / 2, 0, 0), true);
+  k.add(CYL(0.012, 0.018, 0.035, 5), MAT.woodDark, trs(0.07, 0.02, 0.33, 0, 0, -Math.PI / 2));
+  k.add(SPH(6, 4), '#7ea63f', trs(0.1, 0.02, 0.345, 0.4, 0, -1.1, 0.014, 0.004, 0.034));
   return k.build(0.0024);
 }
 
@@ -1064,14 +1074,18 @@ export function buildBow(s, { ws = 1, pr = 0.06 * s, pawCol = null } = {}) {
   const bow = new THREE.Group();
   bow.name = 'bow';
   const k = new Kit();
-  const g = TOR(R, 0.02, a, 18);
-  g.rotateZ(-Math.PI / 2 - a / 2); g.translate(0, R, 0); g.rotateY(Math.PI / 2);
-  k.add(g, MAT.wood);
+  // (The same arc as ever, so the string and the draw fit; each tip flicked back, where the string's nocked.)
+  const curl = 0.035 * s, limbAt = (t) => { const th = t * a / 2, e = Math.max(0, (Math.abs(t) - 0.8) / 0.2); return V(0, R * (1 - Math.cos(th)) - curl * e * e, R * Math.sin(th) * (1 + 0.03 * e * e)); };
+  k.addPainted(taperTube(Array.from({ length: 15 }, (_, i) => limbAt(i / 7 - 1)), (t) => { const u = Math.abs(2 * t - 1); return 0.026 - 0.015 * u ** 1.4 + Math.sin(t * 23) * 0.0012; }, (t) => { const u = Math.abs(2 * t - 1); return u > 0.93 ? '#4a3626' : mixHex(MAT.wood, Math.sin(t * 31) > 0.3 ? '#c08d58' : MAT.woodDark, 0.22 + u * 0.12); }, 28, 7));
+  // A shoot it never lost, one limb up, and the cord of the grip's binding.
+  { const p = limbAt(0.46); for (const [rx, rz, c, l] of [[-0.5, 0.5, '#8fb548', 0.05], [0.4, -0.7, '#7ea63f', 0.042]]) k.add(SPH(6, 4), c, trs(p.x + 0.012, p.y - 0.01, p.z, rx, 0, rz, 0.018, l, 0.005)); }
   // The paw grips just under the middle, so the arrow on top of it crosses the bow near its centre; the
   // leather runs from under the paw to a little above the arrow.
   const fist = pr / ws, restZ = fist * 0.9 + 0.012, lift = restZ * 0.8; // the paw in the bow's own scale
   k.add(CYL(0.03, 0.03, restZ * 2.2, 8), MAT.leather, trs(0, 0, 0, Math.PI / 2, 0, 0));
-  for (const z of [-1, 1]) k.add(SPH(6, 4), MAT.brass, trs(0, R * (1 - Math.cos(a / 2)), z * R * Math.sin(a / 2), 0, 0, 0, 0.022));
+  for (const z of [-0.8, -0.27, 0.27, 0.8]) k.add(TOR(0.031, 0.0045, Math.PI * 2, 8), darken(MAT.leather, 0.3), trs(0, 0, z * restZ), true);
+  const tip = limbAt(1);
+  for (const z of [-1, 1]) k.add(TOR(0.013, 0.004, Math.PI * 2, 7), MAT.rope, trs(0, tip.y + 0.006, z * (tip.z - 0.012)), true);
   const limbs = k.build(0.0024);
   limbs.name = 'limbs';
   limbs.position.z = lift;
@@ -1093,7 +1107,7 @@ export function buildBow(s, { ws = 1, pr = 0.06 * s, pawCol = null } = {}) {
   const arrow = ak.build(0.0016);
   arrow.name = 'arrow'; arrow.visible = false;
   bow.add(arrow);
-  bow.userData = { tipY: R * (1 - Math.cos(a / 2)), tipZ: R * Math.sin(a / 2), restX: 0.034, restZ, lift };
+  bow.userData = { tipY: tip.y, tipZ: tip.z, restX: 0.034, restZ, lift };
   updateBow(bow, 0, null, false);
   return bow;
 }
@@ -1400,11 +1414,17 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         k.add(CYL(0.017, 0.015, 0.15, 10), MAT.leather, hand(0, 0, 0, Math.PI / 2, 0, 0));
         for (const z of [-0.06, -0.035, -0.01, 0.015, 0.04]) k.add(TOR(0.0165, 0.0035, Math.PI * 2, 10), darken(MAT.leather, 0.3), hand(0, 0, z, 0.25, 0, 0), true);
         k.add(BOX(0.032, 0.075, 0.036), MAT.brass, hand(0, 0, 0.085));
-        for (const sy of [-1, 1]) { k.add(CYL(0.011, 0.015, 0.09, 8), MAT.brass, hand(0, sy * 0.072, 0.09, sy * 0.16, 0, 0)); k.add(SPH(10, 8), MAT.brass, hand(0, sy * 0.118, 0.098, 0, 0, 0, 0.02)); }
+        // (The guard is two leaves, veined, curling toward the blade; the pommel an acorn in its cup. Woodland smithing.)
+        for (const sy of [-1, 1]) {
+          k.add(SPH(6, 4), MAT.brass, hand(0, sy * 0.082, 0.096, sy * 0.3, 0, 0, 0.012, 0.062, 0.027));
+          for (const x of [-1, 1]) k.add(BOX(0.003, 0.094, 0.004), darken(MAT.brass, 0.28), hand(x * 0.0115, sy * 0.08, 0.096, sy * 0.3, 0, 0), true);
+        }
         k.add(SPH(10, 8), T.main, hand(0, 0, 0.085, 0, 0, 0, 0.0185, 0.017, 0.015));
         k.addPainted(bladeGeometry(0.71, 0.078, 0.018).applyMatrix4(hand(0, 0, 0.1, 0, 0, Math.PI / 2)));
-        k.add(SPH(12, 8), MAT.brass, hand(0, 0, -0.092, 0, 0, 0, 0.031, 0.031, 0.024));
-        k.add(SPH(8, 6), T.main, hand(0, 0, -0.112, 0, 0, 0, 0.014, 0.014, 0.008), true);
+        k.add(SPH(10, 6), darken(MAT.brass, 0.28), hand(0, 0, -0.086, 0, 0, 0, 0.032, 0.032, 0.019));
+        k.add(TOR(0.03, 0.005, Math.PI * 2, 12), MAT.brass, hand(0, 0, -0.092), true);
+        k.add(SPH(10, 8), lighten(MAT.brass, 0.12), hand(0, 0, -0.108, 0, 0, 0, 0.026, 0.026, 0.036));
+        k.add(SPH(6, 4), darken(MAT.brass, 0.28), hand(0, 0, -0.146, 0, 0, 0, 0.007), true);
       } else {
         // The shield's face runs across the forearm, so its axis follows the arm (local Y). Planked behind, with two
         // battens and a strap; painted in front, with an iron rim, studs and a boss.
@@ -1425,7 +1445,17 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         k.add(CYL(R * 0.95, R * 0.95, 0.01, 24, false, 1.25 * Math.PI, 0.5 * Math.PI), T.dark, hand(0, -0.054, 0.02), true);
         for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; k.add(SPH(6, 5), MAT.brass, hand(Math.cos(a) * R * 0.86, -0.058, 0.02 + Math.sin(a) * R * 0.86, 0, 0, 0, 0.016 * s, 0.011 * s, 0.016 * s), true); }
         k.add(TOR(R * 0.34, 0.012 * s, Math.PI * 2, 20), MAT.brass, hand(0, -0.058, 0.02, Math.PI / 2, 0, 0), true);
-        k.add(SPH(16, 10), '#a9afb3', hand(0, -0.056, 0.02, 0, 0, 0, 0.083 * s, 0.066 * s, 0.083 * s));
+        k.add(SPH(16, 10), '#a58342', hand(0, -0.056, 0.02, 0, 0, 0, 0.083 * s, 0.062 * s, 0.083 * s));
+        k.add(SPH(8, 6), lighten(MAT.brass, 0.15), hand(0, -0.056 - 0.064 * s, 0.02, 0, 0, 0, 0.022 * s, 0.03 * s, 0.022 * s));
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; k.add(SPH(5, 4), '#8a6c34', hand(Math.cos(a) * 0.057 * s, -0.056 - 0.04 * s, 0.02 + Math.sin(a) * 0.057 * s, 0, 0, 0, 0.012 * s), true); }
+        // Three leaves laid round the boss (whichever way up the shield's held, they sit right), each with its vein.
+        for (let i = 0; i < 3; i++) {
+          const ph = Math.PI / 2 + (i * Math.PI * 2) / 3, cx = Math.cos(ph) * R * 0.6, cz = 0.02 + Math.sin(ph) * R * 0.6;
+          k.add(SPH(6, 4), '#efe2bd', hand(cx, -0.058, cz, 0, Math.PI / 2 - ph, 0, R * 0.125, 0.007, R * 0.27));
+          k.add(BOX(0.005 * s, 0.004, R * 0.42), T.dark, hand(cx, -0.0655, cz, 0, Math.PI / 2 - ph, 0), true);
+        }
+        // Cord round the rim, a turn between each pair of studs.
+        for (let i = 0; i < 10; i++) { const a = ((i + 0.5) / 10) * Math.PI * 2; k.add(TOR(0.027 * s, 0.006 * s, Math.PI * 2, 8), MAT.rope, hand(Math.cos(a) * R, -0.03, 0.02 + Math.sin(a) * R, 0, -a, 0), true); }
       }
       break;
     case 'maul':
@@ -1448,14 +1478,19 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         k.add(BOX(0.085 * m, 0.085 * m, 0.03 * m), MAT.brass, hand(0, 0, hz + 0.135 * m, 0, 0, Math.PI / 4));
         for (const x of [-1, 1]) k.add(BOX(0.018 * m, 0.085 * m, 0.085 * m), MAT.brass, hand(x * 0.13 * m, 0, hz, Math.PI / 4, 0, 0));
         for (const z of [-0.17, -0.145]) k.add(TOR(0.03, 0.007, Math.PI * 2, 12), MAT.rope, hand(0, 0, hz + z * m, 0.2, 0, 0), true);
+        // (The head's a round of oak with a knot still on it, and somebody's tucked a sprig under the lashing.)
+        k.add(CYL(0.022 * m, 0.034 * m, 0.03 * m, 6), MAT.woodDark, hand(0.145 * m, 0.02 * m, hz - 0.02 * m, 0, 0, -Math.PI / 2));
+        k.add(CYL(0.021 * m, 0.021 * m, 0.004, 6), '#d6ad76', hand(0.162 * m, 0.02 * m, hz - 0.02 * m, 0, 0, -Math.PI / 2), true);
+        for (const [y, rz, c, l] of [[0.045, -0.5, '#7ea63f', 0.06], [-0.04, 0.7, '#8fb548', 0.05], [0.012, 0.1, '#6f9a3c', 0.07]]) k.add(SPH(6, 4), c, hand(0.034, y, hz - 0.2 * m - l * 0.3, 1.2, 0, rz, 0.02, 0.006, l));
       }
       break;
     case 'knives':
       k.add(CYL(0.0165, 0.015, 0.105, 8), MAT.leather, hand(0, 0, 0, Math.PI / 2, 0, 0));
       for (const z of [-0.03, -0.01, 0.01, 0.03]) k.add(TOR(0.016, 0.003, Math.PI * 2, 8), T.main, hand(0, 0, z, 0.3, 0, 0), true);
       k.add(BOX(0.022, 0.1, 0.02), MAT.brass, hand(0, 0, 0.06));
-      for (const sy of [-1, 1]) k.add(SPH(8, 6), MAT.brass, hand(0, sy * 0.052, 0.062, 0, 0, 0, 0.0145));
-      k.add(SPH(8, 6), MAT.brass, hand(0, 0, -0.06, 0, 0, 0, 0.021));
+      for (const sy of [-1, 1]) k.add(SPH(6, 4), MAT.brass, hand(0, sy * 0.058, 0.064, sy * 0.35, 0, 0, 0.009, 0.034, 0.017));
+      k.add(SPH(8, 6), darken(MAT.brass, 0.28), hand(0, 0, -0.057, 0, 0, 0, 0.022, 0.022, 0.013));
+      k.add(SPH(8, 6), lighten(MAT.brass, 0.12), hand(0, 0, -0.071, 0, 0, 0, 0.017, 0.017, 0.024));
       k.addPainted(bladeGeometry(0.33, 0.052, 0.013).applyMatrix4(hand(0, 0, 0.07, 0, 0, Math.PI / 2)));
       break;
     case 'bow':
@@ -1474,6 +1509,10 @@ function weaponOn(k, L, T, sg, handY, s, ws = 1) {
         k.addPainted(bar.applyMatrix4(hand(0, 0, hz)));
         k.add(BOX(0.084 * s, 0.1 * s, 0.098 * s), '#6a747b', hand(0, 0, hz));
         for (const x of [-0.043, 0.043]) k.add(SPH(8, 6), MAT.brass, hand(x * s, 0, hz, 0, 0, 0, 0.017 * s), true);
+        // (A jay's feather tied on under the head, for luck.)
+        k.add(TOR(0.025 * s, 0.005 * s, Math.PI * 2, 8), MAT.rope, hand(0, 0, hz - 0.075 * s), true);
+        k.add(SPH(6, 4), '#6f9fc4', hand(0.036 * s, 0.012 * s, hz - 0.15 * s, 0, 0.3, 0.2, 0.016 * s, 0.004 * s, 0.075 * s));
+        k.add(SPH(6, 4), '#e9e2cf', hand(0.03 * s, -0.016 * s, hz - 0.135 * s, 0, 0.22, -0.3, 0.012 * s, 0.004 * s, 0.055 * s));
       }
       break;
   }
