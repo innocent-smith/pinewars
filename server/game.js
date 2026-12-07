@@ -6,7 +6,7 @@ import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK,
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
-import { KINDS } from '../shared/map.js';
+import { KINDS, FORT_KEG } from '../shared/map.js';
 import { RAM, NOSE, along, ends, fromRam, rayRam } from '../shared/ram.js';
 
 export const MAP = mapFor('pinehold');
@@ -798,8 +798,8 @@ export class Game {
       const d = Math.hypot(cx - pr.x, cy - pr.y, cz - pr.z);
       if (d > R) continue;
       if (p.slot) { const b = bars.get(p.bar); if (!b || d < b[0]) bars.set(p.bar, [d, id, cx, cy, cz]); continue; }
-      // (A keg is the one thing that opens a toughened wall quickly: half as much again against it.)
-      this.damagePiece(id, (380 * (1 - d / R) + 60) * (p.wall && p.hp > KINDS[p.k].hp ? 1.5 : 1), owner, cx, cy, cz);
+      // (A keg is the one thing that opens a toughened wall quickly: see FORT_KEG.)
+      this.damagePiece(id, (380 * (1 - d / R) + 60) * (p.wall && p.hp > KINDS[p.k].hp ? FORT_KEG[p.k] ?? 1 : 1), owner, cx, cy, cz);
     }
     if (this.ram?.alive && pr.team !== this.attackers()) {
       const at = this.ramAt(), gy = this.world.ground(at.x, at.z), d = Math.max(0, fromRam(at, pr.x, pr.z) - RAM.wide / 2, pr.y - gy - RAM.tall);
@@ -935,11 +935,31 @@ export class Game {
         if (this.world.alive[id] && CHARGE.light.includes(p.k) && circleRect(e.nx, e.nz, 0.8, p)) this.damagePiece(id, 999, R.by, e.nx, p.y + p.sy / 2, e.nz);
       }
     } else if (att === 0 && grade > 0.08 && !atGate) { R.s = Math.max(0, R.s - RAM.back * dt); R.moving = -1; }
+    if (R.moving) this.ramCrush();
     // At the gate: the log draws back while it's manned, and slams into the doors.
     const doors = this.doors.filter((p) => this.world.alive[p.id]);
     if (atGate && att > def && doors.length) {
       if ((R.swing += dt / RAM.every) >= 1) { R.swing = 0; this.ramStrike(e, doors, R.by); }
     } else R.swing = Math.max(0, R.swing - dt);
+  }
+
+  // A barricade the rolling ram meets, either side's, goes down under it, whole, falling away from it. (One standing
+  // where it's left, unmoving, waits until it moves again.)
+  ramCrush() {
+    const R = this.ram, w = this.world, at = this.ramAt(), e = ends(at), r = RAM.wide / 2;
+    const hit = new Set();
+    for (const id of w.boxesIn(Math.min(e.nx, e.tx) - r, Math.min(e.nz, e.tz) - r, Math.max(e.nx, e.tx) + r, Math.max(e.nz, e.tz) + r, [])) {
+      const p = w.pieces[id];
+      if (!p.slot || hit.has(p.bar) || !w.alive[id]) continue;
+      // (Only one on the ground it rolls along: not one up on a wall-walk over it.)
+      const g = w.ground(p.x, p.z);
+      if (p.y > g + 0.6 || p.y + p.sy < g) continue;
+      if (![0, 0.25, 0.5, 0.75, 1].some((k) => circleRect(e.nx + (e.tx - e.nx) * k, e.nz + (e.tz - e.nz) * k, r, p))) continue;
+      hit.add(p.bar);
+      // (Told from the nearest point of the ram's middle line, so it falls away from the ram, and up over its roof.)
+      const vx = e.nx - e.tx, vz = e.nz - e.tz, k = Math.max(0, Math.min(1, ((p.x - e.tx) * vx + (p.z - e.tz) * vz) / (vx * vx + vz * vz)));
+      this.damagePiece(id, 1e6, this.ownBar(id, R.by) ? null : R.by, e.tx + vx * k, g + RAM.tall - 0.6, e.tz + vz * k);
+    }
   }
 
   ramStrike(e, doors, by) {

@@ -23,9 +23,12 @@ export const KINDS = {
   stone: { hp: 600, mat: 'stone' },
   sticks: { hp: 320, mat: 'wood' },   // a section of a beaver's barricade (see BAR in species.js)
 };
-// Pinehold's palisade and gate are built three times as tough as the same logs and doors elsewhere, so a fort is a
-// fort: a blow or two no longer opens it. (Mending keeps pace: see the server's mend.)
-export const FORT_HP = { log: 480, door: 1500 };
+// Pinehold's palisade is built five times as tough as the same logs elsewhere, and its gate three times, so a fort is a
+// fort: a blow or two no longer opens it, and the gate is the way in. (Mending keeps pace: see the server's mend.)
+export const FORT_HP = { log: 800, door: 1500 };
+// A keg is the one thing that opens them quickly: it does this many times as much to them as to anything else. Against
+// the palisade one opens a gap about a meter wide.
+export const FORT_KEG = { log: 2, door: 1.5 };
 
 export function buildMap() {
   const pieces = [];
