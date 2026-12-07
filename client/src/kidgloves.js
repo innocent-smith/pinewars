@@ -1,11 +1,11 @@
 // Kid Gloves: the whole game on one stick, for a small child. Like the easy steering in a kart game:
 //  - Push the stick and you go. Up runs ahead, a lean to one side curves that way, right over to the side turns on the
-//    spot, and a pull right back turns you round to run the other way. Let go and you stop.
+//    spot, and pulling back walks you backwards (still facing the same way). Let go and you stop.
 //  - The way to the fight (the next banner or outpost) is followed for you while the stick is up: round trees, rocks and
 //    walls, up over a little ledge with a hop, never off the edge of a bridge. Paw prints on the ground lead the way.
 //  - A foe in front (or right beside you) is turned to and fought without a button: blows for a blade, a drawn and loosed
 //    arrow for the bow (a kick for one too close), a spray for the crossbow, and the creature's skill when it fits.
-//    Pull back on the stick to break away and run.
+//    Pull back on the stick to back away from them.
 //  - Standing still next to a fallen friend gets them up; defending, standing still by a broken wall mends it.
 //  - Any button attacks as well, for anyone who wants to press one.
 // All of it is done here, as input: to the server a Kid Gloves player is an ordinary one.
@@ -19,6 +19,13 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
 // A turn toward `want` from `now` this frame: quick when far off, easing in at the end, never past it.
 const ease = (now, want, dt, k, max) => { const e = wrap(want - now); return clamp(e * (1 - Math.exp(-dt * k)), -max * dt, max * dt); };
+// The stick as a kart's: ahead of the middle it's how hard to turn and how fast to go (hard over turns on the spot);
+// behind the middle, straight back walks backwards, and leaning one way as well turns that way while backing.
+// Returns turn (radians a second, + is left) and fwd (-1 to 1).
+function drive(sx, sy, m, a, max) {
+  if (sy >= 0) return { turn: -clamp(a * 2.1, -max, max) * Math.min(1, m * 1.4), fwd: m * Math.max(0.3, Math.cos(a)) };
+  return { turn: -clamp(sx, -1, 1) * max * 0.6, fwd: sy };
+}
 // Light clutter anyone may smash on the way.
 const CLUTTER = new Set(['crate', 'barrel', 'hay']);
 
@@ -30,7 +37,7 @@ export class KidGloves {
 
   // A fresh life: nothing carried over.
   reset() {
-    this.turnV = 0; this.uturn = null; this.back = false; this.target = null; this.findT = 0; this.noLockT = 0;
+    this.turnV = 0; this.uturn = null; this.target = null; this.findT = 0; this.noLockT = 0;
     this.pulseT = 0; this.stuckT = 0; this.jumpT = 0; this.kickT = 0; this.idleT = 0; this.skillAt = -9;
     this.path = null; this.pathI = 0; this.pathT = 0; this.goal = null; this.goalAt = -9; this.printT = 0; this.printS = 0; this.side = 1;
     this.mendT = 0; this.mendYaw = null; this.tv = null; this.piece = -1; this.hop = null; this.stopAt = null; this.ownWayT = 0;
@@ -45,17 +52,14 @@ export class KidGloves {
     this.alive = true;
 
     // The stick: how far it's pushed (m) and which way (a: 0 up, + to the right).
-    let sx = inp.mx, sy = inp.mz;
+    const sx = inp.mx, sy = inp.mz;
     const m = Math.min(1, Math.hypot(sx, sy));
-    if (m < 0.2 || sy > 0.3) this.back = false;
-    // Turned round by a pull back and still pulling: that way is ahead now.
-    if (this.back) sy = Math.abs(sy);
     const a = m < 0.2 ? 0 : Math.atan2(sx, sy);
 
     // Knocked down: crawl the way the stick points (no giving up: a friend may yet come).
     if (p.down) {
       this.target = null; this.uturn = null;
-      if (m >= 0.2) { out.dyaw += -clamp(a * 1.6, -1.6, 1.6) * m * dt; out.mz = m * Math.max(0.15, Math.cos(a)); }
+      if (m >= 0.2) { const d = drive(sx, sy, m, a, 1.6); out.dyaw += d.turn * dt; out.mz = d.fwd; }
       return out;
     }
 
@@ -67,18 +71,14 @@ export class KidGloves {
 
     // ---- who to go for ----
     if ((this.findT -= dt) <= 0) { this.findT = 0.12; this.target = this.noLockT > 0 || !g || g[2] === 'end' ? null : this.pick(p, w, team, eye); }
-    let tgt = this.target != null ? this.aimAt(this.target, p, w, eye, dt) : null;
+    const tgt = this.target != null ? this.aimAt(this.target, p, w, eye, dt) : null;
     if (!tgt) { this.target = null; this.tv = null; }
 
     // ---- the way to the fight ----
     const route = live || prep ? this.route(p, team, atk, sp, dt) : null;
 
     let turn = 0, fwd = 0, side = 0, pitchT = -0.04, smash = -1;
-    // A pull right back turns you round (and out of any fight) to run the other way.
-    if (m >= 0.5 && Math.abs(a) > 2.4 && !this.back && !this.uturn) {
-      this.uturn = { left: Math.PI, dir: sx < -0.08 ? 1 : sx > 0.08 ? -1 : 1 };
-      this.back = true; this.target = null; this.noLockT = 1.1; this.turnV = 0; tgt = null;
-    }
+    // (A turn under way: only after being stuck, see below.)
     if (this.uturn) {
       const step = Math.min(this.uturn.left, 5.2 * dt);
       out.dyaw += step * this.uturn.dir; this.uturn.left -= step; fwd = 0.25 * m;
@@ -92,8 +92,7 @@ export class KidGloves {
       if (w.kind === 'melee' && m < 0.2 && tgt.d > w.range - 0.1 && tgt.d < w.range + 2.2) fwd = 0.75;
     } else {
       if (m >= 0.2) {
-        turn = -clamp(a * 2.1, -2.6, 2.6) * Math.min(1, m * 1.4);
-        fwd = m * Math.max(0.3, Math.cos(a));
+        ({ turn, fwd } = drive(sx, sy, m, a, 2.6));
         // Steered off on purpose: the way lets them be for a moment, then eases back in.
         if (Math.abs(a) > 0.6) this.ownWayT = 2.5;
         // Heading roughly ahead: the way to the fight bends you onto it (and, held up long enough, round to it even if

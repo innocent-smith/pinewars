@@ -3,9 +3,11 @@
 # Runs in CT 105 every two minutes (pinewars-deploy.timer). Each run:
 #   1. asks GitHub where `main` is; nothing to do if that's already up, or already failed;
 #   2. waits for GitHub's tests on that commit, and never deploys one they failed on;
-#   3. builds it in a throwaway node container, ready to go, even while people are playing;
-#   4. swaps it in only once nobody is playing (a deploy restarts the server), the way deploy.sh does: keeps the
-#      old copy, checks health and that the page served is the new one, and puts the old copy back if not.
+#   3. builds it in a throwaway node container;
+#   4. swaps it in right away, even with people playing (Jake, 2026-12-07: never hold a deploy for players). The
+#      restart ends battles in progress: their pages say the game is being updated, reload to the new version and
+#      land on the title screen. Like deploy.sh, it keeps the old copy, checks health and that the page served is
+#      the new one, and puts the old copy back if not.
 # If main moves again before a commit goes out, the newer one goes instead (it holds the older one's work too).
 # It notes what it does in /docker/pinewars/auto-deploy.log. Install or update it with deploy/install-auto-deploy.sh.
 # It never updates itself: a change to this file reaches the server only when that's run again.
@@ -80,11 +82,9 @@ if [ "$(cat "$next/commit" 2>/dev/null)" != "$live" ]; then
   echo "$live" > "$next/commit"
 fi
 
-# 4. Swap it in, but never cut off a battle.
+# 4. Swap it in now, players or not (the log says how many were on).
 players=$(curl -sf --max-time 5 "http://localhost:$PORT/health" | jq '.players // 0' 2>/dev/null) || players=0
-if [ "${players:-0}" -gt 0 ]; then once "wait $live" "$short is built; waiting for the $players player(s) on now to leave"; exit 0; fi
-
-log "deploying $short"
+log "deploying $short (${players:-0} player(s) on)"
 cd "$BASE"
 docker logs -t pinewars >> server.log 2>&1 || true # keep the old container's log (recreating it throws it away)
 tail -c 2000000 server.log > server.log.new && mv server.log.new server.log

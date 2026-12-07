@@ -2,7 +2,7 @@
 // script moves. A 2-a-side room as host, Kid Gloves on. Checks, in turn:
 //   way:    foes sent away, stick held up: does the kid get to the outpost the fight is at?
 //   turn:   stick hard right: the view turns; let go: it stops.
-//   back:   stick pulled back: the view turns round (about half a turn) and the kid runs the other way.
+//   back:   stick pulled back: the kid walks backwards, still facing the same way.
 //   lock:   a foe stood to one side: does the view swing onto them, and with the stick up do blows land?
 //   fox:    as the Fox, a foe 14 m ahead: arrows drawn and loosed, and do they hurt?
 // Usage: [MODE=conquest] node tools/scratch/kid-live.mjs [outdir]   (screenshots go there)
@@ -85,7 +85,13 @@ b = await st();
 await stick(0, 0); await wait(300);
 const turned = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
 const fwd0 = [-Math.sin(a.yaw), -Math.cos(a.yaw)], mv = [b.x - a.x, b.z - a.z];
-console.log(`back: turned ${turned.toFixed(2)} rad, went ${(mv[0] * fwd0[0] + mv[1] * fwd0[1]).toFixed(2)} m along the old facing (negative = back the way)`);
+console.log(`back: turned ${turned.toFixed(2)} rad (should be about 0), went ${(mv[0] * fwd0[0] + mv[1] * fwd0[1]).toFixed(2)} m along the facing (negative = backwards)`);
+
+// Back and to the left: backing while turning left (yaw goes up).
+a = await st();
+await stick(-0.7, 0.7); await wait(1200); await stick(0, 0); await wait(300);
+b = await st();
+{ const f0 = [-Math.sin(a.yaw), -Math.cos(a.yaw)]; console.log(`back-left: turned ${Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)).toFixed(2)} rad (positive = left), went ${((b.x - a.x) * f0[0] + (b.z - a.z) * f0[1]).toFixed(2)} m along the facing`); }
 
 // ---- lock ----
 await dev({ x: 0, z: 40, y: 3 });

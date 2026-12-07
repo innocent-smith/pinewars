@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What's live on the site, and what on GitHub's main isn't yet. There's nothing to run to ship any more: merging into
 # main (or pushing to it) IS the go-ahead (Jake, 2026-12-07). The server checks main every two minutes and deploys it
-# once GitHub's tests have passed on it and nobody is playing (deploy/auto-deploy.sh).
+# once GitHub's tests have passed on it, even with people playing (deploy/auto-deploy.sh).
 #   tools/ship.sh     (or tools/ship.sh --status, the same)
 set -euo pipefail
 SITE=https://pinewars.jrheaton.com
@@ -37,5 +37,5 @@ if known "$up"; then
   n=$(git rev-list --count --no-merges "$up..origin/main")
   echo "On main, not live yet ($n), going out together (tests: $(tests "$main")):"; list "$up..origin/main"
 fi
-echo "It goes once the tests have passed and nobody's playing. If it never goes, the server's notes say why:"
+echo "It goes within two minutes of the tests passing. If it never goes, the server's notes say why:"
 echo "/docker/pinewars/auto-deploy.log in CT 105."
