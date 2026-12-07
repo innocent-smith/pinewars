@@ -1,11 +1,12 @@
 // Siege's gate, walls and ram, checked by hand-placed creatures: the palisade is tough and mends to match, a keg is
-// the quick way through it, and the ram the Lodge's fall brings is pushed, held, rolled back, swung at the gate (which it
-// then keeps from being raised), broken, and built again. Then by bots: attackers push it, defenders go out to it.
+// the quick way through it, and the ram the Lodge's fall brings is pushed, held, rolled back, rolled over barricades,
+// swung at the gate (which it then keeps from being raised), broken, and built again. Then by bots: attackers push it, defenders go out to it.
 // node tools/test/siege-ram.mjs
 let s = 7; Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 const { Game, ROUND, SIEGE } = await import('../../server/game.js');
 const { RAM, NOSE, along } = await import('../../shared/ram.js');
 const { KINDS, FORT_HP } = await import('../../shared/map.js');
+const { BAR } = await import('../../shared/species.js');
 
 let fails = 0, n = 0; const ok = (what, v, x = '') => { n++; if (!v) { fails++; console.log('FAIL', what, x); } };
 const room = { settings: { mode: 'siege', size: 4 }, onMatchOver() {}, sendInit() {} };
@@ -24,12 +25,12 @@ const doors = M.pieces.filter((p) => p.k === 'door');
 
 // The palisade.
 const log = M.pieces.find((p) => p.k === 'log' && p.wall);
-ok('the palisade is three times as tough', log.hp === FORT_HP.log && FORT_HP.log === KINDS.log.hp * 3, log.hp);
-ok('so is the gate', doors.every((p) => p.hp === FORT_HP.door), doors.map((p) => p.hp));
+ok('the palisade is five times as tough', log.hp === FORT_HP.log && FORT_HP.log === KINDS.log.hp * 5, log.hp);
+ok('the gate three times', doors.every((p) => p.hp === FORT_HP.door) && Math.abs(FORT_HP.door / KINDS.door.hp - 3) < 0.15, doors.map((p) => p.hp));
 // A mender keeps pace: a log knocked down by half comes back as fast, for its size, as an ordinary one would.
 W.hp[log.id] = log.hp / 2;
 g.mend(def[0], log.id, 1);
-ok('mending is as much faster', Math.abs(W.hp[log.id] - (log.hp / 2 + 80 * 3)) < 1, W.hp[log.id]);
+ok('mending is as much faster', Math.abs(W.hp[log.id] - (log.hp / 2 + 80 * 5)) < 1, W.hp[log.id]);
 W.hp[log.id] = log.hp;
 // One blow from a badger doesn't break a log any more.
 run(ROUND.prep + 0.1, park);
@@ -38,10 +39,10 @@ at(atk[0], south.x, south.z + 1.6, 0); atk[0].st.pitch = -0.15;
 g.strike(atk[0], 1);
 ok('a badger\'s blow dents a log but leaves it standing', W.alive[south.id] && W.hp[south.id] < south.hp, W.hp[south.id]);
 W.hp[south.id] = south.hp;
-// A keg at the foot of the wall opens a few meters of it.
+// A keg at the foot of the wall opens a gap in it about a meter wide.
 g.explode({ x: south.x, y: south.y + 0.5, z: south.z + 0.4, team: 0, owner: atk[0].id });
 const gone = M.pieces.filter((p) => p.wall && p.k === 'log' && !W.alive[p.id]);
-ok('a keg opens two to four meters of wall', gone.length >= 4 && gone.length <= 8, gone.length);
+ok('a keg opens a gap about a meter wide', gone.length >= 2 && gone.length <= 3, gone.length);
 W.reset(); g.brokenSince = [];
 
 // No ram until the Lodge falls; then one stands by the woodpile.
@@ -75,6 +76,33 @@ ok('alone on the causeway it rolls back', g.ram.s < T.length - 8 - RAM.back * 2.
 s0 = g.ram.s;
 run(3, () => { park(); beside(atk[2]); });
 ok('uphill it goes slower', g.ram.s - s0 < RAM.speed * 3 * 0.75 && g.ram.s - s0 > 0, g.ram.s - s0);
+
+// Barricades in its way go down under it as it rolls, either side's; one beside its track is left alone, and a ram
+// standing still crushes nothing.
+const across = (P, s, side = 0, along_ = false) => {
+  const p = along(T, s), fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = -fz, rz = fx; // (rx, rz): to its right
+  const cx = p.x + rx * side, cz = p.z + rz * side, [ux, uz] = along_ ? [fx, fz] : [rx, rz];
+  const segs = [-2, -1, 0, 1, 2].map((k) => { const x = cx + ux * k * BAR.len, z = cz + uz * k * BAR.len; return { x, y: W.ground(x, z) - 0.08, z, ry: Math.atan2(-uz, ux) }; });
+  const before = new Set(g.bars.map((b, i) => (b ? i : -1)));
+  g.buildBar(P, segs);
+  return g.bars.findIndex((b, i) => b && !before.has(i));
+};
+const barUp = (b) => W.barIds(b).some((id) => W.alive[id]);
+g.ram.s = 3;
+park();
+const bUnder = across(def[1], 3), bAhead = across(def[2], 3 + NOSE + 1.2), bOwn = across(atk[1], 3 + NOSE + 2.2), bBeside = across(def[3], 3 + NOSE + 1.2, 3.4, true);
+ok('four barricades up', [bUnder, bAhead, bOwn, bBeside].every((b) => b >= 0 && barUp(b)), [bUnder, bAhead, bOwn, bBeside]);
+run(1, park);
+ok('a ram standing still crushes nothing', [bUnder, bAhead, bOwn, bBeside].every(barUp));
+events.length = 0;
+run(4, () => { park(); beside(atk[2], 1); beside(atk[3], -1); });
+const crushed = (b) => events.find((e) => e[0] === 'pb' && e[1].includes(W.barIds(b)[2]));
+ok('rolling, it crushes the one it stood in', !barUp(bUnder), g.ram.s);
+ok('and the one ahead of it, the pushers\' doing', !barUp(bAhead) && crushed(bAhead)?.[5] === atk[2].id, crushed(bAhead));
+ok('and its own side\'s', !barUp(bOwn) && crushed(bOwn)?.[5] === 0, crushed(bOwn));
+ok('but not one beside its track', barUp(bBeside));
+ok('it kept going', g.ram.s > 3 + 3.5, g.ram.s);
+for (const b of [bBeside]) g.crumble(b);
 
 // Up against the gate it stays, manned or not.
 g.ram.s = T.length;

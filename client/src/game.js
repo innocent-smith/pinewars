@@ -453,8 +453,6 @@ export class ClientGame {
               fx.word('perfect', wx, c.y + 0.3, wz, 0.8);
               this.hud.guardPerfect(true);
             } else this.hud.guardHit();
-            // Held a blow: the guard bar flashes gold while there's a moment to hit straight back.
-            if (!kicked && this.pred.ripT > 0) play('guardUp', null, 0.7, 1.6);
           } else if (pos) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.55 : 0), pos[1] + 0.2, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.55 : 0), 1.2, 1); fx.word(perfect ? 'perfect' : 'clang', pos[0], pos[1] + 0.6, pos[2], perfect ? 0.85 : 0.7); fx.starBurst(pos[0], pos[1] + 0.3, pos[2], perfect ? 10 : 5, true, perfect ? 4.5 : 3.5); }
         }
         else { if (pos && tgt !== me) { const ap = this.posOf(att), d = ap ? Math.hypot(ap[0] - pos[0], ap[2] - pos[2]) || 1 : 1; fx.flash(pos[0] + (ap ? ((ap[0] - pos[0]) / d) * 0.4 : 0), pos[1] + 0.25, pos[2] + (ap ? ((ap[2] - pos[2]) / d) * 0.4 : 0), heavy || dmg > 40 ? 1.7 : 1.15, 0); }

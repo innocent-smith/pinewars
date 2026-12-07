@@ -157,11 +157,11 @@ In `SIEGE`, `RAM` and the map, all tunable.
 
 | Rule | Value | Was |
 | --- | --- | --- |
-| Palisade log | 480 | 160 |
-| Gate door (each of two) | 1500 | 520 |
-| Mending | three times as fast, so a mended wall feels the same | |
-| A keg against the wall or gate | half as much again | |
-| Blows, arrows and a badger's charge | unchanged, so three times slower against the wall | |
+| Palisade log | 800, five times as tough (480 at first: see "Tougher still") | 160 |
+| Gate door (each of two) | 1500, three times as tough | 520 |
+| Mending | as much faster as each is tougher, so a mended wall feels the same | |
+| A keg | twice as much against the wall, so one opens a gap about a meter wide; half as much again against the gate | |
+| Blows, arrows and a badger's charge | unchanged, so five times slower against the wall and three times against the gate | |
 
 **The ram.** When the Lodge falls, its woodcutters' timber becomes a ram: a covered frame on four wheels with a
 log slung inside, standing by the Lodge's woodpile. It runs on a fixed track, out past the woodpile, onto the road, up
@@ -176,7 +176,8 @@ the causeway to the gate, about 40 m.
 - **Breaking it.** It has 900. Defenders' blows and kegs break it, with arrows counting for a quarter, as against any
   wood. The roof stops arrows, so pushers under it are covered from the walls. A broken ram falls apart where it
   stands, and a new one is ready at the woodpile 40 s later.
-- **Hay in the way** (there's a bale at the foot of the causeway) gets crushed.
+- **In its way.** Hay (there's a bale at the foot of the causeway) and beavers' barricades, either side's, are
+  crushed as it rolls into them. A barricade thrown up where it stands still waits until it moves.
 
 ### Show, don't tell
 
@@ -187,6 +188,7 @@ the causeway to the gate, about 40 m.
 | Rolling back | Same, backward | Same | |
 | Swinging at the gate | The log draws back and slams forward; the doors shudder and splinter, dust bursts out | A deep thump and a crack at the gate | The gate mark wears down (today's) |
 | The gate bursts | Today's door break, both at once | Today's, louder | Today's |
+| Rolling over a barricade | The barricade bursts and its sections topple away from the ram (today's barricade break) | Today's: a crack and the rustle of sticks | |
 | The ram breaks | It falls apart into planks where it stands | Collapse | |
 | A new ram | Knocked together again at the woodpile | Hammering | |
 
@@ -240,8 +242,6 @@ What it says:
   work. A new one comes 40 s later. People will do better, with kegs from the gate towers and by fighting the pushers
   on the berm.
 - **No measurable cost on the server.** Step times moved between 0.4 and 0.8 ms from run to run on either code.
-- **Not yet decided: barricades and the ram.** The ram passes through a beaver's barricade. Should one stop it until
-  it's smashed, as it stops a creature, or should the ram crush it like hay?
 
 **Bots, as built.** A quarter of the attackers, up to five, less any players already at it, push the ram once the fort
 is open and while the gate stands. They're chosen nearest first every couple of seconds and kept on while they live,
@@ -254,13 +254,45 @@ is just inside the sally port.
 **Decided.** The ram can be pushed, and can batter the gate, while the Well still stands: a reward for an attacking
 side that splits up (Erik, 2026-12-06). Bots only push it once the fort is open.
 
+**Decided.** The ram crushes a beaver's barricade, either side's, as it rolls into it, rather than being stopped until
+it's smashed (Erik, 2026-12-06).
+
+### Tougher still
+
+Erik asked for the walls to be tougher again. Measured first on today's code (with the Beaver, the riposte and 40
+barricades), a keg turned out to be what opens the wall: about 9,100 of the attackers' damage to it in a round, against
+2,400 from blows. So how tough the wall is matters less than what a keg does to it. Four versions, 64 rounds each:
+
+| | As it was | Ram crushes barricades | Wall 800, keg 1.5× | Wall 800, keg 2.5× | **Wall 800, keg 2×** |
+| --- | --- | --- | --- | --- | --- |
+| Logs one keg opens | 6 | 6 | none | 6 | **2** |
+| First piece broken, after the fort opens | 44 s | 44 s | 57 s | 49 s | **51 s** |
+| Gate broken | 32 of 36, 57 s | 33 of 36, 57 s | 37 of 40, 60 s | 36 of 39, 55 s | **37 of 42, 55 s** |
+| Attackers in by the gate | 26% | 27% | 46% | 32% | **40%** |
+| South wall | 41% | 39% | 9% | 32% | **20%** |
+| Sally port | 27% | 27% | 43% | 30% | **38%** |
+| Other walls | 7% | 7% | 1% | 6% | **3%** |
+| Banner taken | 17 of 64 (27%) | 17 (27%) | 28 (44%) | 24 (38%) | **28 (44%)** |
+
+We took the last: the palisade five times as tough as plain logs, and a keg twice as strong against it. The gate is
+now plainly the way in, a keg still opens a gap worth throwing it for, and the south wall is still used. A keg doing
+nothing alone (1.5×) leaves the walls almost unused; one opening the same hole as before (2.5×) changes little.
+
+- **The banner rate went up, not down**, from 27% to 44%: the top of its target. The fear was a stalemate. These
+  numbers don't say why; one guess is that attackers now come in together at the gate rather than strung out through
+  gaps. (Any change to the code reshuffles the seeded matches: even the rounds reaching the fort, which none of this
+  touches, ran from 36 to 42. So 17 against 28 is probably a real change, but not a precise one.)
+- **The sally port is now the second way in**, at 38%, and needs nothing broken. It's the next thing to look at if the
+  fort turns out too easy: a door on it is the obvious lever, and still belongs with the moat.
+- **The ram crushing barricades changed nothing measurable** with bots, who rarely throw one in its path.
+
 **Open.** The sally port, above.
 
 ### What could go wrong
 
 - **The fort becomes a stalemate.** Tougher walls could push the banner below its target, since it already sits near
   the bottom of it. The ram is the counterweight. If that's not enough, the walls get less tough before the ram gets
-  stronger.
+  stronger. (Measured, the opposite happened: see "Tougher still".)
 - **Bots won't push the ram well enough to show its value**, though people would. If so, it shows up as rams that
   rarely reach the gate, and needs better bots rather than a stronger ram.
 - **A ram that can't be stopped is boring; one that's always broken is pointless.** Its health and the defenders'
