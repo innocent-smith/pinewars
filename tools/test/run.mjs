@@ -31,6 +31,8 @@ const T = [
   { name: 'matchend', file: 'tools/netsim/matchend.mjs', pass: /12 matches ended: 12 told the players, server would have crashed 0 times/ },
   { name: 'fuzz-siege', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'siege' }, pass: /finished[\s\S]*books balance\s*$/ },
   { name: 'fuzz-conquest', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'conquest' }, pass: /finished[\s\S]*books balance\s*$/ },
+  // The Updates notes on the title screen are well formed.
+  { name: 'updates', file: 'tools/test/updates-check.mjs', noRoot: true, pass: allPass },
   // Siege's stages: the outposts, then the fort, with hand-placed creatures.
   { name: 'siege-stages', file: 'tools/test/siege-stages.mjs', noRoot: true, pass: allPass },
   { name: 'siege-ram', file: 'tools/test/siege-ram.mjs', noRoot: true, pass: allPass },

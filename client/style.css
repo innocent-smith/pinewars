@@ -744,6 +744,23 @@ body:not(.touch):not(.pad) .moves .g.kbm, body.pad .moves .g.pad, body.touch .mo
 .more summary { cursor: pointer; font-weight: 800; } .more p { margin: 8px 0 0; font-size: 15px; } .more .controls { margin-top: 10px; font-size: 15px; }
 @media (max-width: 560px) { .moves { grid-template-columns: 1fr; } }
 
+/* ---- updates: the scroll beside Settings, dated notes newest first; the list scrolls, the heading and Done stay put ---- */
+#btn-updates { position: relative; }
+#btn-updates.fresh::after { content: ""; position: absolute; top: -1px; right: -1px; width: 14px; height: 14px; border-radius: 50%; background: var(--russet); border: 2.5px solid var(--ink); }
+.updates-card { width: min(600px, 100%); gap: 10px; }
+.updates-card h2 { font-size: 36px; }
+.updates-card #updates-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -8px 0 0; padding-right: 8px; overscroll-behavior: contain; }
+.upd { padding: 12px 0 4px; border-top: 2px dashed rgba(42,29,21,.3); }
+.upd:first-child { border-top: 0; padding-top: 0; }
+.upd h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 23px; }
+.upd h3 span { flex: 1 1 260px; }
+.upd time { font: 800 13px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--paper); background: var(--ink-soft); padding: 4px 7px 3px; border-radius: 6px; transform: translateY(-3px); }
+.upd em { font: 800 12px/1 var(--ui); font-style: normal; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); background: var(--gold); padding: 4px 7px 3px; border-radius: 6px; transform: translateY(-3px); }
+.upd ul { margin: 7px 0 0; padding-left: 20px; font-size: 15.5px; }
+.upd li + li { margin-top: 4px; }
+.upd li::marker { color: var(--ink-soft); }
+@media (max-height: 520px) { .updates-card { padding: 12px 16px; gap: 8px; } .updates-card h2 { font-size: 28px; } .upd h3 { font-size: 20px; } .upd ul { font-size: 14.5px; } }
+
 /* ---- phones held sideways: the title's signs fit the height ---- */
 @media (max-height: 520px) {
   #title { justify-content: center; padding-left: max(28px, var(--gutter-l)); }

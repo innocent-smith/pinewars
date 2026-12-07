@@ -122,6 +122,8 @@ The lab plays every sound in the game through the game's own mix, sorted by crea
 tools/ship.sh            # what's live, who's playing, and what's on main that isn't live yet
 ```
 
+**Tell the players.** The scroll button on the title screen (beside Settings) opens the game's updates, and players who haven't read the newest one see a dot on it. When something players will notice goes to main, add a line for it to `client/src/updates.js` in the same pull request: today's entry at the top if there is one, a new dated entry if not. Write it for players (what they'll see or feel, a line each, no code names); `npm test` checks the file is well formed.
+
 `deploy.sh` still deploys straight from Jake's box when that's needed (GitHub down, say). The self-deploy never swaps what's up for something older.
 
 One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (and again after any change to `deploy/auto-deploy.sh` or its timer, since the server never updates its own copy). It logs to `/docker/pinewars/auto-deploy.log` in CT 105.

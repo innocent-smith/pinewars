@@ -11,6 +11,7 @@ import { TitleCast, TITLE_TOD, LINES } from './titlecast.js';
 import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
 import { paperCanvas } from './art/paint2d.js';
 import { useRecorded } from './sound-files.js';
+import { UPDATES } from './updates.js';
 import { SPECIES, SPECIES_IDS } from '../../shared/species.js';
 
 const $ = (s) => document.querySelector(s);
@@ -508,6 +509,27 @@ click('#btn-p-howto', () => ui.overlay('howto', true));
 click('#btn-howto', () => ui.overlay('howto', true));
 click('#btn-howto-close', () => ui.overlay('howto', false));
 click('#btn-settings', () => openSettings());
+
+// ---------- updates (the scroll on the title screen) ----------
+// A dot on the scroll until the newest notes have been opened; inside, notes newer than the last look say New.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayName = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MONTHS[m - 1]} ${dd}${y === new Date().getFullYear() ? '' : ', ' + y}`; };
+const ink = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const newestUpdate = UPDATES[0]?.date || '';
+$('#btn-updates').classList.toggle('fresh', store.get('updatesSeen', '') < newestUpdate);
+function openUpdates() {
+  const seen = store.get('updatesSeen', '');
+  $('#updates-list').innerHTML = UPDATES.map((u) => `<article class="upd">
+    <h3><time datetime="${u.date}">${dayName(u.date)}</time>${seen && u.date > seen ? '<em>New</em>' : ''}<span>${ink(u.title)}</span></h3>
+    <ul>${u.items.map((i) => `<li>${ink(i)}</li>`).join('')}</ul></article>`).join('');
+  store.set('updatesSeen', newestUpdate);
+  $('#btn-updates').classList.remove('fresh');
+  ui.overlay('updates', true);
+  $('#updates-list').scrollTop = 0; $('#updates .menu-card').scrollTop = 0;
+  $('#btn-updates-close').focus({ preventScroll: true });
+}
+click('#btn-updates', openUpdates);
+click('#btn-updates-close', () => ui.overlay('updates', false));
 click('#btn-reconnect', () => { clearTimeout(retryT); retry = 0; ui.overlay('lost', false); const code = room && room.code; room = null; if (code) connect({ mode: 'join', code }); else ui.show('title'); });
 click('#btn-lost-home', () => { ui.overlay('lost', false); leaveRoom(); });
 
@@ -575,7 +597,7 @@ $('#clickplay').addEventListener('click', () => { initAudio(); input.lock(); });
 
 // ---------- controller in menus ----------
 function topLayer() {
-  for (const id of ['lost', 'settings', 'howto', 'pause', 'switch', 'results']) if (!$('#' + id).hidden) return $('#' + id);
+  for (const id of ['lost', 'settings', 'howto', 'updates', 'pause', 'switch', 'results']) if (!$('#' + id).hidden) return $('#' + id);
   if (game.active && !$('#dead').hidden) return $('#dead');
   if (!$('#muster').hidden) return $('#muster');
   if (!$('#lobby').hidden) return $('#lobby');
@@ -615,6 +637,7 @@ function padMenus() {
     if (b === 1) {
       if (!$('#settings').hidden) ui.overlay('settings', false);
       else if (!$('#howto').hidden) ui.overlay('howto', false);
+      else if (!$('#updates').hidden) ui.overlay('updates', false);
       else if (!$('#pause').hidden) closePause();
       else if (!$('#switch').hidden) closeSwitch();
       else if (!$('#muster').hidden) musterBack();

@@ -47,7 +47,7 @@ export class UI {
   img(sp, team, cls = '') { const p = this.pic(sp, team); return p ? `<img${cls ? ` class="${cls}"` : ''} src="${p}" alt="">` : ''; }
 
   overlay(id, on) { $('#' + id).hidden = !on; }
-  anyOverlay() { return ['results', 'switch', 'pause', 'settings', 'howto', 'lost'].some((id) => !$('#' + id).hidden); }
+  anyOverlay() { return ['results', 'switch', 'pause', 'settings', 'howto', 'updates', 'lost'].some((id) => !$('#' + id).hidden); }
 
   // ---------- choosing a side and a creature ----------
   openMuster(team, sp, mode = 'siege') {
