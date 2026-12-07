@@ -6,6 +6,7 @@
 import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 import { RAM, along, ends, fromRam } from '../shared/ram.js';
+import { SWARM } from '../shared/pickups.js';
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -48,7 +49,10 @@ export class Bot {
     this.wall = null; this.wallT = 0; this.climbT = 0;
     this.known.clear(); this.alarm = null; this.seeing = false; this.tend = 0; this.watchAt = null;
     // Now and then a bot changes species between lives.
-    if (Math.random() < 0.25) P.want = pickSpecies(this.game.isAttacker(P));
+    if (Math.random() < 0.25) {
+      const others = [...g.players.values()].filter((Q) => Q !== P && Q.team === P.team).map((Q) => Q.want || Q.st.species);
+      P.want = pickSpecies(g.isAttacker(P), others);
+    }
   }
 
   think(dt) {
@@ -60,7 +64,8 @@ export class Bot {
 
     if ((this.errT -= dt) <= 0) {
       this.errT = rnd(0.4, 0.8);
-      const k = sp.weapon.kind === 'bow' ? 0.035 : 0.07;
+      // (A bow's is wider than it was: a bot's arrows were landing six times in ten, far surer than a person's.)
+      const k = sp.weapon.kind === 'bow' ? 0.055 : 0.07;
       this.err = rnd(-k, k); this.errP = rnd(-k, k) * 0.6;
     }
     if ((this.strafeT -= dt) <= 0) { this.strafeT = rnd(0.6, 1.6); this.strafe = Math.random() < 0.5 ? -1 : 1; }
@@ -109,6 +114,7 @@ export class Bot {
     else if (ramJ >= 0) this.atRam(ramJ, atk, cmd, dt);
     else if (T) this.hunt(T, K, cmd, dt, atk);
     else this.travel(this.goalFor(atk), cmd, dt, atk);
+    this.shunBees(cmd);
 
     // Holding a spot on the wall isn't being stuck.
     if (this.held) { this.held = false; this.stuckT = this.unstickT = 0; }
@@ -121,6 +127,20 @@ export class Bot {
     if (this.unstickT > 0) { this.unstickT -= dt; cmd.mx = this.strafe; cmd.mz = -0.4; if (Math.random() < 0.1) cmd.b |= BTN.jump; }
     this.lastX = st.x; this.lastZ = st.z;
     return cmd;
+  }
+
+  // ---- the bees out of a thrown hive (shared/pickups.js) ----
+  // Bots leave the things lying about to the players: they don't pick them up or throw them. But nobody stands about
+  // in a swarm of bees: out of it, the shortest way.
+  shunBees(cmd) {
+    const P = this.P, st = P.st;
+    for (const s of this.game.swarms) {
+      const dx = st.x - s.x, dz = st.z - s.z, d = Math.hypot(dx, dz);
+      if (s.team === P.team || d > SWARM.r + 0.8 || Math.abs(st.y + 0.8 - s.y) > 3) continue;
+      const a = d > 0.2 ? Math.atan2(dz, dx) : this.id;
+      this.steer(st.x + Math.cos(a) * 4, st.z + Math.sin(a) * 4, cmd, 1);
+      return;
+    }
   }
 
   // ---- perception ----
@@ -962,8 +982,13 @@ function ramCrew(g) {
   return crew;
 }
 
-export function pickSpecies(attacking) {
-  const pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf', 'beaver'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole', 'beaver'];
+// What a bot plays next. Never past a side's share of archers (one in eight, at least one): a wall lined with foxes,
+// each a surer shot than a person, made attacking a misery once battles were 16 a side. others: the creatures already
+// on that side (players' too); size: how many the side will have.
+export const FOX_SHARE = 1 / 8;
+export function pickSpecies(attacking, others = [], size = others.length + 1) {
+  let pool = attacking ? ['badger', 'mole', 'wolf', 'wolf', 'hare', 'fox', 'badger', 'wolf', 'beaver'] : ['wolf', 'wolf', 'fox', 'fox', 'badger', 'hare', 'mole', 'beaver'];
+  if (others.filter((s) => s === 'fox').length >= Math.max(1, Math.round(size * FOX_SHARE))) pool = pool.filter((s) => s !== 'fox');
   return pool[Math.floor(Math.random() * pool.length)];
 }
 

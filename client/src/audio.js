@@ -5,7 +5,7 @@
 // generated reverb so the forest has some air. Ambience (wind, birds) and menu music have their own levels.
 let meterNode = null, muffleNode = null;
 import { SR, LEVEL } from './sound-levels.js';
-let ctx = null, master = null, sfx = null, amb = null, mus = null, verb = null, noiseBuf = null;
+let ctx = null, master = null, sfx = null, amb = null, bedBus = null, mus = null, verb = null, noiseBuf = null;
 const vol = { master: 0.7, music: 0.5 };
 
 export function initAudio() {
@@ -26,6 +26,12 @@ export function initAudio() {
   const lo = ctx.createBiquadFilter(); lo.type = 'lowshelf'; lo.frequency.value = 105; lo.gain.value = -2;
   sfx.connect(hi); hi.connect(lo); lo.connect(master);
   amb = ctx.createGain(); amb.gain.value = 0.55; amb.connect(master);
+  // The beds (wind, rain, the river, the evening's insects) never stop, so they're shaped to leave room for what you
+  // play by: nothing under 130 Hz, where feet and blows thump, and a broad dip round 3.5 kHz, where footsteps, a coat
+  // of mail and a swing far off are heard and the ear is keenest. (Birds and the odd call go round it: they come and go.)
+  bedBus = ctx.createBiquadFilter(); bedBus.type = 'highpass'; bedBus.frequency.value = 130; bedBus.Q.value = -3; // (in dB for this kind: a plain slope)
+  const pocket = ctx.createBiquadFilter(); pocket.type = 'peaking'; pocket.frequency.value = 3500; pocket.Q.value = 0.7; pocket.gain.value = -4.5;
+  bedBus.connect(pocket); pocket.connect(amb);
   mus = ctx.createGain(); mus.gain.value = vol.music * 0.5; mus.connect(master);
   // Reverb: a convolver fed with decaying noise.
   verb = ctx.createConvolver();
@@ -410,7 +416,7 @@ export function setAmbienceMood(k) { ambMood = k; if (eveNodes) eveNodes.g.gain.
 function startEvening() {
   const buf = bedBuf('evening');
   if (!buf || !ambOn || eveNodes) return;
-  const g = ctx.createGain(); g.gain.value = 0; g.connect(amb);
+  const g = ctx.createGain(); g.gain.value = 0; g.connect(bedBus);
   eveNodes = { g, stop: bedLoop(buf, g) };
   g.gain.setTargetAtTime(eveLevel(), ctx.currentTime, 1);
 }
@@ -425,7 +431,7 @@ export function setWindGust(k) {
   else f.Q.setTargetAtTime(0.6 + 0.5 * Math.min(1, k), t, 0.6);
 }
 function startWind(first) {
-  const buf = bedBuf('wind'), g = ctx.createGain(), t = ctx.currentTime; g.gain.value = 0; g.connect(amb);
+  const buf = bedBuf('wind'), g = ctx.createGain(), t = ctx.currentTime; g.gain.value = 0; g.connect(bedBus);
   if (buf) {
     // A recording: a gust opens it up as well as swelling it.
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 8000 + 10000 * Math.min(1, gustK); f.connect(g);
@@ -484,7 +490,7 @@ export function setRiver(k) {
   riverK = k;
   if (!riverNodes) {
     if (k <= 0.001 || !ambOn) return;
-    const g = ctx.createGain(); g.gain.value = 0; g.connect(amb);
+    const g = ctx.createGain(); g.gain.value = 0; g.connect(bedBus);
     const sv = ctx.createGain(); sv.gain.value = 0.25; g.connect(sv); sv.connect(verb);
     const buf = bedBuf('river');
     if (buf) riverNodes = { g, rec: BED.river, stop: bedLoop(buf, g) };
@@ -722,7 +728,9 @@ export function setRush(k) {
 let rainNodes = null, rainWanted = false, rainCover = 0;
 // (A recording keeps its whole top out in the open: under the roof it's cut to the same 1400 Hz.)
 const rainTop = (k) => (rainNodes?.rec ? 16000 * (1400 / 16000) ** k : 7000 - k * 5600);
-const rainLevel = (k) => 0.07 * (1 - k * 0.45) * (rainNodes?.rec || 1);
+// (0.044: a drizzle sits a little over a gusting wind. At 0.07 it was as loud as standing on the river bank, and hid
+// footsteps and the jingle of mail ten meters off.)
+const rainLevel = (k) => 0.044 * (1 - k * 0.45) * (rainNodes?.rec || 1);
 export function setRainCover(k) {
   if (!rainNodes || Math.abs(k - rainCover) < 0.01) return;
   rainCover = k;
@@ -735,7 +743,7 @@ export function setRain(on) {
   if (on && !rainNodes) {
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
     const g = ctx.createGain(); g.gain.value = 0;
-    lp.connect(g); g.connect(amb);
+    lp.connect(g); g.connect(bedBus);
     const buf = bedBuf('rain');
     if (buf) rainNodes = { g, lp, rec: BED.rain, stop: bedLoop(buf, lp) };
     else {

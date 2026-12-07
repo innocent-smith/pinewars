@@ -67,6 +67,12 @@ document.querySelectorAll('.kid-toggle').forEach((b) => b.addEventListener('clic
 const wake = () => { initAudio(); if (!game.active) startMusic(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); };
 addEventListener('pointerdown', wake); addEventListener('keydown', wake);
 ui.onReady = () => { if (game.active && game.pred) play('ready', null, 0.7); };
+// A riposte open: a bright rising ding-ding nothing else makes, and two sharp buzzes on a controller.
+ui.onRiposte = () => {
+  if (!game.active || !game.pred) return;
+  play('ting', null, 1, 1.8); setTimeout(() => play('ting', null, 1, 2.4), 75);
+  input.rumble(0.9, 0.3, 55); setTimeout(() => input.rumble(0.9, 0.3, 55), 115);
+};
 ui.onTap = () => play('ui');
 ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); voice(sp, 'attack', null, -2, 0.6); };
 // Conquest: where to come back (a banner's number, or -1 for the camp).
@@ -471,16 +477,25 @@ $('#board').addEventListener('click', () => { if (input.mode === 'touch') ui.sho
 click('#btn-p-leave', leaveRoom);
 // Ending the match for everyone takes a held press, so a stray tap can't do it. (A controller holds A: see padMenus.)
 const HOLD_MS = 900;
+// A hold that has done its work leaves a finger down on a screen that may have changed beneath it (End match brings
+// the lobby up, and on a small phone its Start horn is right where the button was). Letting go mustn't press that.
+function swallowTap() {
+  let until = Infinity;
+  const off = () => { removeEventListener('click', eat, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); };
+  const eat = (e) => { if (performance.now() < until) { e.stopPropagation(); e.preventDefault(); } off(); };
+  const up = () => { until = performance.now() + 400; setTimeout(off, 450); };
+  addEventListener('click', eat, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+}
 function holdButton(sel, fn) {
   const el = $(sel); let t = 0;
   const stop = () => { clearTimeout(t); t = 0; el.classList.remove('holding'); };
-  const start = () => {
+  const start = (pointer) => {
     if (t || el.disabled) return;
     el.classList.add('holding');
-    t = setTimeout(() => { stop(); if (el.offsetParent !== null) { play('ui'); fn(); } }, HOLD_MS);
+    t = setTimeout(() => { stop(); if (el.offsetParent !== null) { play('ui'); if (pointer) swallowTap(); fn(); } }, HOLD_MS);
   };
   el.style.setProperty('--hold', HOLD_MS + 'ms');
-  el.addEventListener('pointerdown', (e) => { if (e.button === 0) start(); });
+  el.addEventListener('pointerdown', (e) => { if (e.button === 0) start(true); });
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) el.addEventListener(ev, stop);
   el.addEventListener('keydown', (e) => { if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) start(); });
   el.addEventListener('keyup', stop);

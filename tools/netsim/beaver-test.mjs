@@ -43,7 +43,7 @@ ok('nothing past its range', at[17] === 0, at[17]);
 {
   const w = mk([[0, 'beaver'], [1, 'wolf']]);
   put(w.p(1), X, Z); put(w.p(2), X, Z - 2, Math.PI);
-  w.step({ 2: [0, 0, Math.PI, BTN.block] }, 3);
+  w.step({ 2: [0, 0, Math.PI, BTN.block] }, 12); // (up well before the shot: a guard raised just before it is a perfect block)
   w.step({ 1: [0, 0, 0, BTN.attack, -0.02], 2: [0, 0, Math.PI, BTN.block] }); w.step({ 2: [0, 0, Math.PI, BTN.block] }, 2);
   ok('guarded: no harm', w.p(2).hp === SPECIES.wolf.hp, w.p(2).hp);
   ok('guarded: worn', w.p(2).st.guard < SPECIES.wolf.block.guard - 30, w.p(2).st.guard);

@@ -7,7 +7,7 @@ import { SHOW } from './preview.js';
 
 export const TITLE_TOD = 0.62; // how far on the evening is
 // [who, x, z, which way they face]
-const PLACES = [['wolf', 1.75, 59.9, 0.35], ['badger', 3.2, 58.7, -0.2], ['hare', -0.45, 60.0, 0.75], ['fox', 1.15, 57.5, 0.15], ['mole', -1.85, 58.6, 0.7], ['beaver', 0.3, 59.25, 0.3]];
+const PLACES = [['wolf', 1.1, 59.9, 0.35], ['badger', 3.05, 58.6, -0.2], ['hare', -0.75, 60.0, 0.75], ['fox', 0.8, 57.5, 0.15], ['mole', -1.95, 58.6, 0.7], ['beaver', 0.0, 59.25, 0.3]];
 
 // What each says when it's pointed at or picked.
 export const LINES = { wolf: 'With me!', badger: 'Hold the line.', hare: 'Catch me!', fox: 'Steady… loose!', mole: 'Mind the keg.', beaver: 'Timber!' };
@@ -101,7 +101,10 @@ export class TitleCast {
     const turn = aside > 1 ? 0.36 : aside > 0 ? 0.17 * aside : aside < 0 ? -0.3 : 0;
     this.turn = this.turn == null ? turn : this.turn + (turn - this.turn) * k;
     this.push = this.push == null ? near : this.push + (near - this.push) * k;
-    const x = -0.6 + Math.sin(t * 0.11) * 0.55, z = (tall ? 67.5 : 64.5) - this.push * 1.5 + Math.sin(t * 0.07) * 0.5;
+    // (On the pick screen it drifts less and keeps to the side from which each of them stands clear of the others. On a
+    // squarer screen, a tablet's, it stands further back so the whole camp is still in view.)
+    const square = tall ? 0 : Math.max(0, 1.6 - cam.aspect) * 4;
+    const x = -0.6 + Math.sin(t * 0.11) * 0.55 * (1 - this.push * 0.7) + this.push * 0.35, z = (tall ? 67.5 : 64.5) + square - this.push * 1.1 + Math.sin(t * 0.07) * 0.5;
     cam.position.set(x, groundHeight(x, z) + 1.6 - this.push * 0.12 + Math.sin(t * 0.13) * 0.12, z);
     cam.lookAt(0.6, groundHeight(0, 56) + (tall ? 2.4 : 1.8), 50);
     if (this.turn) cam.rotateY(this.turn);

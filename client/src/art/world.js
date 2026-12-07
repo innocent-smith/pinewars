@@ -12,6 +12,29 @@ import { emblem } from './standee.js';
 export const windTime = { value: 0 };
 // Up to eight creatures pushing through the grass: (x, z, radius, strength), filled by the renderer.
 export const grassPush = { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 1, 0)) };
+// Two rings spreading through the grass from a blast, a slam or a howl: (x, z, how far out the ring is, strength).
+export const grassRipple = { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] };
+// Wind running over the meadow in bands going downwind (the way the trees lean), bent so they never look ruled:
+// 0 between gusts, 1 on a crest. And what a ripple does to a plant standing at p.
+const WAVE_GLSL = `
+uniform vec4 uRipple[2];
+float pwWave(vec2 p, float t) {
+  float along = dot(p, vec2(0.85, 0.53)), across = dot(p, vec2(-0.53, 0.85));
+  float s = sin(along * 0.19 - t * 1.25 + sin(across * 0.11 + t * 0.17) * 1.9) * 0.62 + sin(along * 0.43 - t * 2.1 + across * 0.21) * 0.38;
+  return smoothstep(0.1, 0.95, s);
+}
+vec3 pwRipple(vec2 p) {
+  vec3 o = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    vec2 dv = p - uRipple[i].xy;
+    float dl = length(dv);
+    float f = (1.0 - smoothstep(0.0, 1.5, abs(dl - uRipple[i].z))) * uRipple[i].w;
+    o.xz += dv / max(dl, 0.05) * f * 0.5;
+    o.y -= f * 0.2;
+  }
+  return o;
+}
+`;
 
 export const GROUND = {
   grass: '#a3ad5c', grassDark: '#7b8d45', grassLight: '#c6c372', dirt: '#c9a16a', dirtDark: '#a57c4c',
@@ -48,7 +71,7 @@ function strokeTexture() {
 const BANK = new THREE.Color('#b88f5d'), BANK_DARK = new THREE.Color('#8e6842'), LIP = new THREE.Color('#6f8440');
 
 // near: [{ x, z, r, k, c }] spots where the ground is worn, shaded or strewn (round trees, under walls).
-export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [], tintFn = null) {
+export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [], tintFn = null, fine = true) {
   const g = new THREE.PlaneGeometry(size, size, seg, seg);
   g.rotateX(-Math.PI / 2);
   const pos = g.getAttribute('position');
@@ -56,6 +79,8 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [],
   const uv = g.getAttribute('uv');
   const c = new THREE.Color(), a = new THREE.Color(GROUND.grass), b = new THREE.Color(GROUND.grassDark), l = new THREE.Color(GROUND.grassLight), d = new THREE.Color(GROUND.dirt), dd = new THREE.Color(GROUND.dirtDark);
   const dry = new THREE.Color('#c4b262'), lush = new THREE.Color('#78993f'), moss = new THREE.Color('#8a9a3c');
+  // How grassy each corner is (1 turf, 0 the bare road or a steep bank), for whatever grows on it.
+  const grassy = new Float32Array(pos.count).fill(1);
   // Spots, by metre square, so each corner of the ground looks only at what's near it.
   const grid = new Map();
   for (const q of near) for (let gx = Math.floor((q.x - q.r) / 4); gx <= Math.floor((q.x + q.r) / 4); gx++) for (let gz = Math.floor((q.z - q.r) / 4); gz <= Math.floor((q.z + q.r) / 4); gz++) { const key = gx * 1000 + gz; if (!grid.has(key)) grid.set(key, []); grid.get(key).push(q); }
@@ -70,7 +95,7 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [],
       if (dist < q.r) c.lerp(q.c, q.k * (1 - dist / q.r) ** 1.3 * (0.75 + n2 * 0.5));
     }
     const p = pathFn(x, z);
-    if (p > 0) c.lerp(d, Math.min(1, p)).lerp(dd, Math.min(1, p) * Math.max(0, n2 - 0.5) * 0.9);
+    if (p > 0) { c.lerp(d, Math.min(1, p)).lerp(dd, Math.min(1, p) * Math.max(0, n2 - 0.5) * 0.9); grassy[i] = 1 - Math.min(1, Math.max(0, (p - 0.16) / 0.3)); }
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     uv.setXY(i, x / 7, z / 7);
   }
@@ -89,15 +114,77 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [],
       const strata = (Math.sin(y * 4.2 + N(x * 0.3, z * 0.3) * 3) * 0.5 + 0.5);
       const earth = BANK.clone().lerp(BANK_DARK, strata * 0.55 + (N(x * 0.5 + 3, z * 0.5) - 0.5) * 0.4);
       c.lerp(earth, k * 0.92);
+      grassy[i] *= 1 - k;
     }
     if (tintFn) tintFn(x, z, y, c, slope);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const m = toonMaterial({ vertexColors: true, map: strokeTexture(), contours: true, wet: true });
+  // Turf drawn into the grass itself: blades in tussocks close to, a mottle of them far off. Nothing on bare earth.
+  {
+    const base = m.onBeforeCompile, key = m.customProgramCacheKey(), turf = { value: turfTexture() };
+    m.userData.turf = turf.value;
+    m.onBeforeCompile = (sh) => {
+      base(sh);
+      sh.uniforms.uTurf = turf;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uTurf;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          {
+            float grassK = 1.0 - smoothstep(0.05, 0.16, diffuseColor.r - diffuseColor.g);
+            ${fine ? 'vec3 tf = texture2D(uTurf, vWorldAt.xz / 4.6).rgb * 0.62 + texture2D(uTurf, vWorldAt.zx / 19.0 + 0.37).rgb * 0.5;' : 'vec3 tf = texture2D(uTurf, vWorldAt.xz / 4.6).rgb * 1.12;'}
+            diffuseColor.rgb *= mix(vec3(1.0), tf, grassK);
+          }`);
+    };
+    m.customProgramCacheKey = () => key + '-turf' + (fine ? 2 : 1);
+  }
   const mesh = new THREE.Mesh(g, m);
   mesh.name = 'terrain';
+  // The ground as a picture for the turf to read: its colour, and its height in the fourth place.
+  const n1 = seg + 1, px = new Uint16Array(pos.count * 4), H = THREE.DataUtils.toHalfFloat;
+  for (let i = 0; i < pos.count; i++) { px[i * 4] = H(col[i * 3]); px[i * 4 + 1] = H(col[i * 3 + 1]); px[i * 4 + 2] = H(col[i * 3 + 2]); px[i * 4 + 3] = H(pos.getY(i)); }
+  const tex = new THREE.DataTexture(px, n1, n1, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  const heights = new Float32Array(pos.count); for (let i = 0; i < pos.count; i++) heights[i] = pos.getY(i);
+  mesh.userData.ground = { tex, size, seg, grassy, heights };
   return mesh;
+}
+
+// Blades of grass in tussocks, to be multiplied into the ground's colour (mid grey leaves it as it is). It tiles.
+function turfTexture() {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d'), r = rng(19);
+  x.fillStyle = 'rgb(226,226,222)'; x.fillRect(0, 0, S, S);
+  const stroke = (px, py, a, l, w, col) => {
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      if (px + ox < -40 || px + ox > S + 40 || py + oy < -40 || py + oy > S + 40) continue;
+      x.fillStyle = col; x.beginPath();
+      const bx = px + ox, by = py + oy, tx = bx + Math.cos(a) * l, ty = by + Math.sin(a) * l, nx = -Math.sin(a) * w, ny = Math.cos(a) * w;
+      x.moveTo(bx - nx, by - ny); x.quadraticCurveTo(bx + (tx - bx) * 0.5 - nx * 0.8, by + (ty - by) * 0.5 - ny * 0.8, tx, ty); x.quadraticCurveTo(bx + (tx - bx) * 0.5 + nx * 0.8, by + (ty - by) * 0.5 + ny * 0.8, bx + nx, by + ny); x.fill();
+    }
+  };
+  // Soft shade under each tussock first, then its blades: dark ones low, pale ones over them.
+  const clumps = Array.from({ length: 300 }, () => [r() * S, r() * S, 9 + r() * 16, r() * 6.283]);
+  for (const [cx, cy, R] of clumps) for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+    if (cx + ox < -60 || cx + ox > S + 60 || cy + oy < -60 || cy + oy > S + 60) continue;
+    const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, R * 1.5); g.addColorStop(0, 'rgba(150,160,120,0.34)'); g.addColorStop(1, 'rgba(150,160,120,0)');
+    x.fillStyle = g; x.fillRect(cx + ox - R * 1.5, cy + oy - R * 1.5, R * 3, R * 3);
+  }
+  for (const [cx, cy, R, lean] of clumps) {
+    const n = 5 + Math.floor(r() * 7);
+    for (let i = 0; i < n; i++) {
+      const a = lean + (r() - 0.5) * 1.7, d = r() * R * 0.7, l = R * (0.5 + r() * 0.7), q = r() * 6.283;
+      const bx = cx + Math.cos(q) * d, by = cy + Math.sin(q) * d;
+      stroke(bx, by, a, l, 2.1 + r() * 1.2, `rgba(128,142,96,${0.5 + r() * 0.3})`);
+      stroke(bx + 0.8, by - 0.8, a + 0.06, l * 0.86, 1.2 + r() * 0.8, `rgba(255,255,236,${0.5 + r() * 0.4})`);
+    }
+  }
+  // Loose blades between.
+  for (let i = 0; i < 1500; i++) { const pale = r() < 0.5; stroke(r() * S, r() * S, r() * 6.283, 5 + r() * 9, 1 + r() * 1.1, pale ? `rgba(255,255,238,${0.25 + r() * 0.35})` : `rgba(140,150,104,${0.22 + r() * 0.3})`); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8;
+  return t;
 }
 
 // ---------- pines ----------
@@ -367,8 +454,9 @@ export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, col
     sh.uniforms.uTime = windTime;
     sh.uniforms.uGust = shared.gust;
     sh.uniforms.uPush = grassPush;
+    sh.uniforms.uRipple = grassRipple;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uGust;\nuniform vec4 uPush[8];')
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uGust;\nuniform vec4 uPush[8];' + WAVE_GLSL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           vec3 ip = vec3(instanceMatrix[3]);
@@ -376,6 +464,12 @@ export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, col
           float k = position.y * position.y * 2.2 * ${sway.toFixed(2)};
           float sw = sin(uTime * 1.9 + ip.x * 0.35 + ip.z * 0.27) * 0.12 * gust + uGust * 0.16;
           vec3 wo = vec3(0.85, 0.0, 0.53) * sw + vec3(-0.53, 0.0, 0.85) * cos(uTime * 1.5 + ip.z * 0.31) * 0.07 * gust;
+          // A gust's crest bows everything over as it passes, and a blast flattens a ring of it.
+          float wave = pwWave(ip.xz, uTime) * (0.4 + uGust * 0.8);
+          wo += vec3(0.85, -0.25, 0.53) * wave * 0.2 + pwRipple(ip.xz);
+          #ifdef USE_INSTANCING_COLOR
+            vColor.rgb *= 1.0 + wave * 0.1 * min(1.0, position.y * 3.0);
+          #endif
           for (int i = 0; i < 8; i++) {
             vec2 dv = ip.xz - uPush[i].xy;
             float dl = length(dv);
@@ -387,7 +481,7 @@ export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, col
           transformed += transpose(im) * (wo * k) / dot(im[0], im[0]);
         }`);
   };
-  mat.customProgramCacheKey = () => 'pw-plant' + sway + lit;
+  mat.customProgramCacheKey = () => 'pw-plant3' + sway + lit;
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
   const m = new THREE.Matrix4(), c = new THREE.Color();
   spots.forEach(([x, z, s], i) => {
@@ -411,7 +505,144 @@ export function plantTexture(w, h, draw) {
 export const stemLine = (x, x0, y0, x1, y1, w, col) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round'; x.beginPath(); x.moveTo(x0, y0); x.quadraticCurveTo((x0 + x1) / 2 + (x1 - x0) * 0.1, (y0 + y1) / 2, x1, y1); x.stroke(); };
 export const blade = (x, bx, by, tx, ty, w, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(bx - w, by); x.quadraticCurveTo(bx - w * 0.6 + (tx - bx) * 0.35, (by + ty) / 2, tx, ty); x.quadraticCurveTo(bx + w + (tx - bx) * 0.45, (by + ty) / 2 + 4, bx + w, by); x.fill(); };
 
-export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [] } = {}) {
+// ---------- turf ----------
+
+// Where turf grows, as a picture for it to read: red is how much of it (none on the road or a steep bank, under
+// water, in under a wall, or in the bare shade close round a trunk), green how lush it is just there.
+// clear: [x, z, r0, r1] rounds with none inside r0, growing back out to r1.
+export function turfMask(ground, { water = null, boxes = [], clear = [], res = 512 } = {}) {
+  const { size, seg, grassy, heights } = ground, n1 = seg + 1, step = size / seg, half = size / 2, cell = size / res;
+  const px = new Uint8Array(res * res * 2);
+  for (let j = 0; j < res; j++) {
+    const z = -half + (j + 0.5) * cell, fz = Math.min(seg - 1e-3, (z + half) / step), iz = Math.floor(fz), tz = fz - iz;
+    for (let i = 0; i < res; i++) {
+      const x = -half + (i + 0.5) * cell, fx = Math.min(seg - 1e-3, (x + half) / step), ix = Math.floor(fx), tx = fx - ix;
+      const a = iz * n1 + ix, b = a + n1, w = (l) => (l[a] * (1 - tx) + l[a + 1] * tx) * (1 - tz) + (l[b] * (1 - tx) + l[b + 1] * tx) * tz;
+      let g = w(grassy);
+      if (water != null) g *= Math.min(1, Math.max(0, (w(heights) - water - 0.1) / 0.3));
+      const at = (j * res + i) * 2;
+      px[at] = g * 255;
+      // (Long in some places, cropped short in others, in patches a few strides across.)
+      px[at + 1] = Math.min(1, Math.max(0, N(x * 0.11 + 5, z * 0.11 + 70) * 1.5 - 0.3 + (N(x * 0.5, z * 0.5 + 9) - 0.5) * 0.35)) * 255;
+    }
+  }
+  const cellOf = (v) => Math.floor((v + half) / cell);
+  for (const [x, z, sx, sz] of boxes) {
+    for (let j = Math.max(0, cellOf(z - sz / 2 - 0.25) - 1); j <= Math.min(res - 1, cellOf(z + sz / 2 + 0.25) + 1); j++)
+      for (let i = Math.max(0, cellOf(x - sx / 2 - 0.25) - 1); i <= Math.min(res - 1, cellOf(x + sx / 2 + 0.25) + 1); i++) px[(j * res + i) * 2] = 0;
+  }
+  for (const [x, z, r0, r1] of clear) {
+    for (let j = Math.max(0, cellOf(z - r1)); j <= Math.min(res - 1, cellOf(z + r1)); j++)
+      for (let i = Math.max(0, cellOf(x - r1)); i <= Math.min(res - 1, cellOf(x + r1)); i++) {
+        const d = Math.hypot(-half + (i + 0.5) * cell - x, -half + (j + 0.5) * cell - z), at = (j * res + i) * 2;
+        if (d < r1) px[at] = Math.min(px[at], 255 * Math.max(0, (d - r0) / (r1 - r0)));
+      }
+  }
+  const tex = new THREE.DataTexture(px, res, res, THREE.RGFormat, THREE.UnsignedByteType);
+  tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  // How much turf there is at a spot (0 to 1), for anything that wants to know whether it's standing in grass.
+  const at = (x, z) => { const i = cellOf(x), j = cellOf(z); return i < 0 || j < 0 || i >= res || j >= res ? 0 : px[(j * res + i) * 2] / 255; };
+  return { tex, at };
+}
+
+// Where the turf is drawn round: (centre x, centre z) of the square of it that follows the viewer.
+export const turfAt = { value: new THREE.Vector2() };
+
+// Turf: thousands of small tufts of blades over the ground near the viewer, and nowhere else. The tufts stand on a
+// grid that repeats every `side` metres, so each stays where it is in the world while the square of them moves along
+// with the viewer; they thin out and shrink with distance, so nothing pops at the edge. Every blade takes the
+// colour of the ground under it (paler toward its tip), so the turf is part of the ground and not laid on it. Lit as
+// the ground is, shaded by what shades the ground, bowed by the wind, parted by feet and flattened by blasts.
+// One draw, no texture of its own, and nothing to do each frame but say where the viewer is.
+export function turfRing(ground, mask, { count = 10000, side = 38, blades = 7, reach = 23 } = {}) {
+  const r = rng(41);
+  // One tuft: blades leaning out from a middle, each turned its own way. A blade is two triangles: one edge runs
+  // straight from the root to the tip, the other has the bend in it, which is enough to make it read as curved.
+  const P = [], B = [], I = [];
+  for (let b = 0; b < blades; b++) {
+    const a = (b / blades) * 6.283 + r() * 0.9, out = b ? 0.03 + r() * 0.1 : 0, lean = 0.05 + r() * 0.15 + (b ? 0 : -0.03);
+    const h = (b ? 0.55 + r() * 0.45 : 1) * 0.27, w = 0.015 + r() * 0.009, face = a + 1.57 + (r() - 0.5) * 1.8, sd = b % 2 ? 1 : -1;
+    const bx = Math.cos(a) * out, bz = Math.sin(a) * out, shade = (r() - 0.5) * 0.22, fx = Math.cos(face) * w * sd, fz = Math.sin(face) * w * sd;
+    const mx = bx + Math.cos(a) * lean * 0.32, mz = bz + Math.sin(a) * lean * 0.32, v0 = P.length / 3;
+    P.push(bx - fx, 0, bz - fz, bx + fx, 0, bz + fz, mx + fx * 0.85, h * 0.55, mz + fz * 0.85, bx + Math.cos(a) * lean, h, bz + Math.sin(a) * lean);
+    B.push(0, shade, 0, shade, 0.55, shade, 1, shade);
+    I.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
+  }
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setIndex(I);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geo.setAttribute('aBlade', new THREE.Float32BufferAttribute(B, 2));
+  // Where each tuft stands in the square (shuffled, so drawing fewer thins it evenly), and two numbers of its own.
+  const n = Math.ceil(Math.sqrt(count)), cell = side / n, cells = new Float32Array(count * 4), order = Array.from({ length: n * n }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  for (let i = 0; i < count; i++) { const q = order[i]; cells.set([((q % n) + r()) * cell, (Math.floor(q / n) + r()) * cell, r(), r()], i * 4); }
+  geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 4));
+  geo.instanceCount = count;
+  const mat = toonMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const base = mat.onBeforeCompile, gs = ground.size, n1 = ground.seg + 1;
+  const uGround = { value: ground.tex }, uMask = { value: mask.tex };
+  mat.onBeforeCompile = (sh) => {
+    base(sh);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, ''));
+    Object.assign(sh.uniforms, { uTime: windTime, uGust: shared.gust, uPush: grassPush, uRipple: grassRipple, uTurfAt: turfAt, uGround, uMask });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 aCell;
+        attribute vec2 aBlade;
+        uniform float uTime;
+        uniform float uGust;
+        uniform vec4 uPush[8];
+        uniform vec2 uTurfAt;
+        uniform sampler2D uGround;
+        uniform sampler2D uMask;
+        ${WAVE_GLSL}`)
+      .replace('#include <begin_vertex>', `
+        vec3 transformed = vec3(0.0, -400.0, 0.0);
+        {
+          const float SIDE = ${side.toFixed(1)}, REACH = ${reach.toFixed(1)};
+          // Where this tuft is in the world: its place in the square, taken to the copy of the square the viewer's in.
+          vec2 at = uTurfAt + mod(aCell.xy - uTurfAt + SIDE * 0.5, SIDE) - SIDE * 0.5;
+          vec4 gr = texture2D(uGround, (at + ${(gs / 2).toFixed(1)}) * ${(ground.seg / (gs * n1)).toFixed(8)} + ${(0.5 / n1).toFixed(8)});
+          vec2 mk = texture2D(uMask, (at + ${(gs / 2).toFixed(1)}) / ${gs.toFixed(1)}).rg;
+          float far = distance(vec3(at.x, gr.a, at.y), cameraPosition);
+          vec2 edge = abs(at - uTurfAt);
+          // Each tuft has its own distance to give out at, so the turf thins away instead of ending at a line; the
+          // ones left stand a little broader the farther off they are, to cover for those gone.
+          float mine = REACH * (0.42 + 0.58 * aCell.z);
+          float size = smoothstep(0.12, 0.6, mk.r) * (1.0 - smoothstep(mine * 0.8, mine, far)) * (1.0 - smoothstep(SIDE * 0.4, SIDE * 0.49, max(edge.x, edge.y)));
+          if (size > 0.02) {
+            float tall = (0.55 + mk.g * 0.95) * (0.8 + aCell.w * 0.45) * mix(0.55, 1.0, mk.r);
+            float broad = 1.0 + smoothstep(REACH * 0.3, REACH, far) * 1.1;
+            float turn = aCell.z * 47.0, cs = cos(turn), sn = sin(turn);
+            vec3 lp = vec3((position.x * cs - position.z * sn) * broad, position.y * tall, (position.x * sn + position.z * cs) * broad) * size;
+            // The wind: a small shiver of its own, the gusts' crests running over, and whatever's pushing through.
+            float k = pow(aBlade.x, 1.5) * tall * size * 0.5;
+            float wave = pwWave(at, uTime) * (0.4 + uGust * 0.8);
+            vec3 wo = vec3(0.85, 0.0, 0.53) * (sin(uTime * 2.3 + at.x * 0.9 + at.y * 0.7 + aCell.w * 6.0) * 0.1 * (0.6 + uGust) + uGust * 0.12);
+            wo += vec3(0.85, -0.3, 0.53) * wave * 0.34 + pwRipple(at) * 1.5;
+            for (int i = 0; i < 8; i++) {
+              vec2 dv = at - uPush[i].xy;
+              float dl = length(dv);
+              float f = (1.0 - smoothstep(uPush[i].z * 0.3, uPush[i].z, dl)) * uPush[i].w;
+              wo.xz += dv / max(dl, 0.05) * f * 0.5;
+              wo.y -= f * 0.3;
+            }
+            transformed = vec3(at.x, gr.a - 0.02, at.y) + lp + wo * k;
+            // The ground's own colour, deeper down in the tuft and sunnier at the tips; paler still on a gust's crest.
+            vec3 tip = gr.rgb * vec3(1.13, 1.2, 0.93) + vec3(0.03, 0.04, 0.0);
+            vColor.rgb = mix(gr.rgb * 0.78, tip, aBlade.x) * (1.0 + aBlade.y + (aCell.w - 0.5) * 0.14) * (1.0 + wave * 0.16 * aBlade.x);
+          }
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'pw-turf1-' + side + reach + gs + n1;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'plants'; mesh.frustumCulled = false;
+  mesh.renderOrder = -1; // (before the ground, which then isn't drawn where turf hides it)
+  return mesh;
+}
+
+export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [], turf = false } = {}) {
   const r = rng(seed);
   const patch = (n, fit, size) => { const out = []; for (let i = 0; i < n * 5 && out.length < n; i++) { const x = (r() - 0.5) * area, z = (r() - 0.5) * area; if (!fit(x, z) || avoid(x, z)) continue; out.push([x, z, size()]); } return out; };
   // Tall clumps, thicker in some places than others.
@@ -419,9 +650,9 @@ export function grassField(scene, count, area, avoid = () => false, seed = 5, { 
   plantField(scene, plantTexture(128, 96, (x, pen) => {
     for (let i = 0; i < 13; i++) { const bx = 14 + i * 8 + pen.rand(-3, 3), lean = pen.rand(-20, 20), h = 44 + pen.rand(0, 44); blade(x, bx, 96, bx + lean, 96 - h, 4.6, '#3f5526'); blade(x, bx, 96, bx + lean * 0.96, 98 - h, 3, ['#7d9845', '#9fb35a', '#6d8a3c', '#b4bd66'][i % 4]); }
   }), tall, { lit: rich });
-  if (!rich) return;
-  // Short, soft turf between, with no ink to it.
-  plantField(scene, plantTexture(128, 64, (x, pen) => { for (let i = 0; i < 26; i++) { const bx = 4 + i * 4.7 + pen.rand(-2, 2), h = 22 + pen.rand(0, 30); blade(x, bx, 64, bx + pen.rand(-12, 12), 64 - h, 2.6, ['#93a653', '#a9b562', '#83994a', '#bcc06d'][i % 4]); } }),
+  if (!rich) return {};
+  // Short, soft turf between, with no ink to it (where the turf that goes with the viewer isn't doing that job).
+  if (!turf) plantField(scene, plantTexture(128, 64, (x, pen) => { for (let i = 0; i < 26; i++) { const bx = 4 + i * 4.7 + pen.rand(-2, 2), h = 22 + pen.rand(0, 30); blade(x, bx, 64, bx + pen.rand(-12, 12), 64 - h, 2.6, ['#93a653', '#a9b562', '#83994a', '#bcc06d'][i % 4]); } }),
     patch(Math.round(count * 2.6), (x, z) => N(x * 0.05 + 3, z * 0.05 + 50) + r() * 0.5 > 0.45, () => 0.55 + r() * 0.5), { w: 0.95, h: 0.36, sway: 0.8 });
   // Wild flowers, each kind in its own drifts.
   const flower = (petal, heart, n, big) => plantTexture(96, 96, (x, pen) => {
@@ -435,9 +666,28 @@ export function grassField(scene, count, area, avoid = () => false, seed = 5, { 
     }
   });
   const spike = plantTexture(96, 96, (x) => { for (let i = 0; i < 5; i++) { const fx = 14 + i * 17, top = 16 + (i % 3) * 13; stemLine(x, fx, 96, fx + (i - 2) * 3, top, 2.2, '#66803c'); for (let k = 0; k < 9; k++) { x.fillStyle = k % 2 ? '#8a6bb5' : '#a68acb'; x.beginPath(); x.ellipse(fx + (i - 2) * 3 * (1 - k / 12) + (k % 2 ? 3.4 : -3.4), top + k * 5, 4, 2.9, 0, 0, 7); x.fill(); } } });
+  // (Where each one is, and its colour, is kept: running through them knocks petals loose.)
+  const blooms = [];
   for (const [i, tex] of [flower('#fffaf0', '#e6b23c', 9, true), flower('#f3cb45', '#c98a1e', 6, false), flower('#d2563f', '#4a2418', 5, true), spike].entries()) {
-    plantField(scene, tex, patch([150, 170, 90, 120][i], (x, z) => N(x * 0.09 + 17 * i, z * 0.09 + 31 * i) > 0.66, () => 0.55 + r() * 0.3), { w: 0.6, h: 0.6, sway: 0.9 });
+    const spots = patch([150, 170, 90, 120][i], (x, z) => N(x * 0.09 + 17 * i, z * 0.09 + 31 * i) > 0.66, () => 0.55 + r() * 0.3);
+    plantField(scene, tex, spots, { w: 0.6, h: 0.6, sway: 0.9 });
+    for (const [x, z] of spots) blooms.push([x, z, ['#fffaf0', '#f3cb45', '#d2563f', '#a68acb'][i]]);
   }
+  // Dandelion clocks in drifts of their own: balls of down on thin stalks, which don't outlast being run through.
+  const clockSpots = patch(210, (x, z) => N(x * 0.08 + 91, z * 0.08 + 13) > 0.6, () => 0.7 + r() * 0.35);
+  const clocks = { spots: clockSpots, mesh: plantField(scene, plantTexture(96, 128, (x, pen) => {
+    for (let i = 0; i < 5; i++) blade(x, 30 + i * 9, 128, 30 + i * 9 + pen.rand(-16, 16), 94 + pen.rand(-8, 8), 4.5, i % 2 ? '#6f8f40' : '#84a04a');
+    for (const [fx, fy, R] of [[28, 44, 15], [58, 22, 17], [76, 58, 13]]) {
+      stemLine(x, 48 + (fx - 48) * 0.3, 128, fx, fy, 2.6, '#8a9a58');
+      // A ball of down: soft at the rim (a ring of small tufts, no outline), threads running in to the seed head.
+      x.fillStyle = '#efece0'; x.beginPath(); x.arc(fx, fy, R * 0.84, 0, 7); x.fill();
+      x.fillStyle = '#fbf9f0'; for (let k = 0; k < 20; k++) { const a = (k / 20) * 6.283 + fx; x.beginPath(); x.arc(fx + Math.cos(a) * R * 0.86, fy + Math.sin(a) * R * 0.86, R * 0.15, 0, 7); x.fill(); }
+      x.beginPath(); x.arc(fx - R * 0.15, fy - R * 0.2, R * 0.5, 0, 7); x.fill();
+      x.strokeStyle = 'rgba(170,165,150,.6)'; x.lineWidth = 0.9;
+      for (let k = 0; k < 14; k++) { const a = (k / 14) * 6.283 + fx; x.beginPath(); x.moveTo(fx + Math.cos(a) * R * 0.22, fy + Math.sin(a) * R * 0.22); x.lineTo(fx + Math.cos(a) * R * 0.78, fy + Math.sin(a) * R * 0.78); x.stroke(); }
+      x.fillStyle = '#a89a78'; x.beginPath(); x.arc(fx, fy, R * 0.17, 0, 7); x.fill();
+    }
+  }), clockSpots, { w: 0.42, h: 0.56, sway: 1 }) };
   // Ferns and mushrooms about the trees; a few by the rocks.
   const about = (list, n, r0, r1, size) => { const out = []; for (let i = 0; i < n && list.length; i++) { const t = list[Math.floor(r() * list.length)], a = r() * 6.28, d = r0 + r() * (r1 - r0), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d; if (!avoid(x, z)) out.push([x, z, size()]); } return out; };
   plantField(scene, plantTexture(128, 96, (x) => {
@@ -446,6 +696,7 @@ export function grassField(scene, count, area, avoid = () => false, seed = 5, { 
   plantField(scene, plantTexture(64, 64, (x) => { for (const [mx, my, R] of [[20, 34, 11], [42, 24, 15], [52, 46, 8]]) { x.fillStyle = '#efe3c8'; x.strokeStyle = '#4a342a'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(mx - R * 0.3, 64); x.lineTo(mx - R * 0.24, my); x.lineTo(mx + R * 0.24, my); x.lineTo(mx + R * 0.3, 64); x.fill(); x.stroke(); x.fillStyle = '#b5482f'; x.beginPath(); x.ellipse(mx, my, R, R * 0.8, 0, Math.PI, 0); x.closePath(); x.fill(); x.stroke(); x.fillStyle = '#f5e8cf'; for (const [dx, dy] of [[-0.45, -0.3], [0.2, -0.5], [0.5, -0.18]]) { x.beginPath(); x.arc(mx + dx * R, my + dy * R, R * 0.14, 0, 7); x.fill(); } } }),
     about(trees, 70, 0.5, 1.5, () => 0.7 + r() * 0.5), { w: 0.42, h: 0.42, sway: 0 });
   plantField(scene, plantTexture(128, 96, (x, pen) => { for (let i = 0; i < 12; i++) blade(x, 18 + i * 8, 96, 18 + i * 8 + pen.rand(-22, 22), 34 + pen.rand(-12, 16), 4, ['#8d8f4b', '#a89b55', '#75853f'][i % 3]); }), about(rocks, 150, 0.8, 1.8, () => 0.5 + r() * 0.5));
+  return { blooms, clocks };
 }
 
 // ---------- sky ----------

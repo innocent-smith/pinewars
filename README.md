@@ -34,12 +34,43 @@ whole of it, and it comes down all at once). A beaver keeps two standing; buildi
 list (`withSlots` in `shared/maps.js`, `placeBar`/`barSpot` in `shared/physics.js`), and bots path round them or
 smash through like any wall (`Nav.barricade`). Test: `node tools/netsim/beaver-test.mjs`.
 
+## Blocking, and the perfect block
+
+A guard held up stops what comes from the front and wears down as it does; a blow held on it opens a moment to hit
+straight back (the riposte). A guard raised on a fresh press no more than 0.3 s before the blow lands is a **perfect
+block**: it costs the guard nothing (and gives a little back), whoever swung is off balance for half a second (a
+badger's charge stops dead), and the riposte that answers it does 1.3 times the harm. Nothing is lost by not trying: a
+guard that was up already blocks as it always did. Flicking the guard doesn't find it (0.8 s from one raise before the
+next can be perfect), a kick is never met perfectly, and a bot's guard, which goes up the moment it sees a swing, only
+counts as one a fifth of the time. Numbers: `PERFECT` in `shared/species.js`; the rule is `keen` in `shared/sim.js` and
+`damage` in `server/game.js`. Test: `node tools/netsim/perfect-test.mjs`.
+
+## Things to pick up and throw
+
+Both fields have things lying about that a player can take and throw: **pine cones** under the pines (12 harm, thrown
+fast and flat), **pumpkins** by the buildings (34, heavy: it knocks them back), **fish** on the bank by Brackenford's
+weirs (14, and they reel for 0.45 s) and a **beehive** on a stump each side of the field (8, then a swarm 3.2 m across
+that stings every foe of whoever threw it for 4 every half second, for 6 s; no guard stops a sting). Stand within 1.8 m
+and press the mend button (F, Y, or the Grab button on a phone) to take one; the attack button throws it, and does
+nothing else until it has. Another turns up where it lay after 15 to 45 s. A guard stops a thrown thing as it does an
+arrow (a perfect block too); being knocked down drops it. Players only: bots take nothing and throw nothing, and only
+walk out of a foe's bees. A whole hive keeps a few bees about it, on its stump, over a carrier's head and in the air.
+Numbers and where they lie (worked out from the map, the same on the server and the page): `shared/pickups.js`; the
+rules are `grab`, `throwItem`, `stepItem` and `stepPickups` in `server/game.js`, and `carry` in `shared/sim.js`; drawn
+by `client/src/render/pickups.js`. Test: `node tools/netsim/pickup-test.mjs`.
+
+## Before the horn
+
+While a battle musters (the countdown, with the attackers held inside the ribbons) nobody can hurt or shove anybody on
+the other side: arrows, blades, kicks, charges, kegs, thrown things and bees all do nothing until the horn. What's in
+the air still flies and lands. The rule is `truce` in `server/game.js`. Test: `node tools/netsim/truce-test.mjs`.
+
 ## Controls (mouse and keyboard)
 
 - **WASD**: move. **Mouse**: look.
 - **Left click**: attack (hold to lunge). **Right click** or **Q** (hold): block.
 - **Space**: jump. **E** (or Shift): your creature's skill.
-- **F**: build or mend. **B**: switch creature or side.
+- **F**: build or mend, or pick up what's lying beside you (left click throws it). **B**: switch creature or side.
 - **Tab**: scoreboard. **Esc**: pause.
 - Conquest, when knocked out: **Q** and **E** choose where to come back (your camp or a banner you hold).
 
@@ -103,7 +134,17 @@ One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (an
   `maps.js` which map each kind of battle uses (every room runs on its own map)
 - `client/src/render/conquest.js` Brackenford's scenery (river, bridges, caves, banners, weirs, and the wildlife:
   ducks, frogs, fish, bats, the heron); `client/src/minimap.js` the Conquest map in the corner
+- Things to pick up and throw: `shared/pickups.js` (what each does, and where they lie on a map) and
+  `client/src/render/pickups.js` (how they look lying, carried, thrown, and the bees)
 - Conquest's opening fly-over (`introCam`) and end-of-battle view over the valley (`endCam`) are in `client/src/game.js`
+- The grass, both maps: `client/src/art/world.js` paints blades onto the ground (`turfTexture`), keeps a ring of turf
+  tufts round the camera (`turfRing`, High only, kept off roads, water, floors and tree shade by `turfMask`, and thinned
+  by `Renderer.thinTurf` on a machine that can't keep up) and plants the tall clumps and flowers (`grassField`).
+  `client/src/render/meadow.js` is what lives in it and what a battle does to it: dandelion clocks, bushes that shake,
+  birds feeding on the ground, falling leaves, clippings off a blade's swing; `Renderer.ripple` flattens a ring of
+  grass round a blast
+- What the world costs to draw, to compare two builds: `tools/scratch/world-bench.js` (it runs in the page; how is in
+  its first lines)
 - Brackenford pictures from a local server: `node tools/scratch/cq-view.mjs <tag> [quality] [spots] [time of day]`
   (spots named in the file; `e-*` ones are at eye height), plus `cq-live.mjs` (take a banner, get knocked out, come
   back), `cq-end.mjs` (a battle's end and results), `cq-intro.mjs`, `cq-bats.mjs`, `cq-ducks.mjs` (`WHAT=frogs|fish`),

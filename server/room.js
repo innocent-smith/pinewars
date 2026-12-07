@@ -155,7 +155,10 @@ export class Room {
         const used = new Set([...this.bots.values()].map((b) => b.name));
         const name = BOT_NAMES.find((n) => !used.has(n)) || 'Twig';
         const atk = this.game ? (this.game.cq ? Math.random() < 0.5 : this.game.attackers() === team) : team === 0;
-        const b = { id: this.nextBot++, name, team, species: pickSpecies(atk) };
+        // (What's on this side already, players and bots, as they'll next come back, so bots keep to its share of foxes.)
+        const others = [...[...this.clients.values()].filter((c) => c.team === team).map((c) => c.species),
+          ...[...this.bots.values()].filter((o) => o.team === team).map((o) => { const P = this.game && this.game.players.get(o.id); return (P && (P.want || P.st.species)) || o.species; })];
+        const b = { id: this.nextBot++, name, team, species: pickSpecies(atk, others, want) };
         this.bots.set(b.id, b);
         if (this.game) this.game.addPlayer({ ...b, bot: true });
         need--;
