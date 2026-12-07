@@ -19,6 +19,9 @@ export const SKILL = { wolf: ['horn', 'Howl'], badger: ['ram', 'Bulldoze'], hare
 export const ic = (n) => `<svg class="ic"><use href="#i-${n}"/></svg>`;
 const useIc = (el, n) => { const u = el && el.querySelector('use'); if (u && u.getAttribute('href') !== '#i-' + n) u.setAttribute('href', '#i-' + n); };
 
+// One arc of the ring round the crosshair (ui.arc): ink under, and the color over it (style.css: red, or pale for a warning).
+const ARC = '<svg viewBox="-100 -100 200 200" aria-hidden="true"><path d="M-33 -84 A90 90 0 0 1 33 -84" fill="none" stroke="#2a1d15" stroke-width="11" stroke-linecap="round"/><path d="M-33 -84 A90 90 0 0 1 33 -84" fill="none" stroke-width="6.5" stroke-linecap="round"/></svg>';
+
 export class UI {
   constructor() {
     this.portraits = [{}, {}]; // by side
@@ -469,12 +472,16 @@ export class UI {
     r.classList.remove('full'); void r.getBoundingClientRect(); r.classList.add('full');
   }
 
-  hitmarker(head, blocked) {
+  // tier: 0 a light blow, 1 a hard one (it pops), 2 the one that put them on the ground (a ring round it).
+  hitmarker(head, blocked, tier = 0) {
     const h = $('#hitmarker');
-    h.classList.toggle('head', head);
+    if (tier < 2 && h.classList.contains('down') && h.classList.contains('on')) return; // (the ring isn't cut short by the blow's own marker)
+    h.classList.toggle('head', head == null ? h.classList.contains('on') && h.classList.contains('head') : !!head); // (null: as the blow just marked it)
+    h.classList.remove('on', 'hard', 'down'); void h.getBoundingClientRect();
+    if (tier) h.classList.add(tier > 1 ? 'down' : 'hard');
     h.classList.add('on');
     clearTimeout(this.hmT);
-    this.hmT = setTimeout(() => h.classList.remove('on'), blocked ? 60 : 140);
+    this.hmT = setTimeout(() => h.classList.remove('on'), blocked ? 60 : tier > 1 ? 420 : tier ? 200 : 130);
   }
 
   hurt() {
@@ -484,14 +491,44 @@ export class UI {
     this.hurtT = setTimeout(() => { h.style.opacity = '0'; }, 160);
   }
 
-  // Point a red arc at where the blow came from (angle relative to where you're looking).
-  damageFrom(rel) {
-    const el = $('#dmgdir');
-    el.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
-    el.classList.add('on');
-    clearTimeout(this.dmgT);
-    this.dmgT = setTimeout(() => el.classList.remove('on'), 120);
+  // Arcs on a ring round the crosshair: red for a blow that landed, pale for one on its way from where you can't see.
+  // rel: the angle from where you're looking; key: whose blow (one arc each, four at most); hold: ms before it fades;
+  // from: where they stand, so the arc keeps pointing at them as you turn (aimArcs). A warning that lands turns red.
+  arc(key, rel, kind = 'hit', hold = 900, from = null) {
+    const host = $('#dmgdir'), now = performance.now(), A = this.arcs || (this.arcs = []);
+    let a = A.find((q) => q.key === key && q.until > now - 500);
+    if (!a) {
+      if (A.length < 4) { a = { el: document.createElement('i') }; a.el.innerHTML = ARC; host.appendChild(a.el); A.push(a); }
+      else a = A.reduce((m, q) => (q.until < m.until ? q : m));
+      a.key = key; a.kind = null; a.until = 0;
+    }
+    a.from = from;
+    if (!(kind === 'warn' && a.kind === 'hit' && a.until > now)) { // (red stays red while it shows)
+      a.until = Math.max(a.until, now + hold);
+      if (kind === 'hit' || a.kind !== kind || !a.on) {
+        if (kind === 'hit' && a.on) { a.el.className = ''; void a.el.offsetWidth; } // (each blow that lands pops it again)
+        a.el.className = kind + ' on'; a.kind = kind; a.on = true;
+      }
+    }
+    this.turnArc(a, rel);
+    if (!this.arcT) this.arcT = setInterval(() => {
+      const t = performance.now(); let live = false;
+      for (const q of A) { if (q.on && q.until <= t) { q.on = false; q.el.classList.remove('on'); } if (q.on) live = true; }
+      if (!live) { clearInterval(this.arcT); this.arcT = null; }
+    }, 50);
   }
+  // Straight behind says nothing about which way to turn: an arc there sits at the nearer of the two back corners.
+  turnArc(a, rel) {
+    let r = Math.atan2(Math.sin(rel), Math.cos(rel));
+    if (Math.abs(r) > 2.36) r = (r < 0 ? -1 : 1) * 2.36;
+    if (a.rel != null && Math.abs(r - a.rel) < 0.01) return;
+    a.rel = r; a.el.style.transform = `rotate(${(-r * 180) / Math.PI}deg)`;
+  }
+  aimArcs(x, z, yaw) {
+    if (!this.arcT) return;
+    for (const a of this.arcs) if (a.on && a.from) this.turnArc(a, Math.atan2(a.from[0] - x, a.from[2] - z) - (yaw + Math.PI));
+  }
+  clearArcs() { for (const a of this.arcs || []) { a.on = false; a.until = 0; a.el.classList.remove('on'); } }
 
   // Knockouts you were in, or near enough to matter: two at a time. Both names stay; the weapon is a picture.
   killfeed(killer, victim, cause, kt, vt, mine, ks, vs, near = true) {
@@ -702,7 +739,7 @@ export class UI {
     }
     if (self) {
       const max = SPECIES[self.species] ? SPECIES[self.species].hp : 100;
-      const hp = Math.max(0, self.hp);
+      const hp = Math.max(0, s.hpHeld ?? self.hp);
       // Health: the ring round your portrait (a bar on a phone), red when it's low. The number shows for a moment
       // whenever it changes.
       set('#hud-hp', 'hp', `${hp}/${max}`, (e) => {

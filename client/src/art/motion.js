@@ -178,7 +178,7 @@ export function animateCreature(c, s) {
   let faceOn = null, striking = false, habitYaw = 0; // which blow the weapon's head is being turned into
   if (sw && s.swingT >= 0) {
     const step = s.combo | 0, v = sw[SWING_KEYS[step]] || sw.A;
-    const [k0, k1, f] = swingPhase(s.swingT, s.windup, s.recover, c.sp === 'hare', step === 2 || (step === 3 && !!v.leap));
+    const [k0, k1, f] = swingPhase(s.swingT, s.windup, s.recover, c.sp === 'hare', step === 2 || (step === 3 && !!v.leap), !!s.landed);
     // A lunge starts from the drawn-back pose it was charged in; a blow chained on from the last, from wherever that
     // left the paws, so a combo flows from one into the next instead of heading back to rest in between.
     if (s.swingN !== m.swN) { m.swFrom = m.swN != null && m.swLast ? m.swLast : null; m.swN = s.swingN; }
@@ -334,7 +334,7 @@ export function animateCreature(c, s) {
 
   // Getting hit: thrown away from the blow, then a springy settle.
   const ht = s.hurtT;
-  const hurt = ht >= 0 && ht < 0.55 ? 1.5 * Math.sin(Math.min(1, ht / 0.05) * Math.PI / 2) * Math.exp(-ht * 8) * Math.cos(Math.max(0, ht - 0.05) * 13) : 0;
+  const hurt = ht >= 0 && ht < 0.55 ? 1.5 * (s.hurtK ?? 1) * Math.sin(Math.min(1, ht / 0.05) * Math.PI / 2) * Math.exp(-ht * 8) * Math.cos(Math.max(0, ht - 0.05) * 13) : 0;
   const hPF = s.hurtPF ?? -1, hPR = s.hurtPR ?? 0;
   if (ht >= 0 && ht < 0.3 && !lying) { face = FACE.hurt; low += 0.05 * Math.max(0, hurt); }
   const still = speed < 0.3 && s.swingT < 0 && !(s.draw > 0) && !s.blocking && !s.lungeC && !s.nocking && !cheer && !lying;

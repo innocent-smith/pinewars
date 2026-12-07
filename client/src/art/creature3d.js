@@ -1253,9 +1253,14 @@ export const easeOut = (x) => 1 - (1 - x) * (1 - x);
 
 // Where a swing is at time t: the two keys to blend and how far. The strike is fast and centred on
 // the end of the wind-up, which is the moment the server lands the hit.
-export function swingPhase(t, windup, recover, quick = false, heavy = false) {
-  const strikeT = quick ? 0.07 : heavy ? 0.15 : 0.11, followT = quick ? 0.08 : heavy ? 0.18 : 0.13;
-  const windEnd = Math.max(0.03, windup - strikeT * 0.5);
+// landed: the weapon is a third of the way through its follow at the end of the wind-up, the instant the blow lands
+// (rather than only halfway into the strike). For a creature seen from outside: its hit is drawn at that instant and
+// it's held there a beat, so that's the pose to be caught in, weapon across the one it hit.
+export function swingPhase(t, windup, recover, quick = false, heavy = false, landed = false) {
+  let strikeT = quick ? 0.07 : heavy ? 0.15 : 0.11;
+  const followT = quick ? 0.08 : heavy ? 0.18 : 0.13;
+  let windEnd = Math.max(0.03, windup - strikeT * 0.5);
+  if (landed) { const T = Math.max(0.05, windup - followT * 0.3); strikeT = Math.min(strikeT, T * 0.55); windEnd = T - strikeT; }
   if (t < windEnd) return ['rest', 'wind', easeInOut(t / windEnd)];
   t -= windEnd;
   if (t < strikeT) return ['wind', 'strike', easeIn(t / strikeT)];
