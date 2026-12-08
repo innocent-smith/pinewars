@@ -127,17 +127,24 @@ export function buildTerrain(size = 220, seg = 110, pathFn = () => 0, near = [],
     m.userData.turf = turf.value;
     m.onBeforeCompile = (sh) => {
       base(sh);
-      sh.uniforms.uTurf = turf;
+      sh.uniforms.uTurf = turf; sh.uniforms.uDetail = shared.detail;
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uTurf;')
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uTurf;\nuniform sampler2D uDetail;')
         .replace('#include <color_fragment>', `#include <color_fragment>
           {
-            float grassK = 1.0 - smoothstep(0.05, 0.16, diffuseColor.r - diffuseColor.g);
+            ${fine ? `vec3 gd = texture2D(uDetail, vWorldAt.xz / 3.3).rgb, gd2 = texture2D(uDetail, vWorldAt.zx / 11.0 + 0.21).rgb;
+            // (Where the grass gives out isn't a clean fade: it comes and goes with the grain of the ground.)
+            float grassK = 1.0 - smoothstep(0.07, 0.14, diffuseColor.r - diffuseColor.g + (gd2.r - 0.5) * 0.1 + (gd.r - 0.5) * 0.05);` : 'float grassK = 1.0 - smoothstep(0.05, 0.16, diffuseColor.r - diffuseColor.g);'}
             ${fine ? 'vec3 tf = texture2D(uTurf, vWorldAt.xz / 4.6).rgb * 0.62 + texture2D(uTurf, vWorldAt.zx / 19.0 + 0.37).rgb * 0.5;' : 'vec3 tf = texture2D(uTurf, vWorldAt.xz / 4.6).rgb * 1.12;'}
             diffuseColor.rgb *= mix(vec3(1.0), tf, grassK);
+            ${fine ? `// Bare earth: grit and small stones in it, and the streaks of where it's been trodden and washed.
+            diffuseColor.rgb *= mix(1.0, (0.84 + 0.32 * gd.r) * mix(0.7, 1.0, gd.b) * (0.9 + 0.2 * gd2.r), 1.0 - grassK);
+            // Close to, the ground under the turf is in the turf's shade, so the blades stand out of it. (Only as far
+            // as the turf is thick: past that the bare ground would show as a dark band round the viewer.)
+            diffuseColor.rgb *= 1.0 - 0.2 * grassK * (1.0 - smoothstep(4.0, 11.0, distance(vWorldAt.xyz, cameraPosition)));` : ''}
           }`);
     };
-    m.customProgramCacheKey = () => key + '-turf' + (fine ? 2 : 1);
+    m.customProgramCacheKey = () => key + '-turf' + (fine ? 4 : 1);
   }
   const mesh = new THREE.Mesh(g, m);
   mesh.name = 'terrain';
@@ -165,23 +172,23 @@ function turfTexture() {
     }
   };
   // Soft shade under each tussock first, then its blades: dark ones low, pale ones over them.
-  const clumps = Array.from({ length: 300 }, () => [r() * S, r() * S, 9 + r() * 16, r() * 6.283]);
+  const clumps = Array.from({ length: 430 }, () => [r() * S, r() * S, 8 + r() * 15, r() * 6.283]);
   for (const [cx, cy, R] of clumps) for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
     if (cx + ox < -60 || cx + ox > S + 60 || cy + oy < -60 || cy + oy > S + 60) continue;
     const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, R * 1.5); g.addColorStop(0, 'rgba(150,160,120,0.34)'); g.addColorStop(1, 'rgba(150,160,120,0)');
     x.fillStyle = g; x.fillRect(cx + ox - R * 1.5, cy + oy - R * 1.5, R * 3, R * 3);
   }
   for (const [cx, cy, R, lean] of clumps) {
-    const n = 5 + Math.floor(r() * 7);
+    const n = 7 + Math.floor(r() * 8);
     for (let i = 0; i < n; i++) {
       const a = lean + (r() - 0.5) * 1.7, d = r() * R * 0.7, l = R * (0.5 + r() * 0.7), q = r() * 6.283;
       const bx = cx + Math.cos(q) * d, by = cy + Math.sin(q) * d;
-      stroke(bx, by, a, l, 2.1 + r() * 1.2, `rgba(128,142,96,${0.5 + r() * 0.3})`);
-      stroke(bx + 0.8, by - 0.8, a + 0.06, l * 0.86, 1.2 + r() * 0.8, `rgba(255,255,236,${0.5 + r() * 0.4})`);
+      stroke(bx, by, a, l, 2.1 + r() * 1.2, `rgba(118,136,88,${0.5 + r() * 0.3})`);
+      stroke(bx + 0.8, by - 0.8, a + 0.06, l * 0.86, 1.1 + r() * 0.8, `rgba(250,255,220,${0.34 + r() * 0.36})`);
     }
   }
   // Loose blades between.
-  for (let i = 0; i < 1500; i++) { const pale = r() < 0.5; stroke(r() * S, r() * S, r() * 6.283, 5 + r() * 9, 1 + r() * 1.1, pale ? `rgba(255,255,238,${0.25 + r() * 0.35})` : `rgba(140,150,104,${0.22 + r() * 0.3})`); }
+  for (let i = 0; i < 2200; i++) { const pale = r() < 0.4; stroke(r() * S, r() * S, r() * 6.283, 5 + r() * 9, 1 + r() * 1.1, pale ? `rgba(250,255,224,${0.2 + r() * 0.3})` : `rgba(126,140,94,${0.24 + r() * 0.3})`); }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8;
   return t;
@@ -251,47 +258,145 @@ function birchGeometry(seed, hues = ['#d99a3a', '#e8bd55', '#c9772f'], fine = tr
   return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
 }
 
-// A weeping willow: a stout, leaning trunk forking low, an airy crown, and a curtain of long, thin tresses that sweep
-// down nearly to the ground, paler at their tips.
-export function willowGeometry(seed, fine = true, part = 'body') {
-  const r = rng(seed);
-  const hang = [];
-  const parts = [trunk(0.18, 0.36, 2.4, 9, '#6e5843', '#4b392a')];
-  // Boughs arching up and out, then over.
-  const boughs = [];
-  for (let i = 0; i < 5; i++) {
-    const a = i * 1.26 + r() * 0.5, out = 0.9 + r() * 0.5;
-    boughs.push([Math.cos(a) * out * 1.4, 4.1 + r() * 0.5, Math.sin(a) * out * 1.4]);
-    parts.push(painted(new THREE.CylinderGeometry(0.06, 0.13, 2.3, 6), '#5d4836', trs(Math.cos(a) * 0.55, 3.2, Math.sin(a) * 0.55, Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55)));
+// A limb: a tube along a line of points, thick at its foot and thin at its tip. rAt(u), colorAt(x, y, z).
+function limb(pts, rAt, colorAt, sides = 7, n = 8) {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
+  const fr = curve.computeFrenetFrames(n, false), P = [], idx = [];
+  for (let i = 0; i <= n; i++) {
+    const c = curve.getPointAt(i / n), rr = rAt(i / n), N1 = fr.normals[i], B1 = fr.binormals[i];
+    for (let k = 0; k < sides; k++) { const a = (k / sides) * 6.283, ca = Math.cos(a) * rr, sa = Math.sin(a) * rr; P.push(c.x + N1.x * ca + B1.x * sa, c.y + N1.y * ca + B1.y * sa, c.z + N1.z * ca + B1.z * sa); }
   }
-  // The crown: small soft clumps spread wide and thin, not one heavy dome.
-  const blobs = fine ? 11 : 6;
-  for (let i = 0; i < blobs; i++) {
-    const a = i * 2.39 + r() * 0.4, rad = i === 0 ? 0.2 : 0.8 + r() * 1.5, y = 4.3 + r() * 0.9 - rad * 0.12, sz = 0.75 + r() * 0.35;
-    const g = new THREE.IcosahedronGeometry(1, 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
-    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position');
-    for (let k = 0; k < p.count; k++) { const q = 0.82 + N(p.getX(k) * 2.4 + i * 9 + seed, p.getZ(k) * 2.4 + p.getY(k) * 2) * 0.34; p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.62, p.getZ(k) * q); }
-    m.computeVertexNormals();
-    parts.push(tint(m, (x, yy) => mixHex('#6a8a3c', '#b9c96e', 0.42 + yy * 0.6), trs(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, r() * 6, 0, sz)));
-  }
-  // Tresses: thin ribbons hanging in a ring under the crown's edge and a few inside, swaying with the tree.
-  const n = fine ? 64 : 30;
-  for (let i = 0; i < n; i++) {
-    const inner = i % 4 === 3;
-    const a = (i / n) * 6.283 * (inner ? 3 : 1) + r() * 0.3, R = inner ? 0.9 + r() * 0.7 : 1.7 + r() * 0.8, top = 4.4 + r() * 0.6, len = (inner ? 2.2 : 2.7) + r() * 1.3;
-    const w = 0.13 + r() * 0.08;
-    const g = new THREE.PlaneGeometry(w, len, 1, fine ? 3 : 2);
-    const p = g.getAttribute('position');
-    // Taper to a point and curve outward as it falls.
-    for (let k = 0; k < p.count; k++) { const u = 0.5 - p.getY(k) / len; p.setX(k, p.getX(k) * (1 - u * 0.75)); p.setZ(k, u * u * 0.35); }
-    g.translate(0, -len / 2, 0);
-    hang.push(tint(g, (x, yy) => mixHex('#a7bb62', '#5e7c35', Math.max(0, Math.min(1, 1 + yy / len))), trs(Math.cos(a) * R, top, Math.sin(a) * R, 0, -a + Math.PI / 2, 0)));
-  }
-  // (The tresses are drawn on their own, two-sided and without ink: an outline round a thin ribbon is a black stick.)
-  if (part === 'tresses') return mergeGeometries(hang, false);
-  return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+  for (let i = 0; i < n; i++) for (let k = 0; k < sides; k++) { const a = i * sides + k, b = i * sides + ((k + 1) % sides); idx.push(a, b, a + sides, b, b + sides, a + sides); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return tint(g, colorAt);
 }
 
+// A weeping willow: a gnarled trunk leaning out on spread roots, boughs arching up and over, a soft mop of a crown,
+// and curtains of leafy strands hanging from under its rim nearly to the ground, paler toward their tips.
+// part: 'body' (inked) or 'tresses' (the strands: two-sided, no ink, and they swing: aHang says how far).
+// kind: 0 as it grows; 1 somebody lives in it (a round door between the roots, a window, a lantern by the door);
+// 2 a swing hangs from a bough.
+export function willowGeometry(seed, fine = true, part = 'body', kind = 0) {
+  const r = rng(seed);
+  const bark = (x, y, z) => mixHex(mixHex('#4b392a', '#7a6149', Math.min(1, y / 3.4)), '#8f7a5c', N(x * 5 + y * 1.3, z * 5) > 0.62 ? 0.35 : 0);
+  const TOP = [0.34, 3.05, 0.06], fat = kind === 1 ? 1.3 : 1;   // (a stouter trunk when somebody lives in it)
+  const parts = [limb([[0, -0.15, 0], [0.04, 0.6, 0.02], [0.2, 1.7, 0.1], [0.36, 2.5, 0.08], TOP], (u) => (0.2 + 0.26 * (1 - u) ** 3 + 0.03 * Math.sin(u * 9)) * (1 + (fat - 1) * (1 - u * 0.7)), bark, 9, 9)];
+  // Roots like toes, gripping the bank.
+  for (let i = 0; i < 6; i++) { const a = i * 1.05 + 0.3 + r() * 0.3, l = 0.7 + r() * 0.35; parts.push(limb([[Math.cos(a) * 0.2, 0.42, Math.sin(a) * 0.2], [Math.cos(a) * 0.48, 0.13, Math.sin(a) * 0.48], [Math.cos(a) * (0.5 + l), -0.12, Math.sin(a) * (0.5 + l)]], (u) => 0.15 - u * 0.1, bark, 6, 4)); }
+  // A knot hole, and a burl below it.
+  if (kind !== 1) {
+    parts.push(painted(new THREE.SphereGeometry(0.13, 7, 5), '#2c2018', trs(0.12, 1.62, 0.3, 0, 0, 0, 0.8, 1.15, 0.35)));
+    parts.push(painted(new THREE.TorusGeometry(0.13, 0.04, 5, 9), '#806750', trs(0.12, 1.62, 0.31, 0, 0, 0, 0.85, 1.2, 1)));
+  }
+  parts.push(painted(new THREE.SphereGeometry(0.16, 6, 4), '#6b5440', trs(-0.2, 0.95, 0.14, 0, 0, 0, 1, 0.8, 0.8)));
+  // Boughs arching up and out, then over; a leader up the middle. Each one's far end is where a curtain hangs from.
+  const ends = [], nb = 6;
+  for (let i = 0; i < nb; i++) {
+    const a = (i / nb) * 6.283 + 0.4 + r() * 0.35, out = 2.0 + r() * 0.5, cx = Math.cos(a), cz = Math.sin(a), up = 1.35 + r() * 0.35;
+    const e = [TOP[0] + cx * out, TOP[1] + up * 0.72, TOP[2] + cz * out];
+    ends.push([a, e]);
+    parts.push(limb([TOP, [TOP[0] + cx * out * 0.3, TOP[1] + up * 0.72, TOP[2] + cz * out * 0.3], [TOP[0] + cx * out * 0.7, TOP[1] + up, TOP[2] + cz * out * 0.7], e], (u) => 0.13 - u * 0.09, bark, 6, 6));
+  }
+  parts.push(limb([TOP, [TOP[0] - 0.05, TOP[1] + 1.0, TOP[2]], [TOP[0] + 0.05, TOP[1] + 1.9, TOP[2]]], (u) => 0.13 - u * 0.08, bark, 6, 4));
+  // The crown is a dome, not a parasol: one full mop on top, and round it a lobe over each bough that droops down
+  // over the side, so the whole reads as a head of hair.
+  const leafy = (yy, k) => mixHex(mixHex('#55783a', '#86a548', Math.max(0, Math.min(1, 0.5 + yy * 0.7))), '#c0d06e', Math.max(0, yy) ** 2 * 0.75 + k * 0.1);
+  const blob = (x, y, z, sx, sy, sz, sag, i) => {
+    const g = new THREE.IcosahedronGeometry(1, fine ? 2 : 1); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const m = mergeVertices(g, 1e-3), p = m.getAttribute('position'), a = Math.atan2(z - TOP[2], x - TOP[0]), ox = Math.cos(a), oz = Math.sin(a);
+    for (let k = 0; k < p.count; k++) {
+      const px = p.getX(k), py = p.getY(k), pz = p.getZ(k);
+      const q = 0.86 + N(px * 2.2 + i * 9 + seed, pz * 2.2 + py * 2) * 0.3, o = px * ox + pz * oz;
+      p.setXYZ(k, px * q, py * q - Math.max(0, o + 0.15) ** 2 * sag, pz * q);
+    }
+    m.computeVertexNormals();
+    return tint(m, (px, py) => leafy(py, (i % 3) * 0.4), trs(x, y, z, 0, 0, 0, sx, sy, sz));
+  };
+  parts.push(blob(TOP[0], TOP[1] + 1.8, TOP[2], 1.75, 1.2, 1.75, 0, 0));
+  ends.forEach(([a, e], i) => parts.push(blob(TOP[0] + Math.cos(a) * 1.62, TOP[1] + 1.02 + r() * 0.12, TOP[2] + Math.sin(a) * 1.62, 1.3 + r() * 0.12, 1.0, 1.3 + r() * 0.12, 0.62, i + 1)));
+  if (kind === 1) {
+    // Somebody's front door: round-topped, set between two roots, with a knob, a step, a lit window over it and a
+    // lantern on a hook.
+    const D = trs(0.0, 0.0, 0.56, -0.1, 0, 0, 1.3, 1.3, 1.3);
+    const arch = (w, h, d, c, z) => [painted(new THREE.BoxGeometry(w, h - w / 2, d), c, D.clone().multiply(trs(0, (h - w / 2) / 2, z))), painted(new THREE.CylinderGeometry(w / 2, w / 2, d, 9, 1, false, -Math.PI / 2, Math.PI), c, D.clone().multiply(trs(0, h - w / 2, z, Math.PI / 2, 0, 0)))];
+    parts.push(...arch(0.5, 0.78, 0.07, '#4a3524', -0.02), ...arch(0.4, 0.7, 0.07, '#d9a23f', 0.02));
+    for (const dx of [-0.067, 0.067]) parts.push(painted(new THREE.BoxGeometry(0.012, 0.6, 0.02), '#a8772a', D.clone().multiply(trs(dx, 0.31, 0.05))));
+    parts.push(painted(new THREE.SphereGeometry(0.035, 6, 5), '#f0d27a', D.clone().multiply(trs(0.12, 0.34, 0.075))));
+    for (const y of [0.16, 0.5]) parts.push(painted(new THREE.BoxGeometry(0.3, 0.035, 0.015), '#3c3630', D.clone().multiply(trs(-0.04, y, 0.06))));
+    parts.push(painted(new THREE.CylinderGeometry(0.42, 0.46, 0.09, 8), '#a39b88', trs(0.02, 0.0, 0.98, 0, 0, 0, 1, 1, 0.7)));
+    parts.push(painted(new THREE.CylinderGeometry(0.27, 0.3, 0.07, 7), '#b5ad9a', trs(0.34, -0.03, 1.5, 0, 0.5, 0, 1, 1, 0.75)));
+    // A porch over it: the cap of a red toadstool, spotted.
+    const Pc = trs(0, 1.2, 0.6, 0.42, 0, 0, 0.9, 0.9, 0.9);
+    parts.push(painted(new THREE.SphereGeometry(0.5, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), '#c4523b', Pc.clone().multiply(trs(0, 0, 0, 0, 0, 0, 1, 0.55, 0.8))));
+    parts.push(painted(new THREE.CylinderGeometry(0.46, 0.5, 0.04, 10), '#efe3c8', Pc.clone().multiply(trs(0, -0.01, 0, 0, 0, 0, 1, 1, 0.8))));
+    for (const [sx, sy, sz, sr] of [[-0.22, 0.2, 0.2, 0.07], [0.2, 0.19, 0.24, 0.06], [0.0, 0.26, 0.08, 0.075], [0.03, 0.14, 0.34, 0.05], [-0.36, 0.1, 0.02, 0.05], [0.37, 0.1, 0.0, 0.05]]) parts.push(painted(new THREE.SphereGeometry(sr, 6, 4), '#f4ead2', Pc.clone().multiply(trs(sx, sy, sz, 0, 0, 0, 1, 0.5, 1))));
+    // The window, up the trunk.
+    const Wn = trs(0.29, 2.1, 0.34, -0.05, 0, 0, 1.15, 1.15, 1.15);
+    parts.push(painted(new THREE.CylinderGeometry(0.15, 0.15, 0.07, 10), '#4a3524', Wn.clone().multiply(trs(0, 0, 0, Math.PI / 2, 0, 0))));
+    parts.push(painted(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), '#ffd879', Wn.clone().multiply(trs(0, 0, 0.005, Math.PI / 2, 0, 0))));
+    parts.push(painted(new THREE.BoxGeometry(0.22, 0.02, 0.1), '#4a3524', Wn.clone()), painted(new THREE.BoxGeometry(0.02, 0.22, 0.1), '#4a3524', Wn.clone()));
+    // The lantern: an iron crook out of the bark, a little roofed lamp on it.
+    parts.push(limb([[-0.2, 0.95, 0.2], [-0.6, 1.12, 0.42], [-0.7, 0.96, 0.52]], () => 0.016, () => '#3a342e', 4, 4));
+    parts.push(painted(new THREE.ConeGeometry(0.085, 0.07, 4), '#3a342e', trs(-0.7, 0.89, 0.52, 0, 0.6, 0)));
+    parts.push(painted(new THREE.BoxGeometry(0.09, 0.11, 0.09), '#ffd879', trs(-0.7, 0.8, 0.52, 0, 0.6, 0)));
+    parts.push(painted(new THREE.BoxGeometry(0.12, 0.02, 0.12), '#3a342e', trs(-0.7, 0.735, 0.52, 0, 0.6, 0)));
+  }
+  if (kind === 2) {
+    // A swing: two ropes down from the stoutest bough to a plank seat.
+    const a = Math.PI / 2, bx = TOP[0] + Math.cos(a) * 1.55, bz = TOP[2] + Math.sin(a) * 1.55, by = TOP[1] + 1.5, tx = -Math.sin(a), tz = Math.cos(a);
+    for (const s of [-0.24, 0.24]) parts.push(painted(new THREE.CylinderGeometry(0.014, 0.014, by - 0.72, 4), '#c8b48a', trs(bx + tx * s, (by + 0.72) / 2, bz + tz * s)));
+    parts.push(painted(new THREE.BoxGeometry(0.62, 0.05, 0.2), '#b08a5a', trs(bx, 0.72, bz, 0, -a + Math.PI / 2, 0)));
+  }
+  if (part !== 'tresses') return mergeGeometries(parts.map((g) => (g.index ? g : mergeVertices(g))), false);
+  // The strands. Each is a thin stem with slim leaves off it to either side, turned its own way so no curtain goes
+  // edge-on to the eye. They pour over the shoulders of the dome and hang in curtains from under its rim, with gaps
+  // between where the trunk shows through, and a few further in.
+  const P = [], C = [], H = [], col = new THREE.Color();
+  const tri = (a, b, c, ca, cb, cc, ha, hb, hc) => { P.push(...a, ...b, ...c); for (const q of [ca, cb, cc]) { col.set(q); C.push(col.r, col.g, col.b); } H.push(ha, hb, hc); };
+  const strand = (ax, ay, az, a, len, w0, bow) => {
+    const n = fine ? 6 : 3, dx = Math.cos(a), dz = Math.sin(a), tw = a + Math.PI / 2 + (r() - 0.5) * 2.2, tx = Math.cos(tw), tz = Math.sin(tw);
+    const curl = (r() - 0.5) * 0.5, tone = r(), wob = r() * 6.3, wag = 0.05 + r() * 0.05;
+    const at = (u) => { const o = bow * Math.sin(Math.min(1, u * 1.6) * Math.PI * 0.5) + curl * u * u * u * 0.5, w = Math.sin(u * 4.2 + wob) * wag * u; return [ax + dx * o - dz * w, ay - len * u, az + dz * o + dx * w]; };
+    const hue = (u) => mixHex(mixHex('#587a31', '#8aa84a', tone), '#c9d877', u * u * 0.85), hang = (u) => u * u * (0.35 + len * 0.16);
+    for (let i = 0; i < n; i++) {
+      const u0 = i / n, u1 = (i + 1) / n, p0 = at(u0), p1 = at(u1), w = w0 * (1 - u0 * 0.55) * 0.5, w1 = i === n - 1 ? 0 : w0 * (1 - u1 * 0.55) * 0.5;
+      const L0 = [p0[0] - tx * w, p0[1], p0[2] - tz * w], R0 = [p0[0] + tx * w, p0[1], p0[2] + tz * w], L1 = [p1[0] - tx * w1, p1[1], p1[2] - tz * w1], R1 = [p1[0] + tx * w1, p1[1], p1[2] + tz * w1];
+      tri(L0, R0, L1, hue(u0), hue(u0), hue(u1), hang(u0), hang(u0), hang(u1));
+      if (w1) tri(R0, R1, L1, hue(u0), hue(u1), hue(u1), hang(u0), hang(u1), hang(u1));
+      // A slim leaf to each side, pointing down and a little out.
+      for (const s of fine ? [-1, 1] : [i % 2 ? 1 : -1]) {
+        const um = u0 + (s > 0 ? 0.25 : 0.72) / n, pm = at(um), ll = (0.3 + r() * 0.14) * (fine ? 1 : 1.5), lw = (0.075 + r() * 0.035) * (fine ? 1 : 1.5), ue = Math.min(1, um + ll / len);
+        const off = (k, d) => [pm[0] + tx * s * lw * k, pm[1] - ll * d, pm[2] + tz * s * lw * k];
+        const tip = off(1.7, 1), c0 = hue(um), c1 = hue(Math.min(1, um + 0.25));
+        tri([pm[0], pm[1] + 0.03, pm[2]], off(1.45, 0.4), tip, c0, mixHex(c0, '#dbe58f', 0.32), c1, hang(um), hang(um), hang(ue));
+        tri([pm[0], pm[1] + 0.03, pm[2]], tip, off(0.45, 0.58), c0, c1, mixHex(c0, '#3f5c27', 0.28), hang(um), hang(ue), hang(um));
+      }
+    }
+  };
+  const hem = (a) => 0.7 + 0.35 * Math.sin(a * 3 + seed) + r() * 0.55, RIM = TOP[1] + 0.42;
+  // The curtain is drawn back on one side (where a door or a swing would be), like hair parted off a face.
+  const part0 = (a) => Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2)));
+  ends.forEach(([a0]) => {
+    // Under the rim: the curtain proper.
+    for (let k = 0, per = fine ? 12 : 5; k < per; k++) {
+      const f = (k + 0.5) / per - 0.5, a = a0 + f * 0.98 + (r() - 0.5) * 0.06, R = 2.45 + r() * 0.5 - Math.abs(f) * 0.55, top = RIM - 0.1 + r() * 0.5 + Math.abs(f) * 0.3;
+      const gap = part0(a);
+      if (gap < 0.36) { r(); r(); r(); continue; }
+      strand(TOP[0] + Math.cos(a) * R, top, TOP[2] + Math.sin(a) * R, a, Math.max(0.8, top - hem(a) - Math.max(0, 0.8 - gap) * 2.8), 0.05 + r() * 0.03, 0.2 + r() * 0.2);
+    }
+    // Over the shoulder: strands that start up on the lobe and pour off it.
+    for (let k = 0, per = fine ? 5 : 2; k < per; k++) {
+      const f = (k + 0.5) / per - 0.5, a = a0 + f * 0.9 + (r() - 0.5) * 0.1, R = 2.0 + r() * 0.35, top = TOP[1] + 1.3 + r() * 0.35;
+      const full = Math.max(1.8, top - hem(a) - 0.5 - r() * 0.6);
+      strand(TOP[0] + Math.cos(a) * R, top, TOP[2] + Math.sin(a) * R, a, part0(a) < 0.55 ? Math.min(full, 1.25) : full, 0.05, 0.95 + r() * 0.25);
+    }
+  });
+  for (let k = 0, n = fine ? 12 : 5; k < n; k++) { const a = (k / n) * 6.283 + r() * 0.4, R = 1.0 + r() * 0.9, top = TOP[1] + 0.5 + r() * 0.4; if (part0(a) < 0.8) continue; strand(TOP[0] + Math.cos(a) * R, top, TOP[2] + Math.sin(a) * R, a, 1.1 + r() * 1.1, 0.05, 0.1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('aHang', new THREE.Float32BufferAttribute(H, 1));
+  g.computeVertexNormals();
+  return g;
+}
 // A great old oak: a thick trunk forking into boughs, and a broad, lumpy crown.
 export function oakGeometry(seed, fine = true) {
   const r = rng(seed);
@@ -442,12 +547,15 @@ function tuftTexture() {
 
 // Plants in painted clumps: crossed cards lit as the ground under them is (so they darken in shade and at dusk),
 // swaying, and pushed aside by whoever walks through. spots: [x, z, size].
+// plantLook.soft: the picture is being smoothed (MSAA), so a card's cut-out edge can be feathered instead of stepped.
+export const plantLook = { soft: false };
 export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, color = '#fffdf2', cards = 2, lit = true, yOf = null } = {}) {
   const list = [];
   for (let i = 0; i < cards; i++) { const p = new THREE.PlaneGeometry(w, h); p.translate(0, h / 2, 0); p.rotateY((i / cards) * Math.PI); list.push(p); }
   const geo = mergeGeometries(list, false);
   { const n = geo.getAttribute('normal'); for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); }
   const mat = lit ? toonMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, color }) : new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, fog: true, color });
+  mat.alphaToCoverage = plantLook.soft;
   const base = lit ? mat.onBeforeCompile : null;
   mat.onBeforeCompile = (sh) => {
     if (base) { base(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '')); }
@@ -495,10 +603,16 @@ export function plantField(scene, tex, spots, { w = 0.9, h = 0.68, sway = 1, col
   return mesh;
 }
 
-export function plantTexture(w, h, draw) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
+// (Drawn at twice the size it's laid out at, for a cleaner edge; and darker toward the root, as a clump is.)
+export function plantTexture(w, h, draw, k = 2) {
+  const c = document.createElement('canvas'); c.width = w * k; c.height = h * k;
   const x = c.getContext('2d');
+  x.scale(k, k);
   draw(x, new Pen(x, 77));
+  x.globalCompositeOperation = 'source-atop';
+  const g = x.createLinearGradient(0, h, 0, h * 0.35); g.addColorStop(0, 'rgba(38,58,24,0.5)'); g.addColorStop(1, 'rgba(38,58,24,0)');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'source-over';
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
@@ -545,110 +659,238 @@ export function turfMask(ground, { water = null, boxes = [], clear = [], res = 5
   return { tex, at };
 }
 
-// Where the turf is drawn round: (centre x, centre z) of the square of it that follows the viewer.
-export const turfAt = { value: new THREE.Vector2() };
-
-// Turf: thousands of small tufts of blades over the ground near the viewer, and nowhere else. The tufts stand on a
-// grid that repeats every `side` metres, so each stays where it is in the world while the square of them moves along
-// with the viewer; they thin out and shrink with distance, so nothing pops at the edge. Every blade takes the
-// colour of the ground under it (paler toward its tip), so the turf is part of the ground and not laid on it. Lit as
-// the ground is, shaded by what shades the ground, bowed by the wind, parted by feet and flattened by blasts.
-// One draw, no texture of its own, and nothing to do each frame but say where the viewer is.
-export function turfRing(ground, mask, { count = 10000, side = 38, blades = 7, reach = 23 } = {}) {
-  const r = rng(41);
-  // One tuft: blades leaning out from a middle, each turned its own way. A blade is two triangles: one edge runs
-  // straight from the root to the tip, the other has the bend in it, which is enough to make it read as curved.
-  const P = [], B = [], I = [];
-  for (let b = 0; b < blades; b++) {
-    const a = (b / blades) * 6.283 + r() * 0.9, out = b ? 0.03 + r() * 0.1 : 0, lean = 0.05 + r() * 0.15 + (b ? 0 : -0.03);
-    const h = (b ? 0.55 + r() * 0.45 : 1) * 0.27, w = 0.015 + r() * 0.009, face = a + 1.57 + (r() - 0.5) * 1.8, sd = b % 2 ? 1 : -1;
-    const bx = Math.cos(a) * out, bz = Math.sin(a) * out, shade = (r() - 0.5) * 0.22, fx = Math.cos(face) * w * sd, fz = Math.sin(face) * w * sd;
-    const mx = bx + Math.cos(a) * lean * 0.32, mz = bz + Math.sin(a) * lean * 0.32, v0 = P.length / 3;
-    P.push(bx - fx, 0, bz - fz, bx + fx, 0, bz + fz, mx + fx * 0.85, h * 0.55, mz + fz * 0.85, bx + Math.cos(a) * lean, h, bz + Math.sin(a) * lean);
-    B.push(0, shade, 0, shade, 0.55, shade, 1, shade);
-    I.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
+// Turf: tufts of blades over the ground near the viewer, and nowhere else, in three rings laid one over another.
+// The inner ring is a thick coat underfoot that gives out a few strides off; the middle one carries on to where a
+// blade is a dozen dots tall; the outer one is a scatter of broad one-triangle blades that, seen along the ground,
+// still close up into grass. So the blades are spent where the eye can count them.
+// A ring is laid in square tiles, every tile the same few hundred tufts (turned its own way, so neighbors don't
+// repeat), and each frame only the tiles in view and in reach are drawn: nothing behind the viewer, nothing on the
+// road. Each tuft has its own distance to give out at, so a ring thins away instead of ending at a line, and a tile
+// far enough off to have lost some of its tufts for good draws only the ones it has left, each blade as a single
+// triangle once it's too far off for its curve to show. What a frame of this costs goes by the triangles that land
+// on the screen (measured: tools/scratch/vq-shots.mjs with AB), so that is what is saved, and it's what makes a
+// meadow thick at your feet cost no more than a thin one spread evenly round you did.
+// Every blade takes the color of the ground under it (paler toward its tip), so the turf is part of the ground
+// and not laid on it. Lit as the ground is, shaded by what shades the ground, bowed by the wind, parted by feet and
+// flattened by blasts. No texture of its own.
+//   tile: its side in meters; per: tufts to a square meter; reach: where the last tuft gives out; full: how far
+//   (of reach) every tuft stands; blades: to a tuft; tris: to a blade (3 curves it, 1 is a spike); spread: how far
+//   the blades stand from the middle; wide: a blade's breadth; broad: how much broader the last tufts standing
+//   get; root: how dark a blade is at its foot; flower: one tuft in so many can flower (0: none do).
+//   bands: [how far off a tile's nearest corner is, triangles to a blade there]: a tile in a band draws only the
+//   tufts still standing at that distance.
+export const TURF = [
+  { tile: 2, per: 40, reach: 10.5, full: 0.3, blades: 4, tris: 3, spread: 1.3, wide: 1.15, broad: 0.4, root: 0.56, push: true, flower: 0, bands: [[0, 3], [4.6, 1], [7.4, 1]] },
+  { tile: 4, per: 10, reach: 21, full: 0.33, blades: 6, tris: 3, spread: 1, wide: 1, broad: 0.8, root: 0.56, push: true, flower: 5, bands: [[0, 3], [5.2, 1], [10, 1], [15, 1]] },
+  { tile: 8, per: 3, reach: 38, full: 0.36, blades: 4, tris: 1, spread: 1.5, wide: 1.7, broad: 1.2, root: 0.64, push: false, flower: 0, bands: [[0, 1], [17, 1], [27, 1]] },
+];
+export function turfRing(ground, mask, levels = TURF) {
+  const group = new THREE.Group(), rings = levels.map((lv, i) => turfLevel(ground, mask, lv));
+  // (Nearest first, so what's behind isn't colored in only to be covered; all of it before the ground.)
+  let order = -rings.reduce((n, ring) => n + ring.meshes.length, 0);
+  for (const ring of rings) for (const m of ring.meshes) { m.renderOrder = order++; group.add(m); }
+  const fr = new THREE.Frustum(), pm = new THREE.Matrix4(), box = new THREE.Box3();
+  // Which tiles to draw this frame, for a viewer at the camera.
+  group.userData.place = (cam) => {
+    cam.updateMatrixWorld();
+    fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const ring of rings) ring.place(cam.position, fr, box);
+  };
+  // A machine that can't keep up draws this share of each tile's tufts (the short-lived ones go first).
+  group.userData.thin = (k) => { for (const ring of rings) ring.thin(k); };
+  return group;
+}
+function turfLevel(ground, mask, { tile, per, reach, full, blades, tris, spread, wide, broad, root, push, flower, bands: cuts }) {
+  const r = rng(41 + Math.round(tile * 7));
+  // One tile: its tufts where they stand in it, shuffled, and in order of how far off each lasts (longest first).
+  const N = Math.round(per * tile * tile), g = Math.ceil(Math.sqrt(N)), cell = tile / g, slots = Array.from({ length: g * g }, (_, i) => i);
+  for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+  const lasts = Array.from({ length: N }, () => r()).sort((a, b) => b - a), mine = (z) => reach * (full + (1 - full) * (1 - Math.sqrt(1 - z)));
+  // (Two ways of joining up the same corners: every blade whole, or every blade as one triangle, root to tip.
+  // ends: how much of each list the first so-many tufts take.)
+  const P = [], B = [], I = [], I1 = [], Q = [], U = [], ends = [0], ends1 = [0];
+  for (let t = 0; t < N; t++) {
+    const s = slots[t], tuft = [((s % g) + r()) * cell, (Math.floor(s / g) + r()) * cell, lasts[t], r()];
+    // A tuft: blades leaning out from a middle, each turned its own way. A blade is three triangles: broad at the
+    // root, narrowing at the waist and bending over further toward the point, so it reads as a curved, tapered leaf.
+    // (Chunky ones: a few bold blades suit this world better than a haze of hairs.)
+    let tip0 = [0, 0.27, 0];
+    const a0 = r() * 6.283;
+    for (let b = 0; b < blades; b++) {
+      const a = a0 + (b / blades) * 6.283 + r() * 0.9, out = b ? (0.03 + r() * 0.11) * spread : 0, lean = 0.07 + r() * 0.17 + (b ? 0 : -0.04);
+      const h = (b ? 0.5 + r() * 0.5 : 1) * 0.28, w = (0.022 + r() * 0.015) * wide, face = a + 1.57 + (r() - 0.5) * 1.8, sd = b % 2 ? 1 : -1;
+      const bx = Math.cos(a) * out, bz = Math.sin(a) * out, shade = (r() - 0.5) * 0.24, fx = Math.cos(face) * w * sd, fz = Math.sin(face) * w * sd;
+      const at = (t, k) => [bx + Math.cos(a) * lean * t * t + fx * k, h * t, bz + Math.sin(a) * lean * t * t + fz * k], v0 = P.length / 3;
+      if (tris === 1) {
+        P.push(...at(0, -1), ...at(0, 1), ...at(1, 0));
+        B.push(0, shade, 0, 0, shade, 0, 1, shade, 0);
+        I.push(v0, v0 + 1, v0 + 2); I1.push(v0, v0 + 1, v0 + 2);
+      } else {
+        P.push(...at(0, -1), ...at(0, 1), ...at(0.52, -0.74), ...at(0.52, 0.74), ...at(1, 0));
+        B.push(0, shade, 0, 0, shade, 0, 0.52, shade, 0, 0.52, shade, 0, 1, shade, 0);
+        I.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2, v0 + 2, v0 + 3, v0 + 4); I1.push(v0, v0 + 1, v0 + 4);
+      }
+      if (!b) tip0 = at(1, 0);
+    }
+    // A flower's head on the tallest blade of the odd tuft: a middle and six petals' worth of rim. (Only the tufts
+    // that can flower carry one; which of those do, and what as, is the tile's own affair: see below.)
+    const blooms = flower && t % flower === 0;
+    if (blooms) {
+      const v0 = P.length / 3;
+      P.push(...tip0); B.push(1, 0, 2);
+      for (let i = 0; i < 6; i++) { P.push(...tip0); B.push(1, 0, 1); const f = [v0, v0 + 1 + i, v0 + 1 + ((i + 1) % 6)]; I.push(...f); I1.push(...f); }
+    }
+    while (Q.length < (P.length / 3) * 2) Q.push(0, 0);
+    if (blooms) for (let i = 0; i < 6; i++) { const at = (P.length / 3 - 6 + i) * 2; Q[at] = Math.cos(i * 1.047); Q[at + 1] = Math.sin(i * 1.047); }
+    while (U.length < (P.length / 3) * 4) U.push(...tuft);
+    ends.push(I.length); ends1.push(I1.length);
   }
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setIndex(I);
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-  geo.setAttribute('aBlade', new THREE.Float32BufferAttribute(B, 2));
-  // Where each tuft stands in the square (shuffled, so drawing fewer thins it evenly), and two numbers of its own.
-  const n = Math.ceil(Math.sqrt(count)), cell = side / n, cells = new Float32Array(count * 4), order = Array.from({ length: n * n }, (_, i) => i);
-  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  for (let i = 0; i < count; i++) { const q = order[i]; cells.set([((q % n) + r()) * cell, (Math.floor(q / n) + r()) * cell, r(), r()], i * 4); }
-  geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 4));
-  geo.instanceCount = count;
+  const attrs = {
+    position: new THREE.Float32BufferAttribute(P, 3), normal: new THREE.Float32BufferAttribute(P.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3),
+    aBlade: new THREE.Float32BufferAttribute(B, 3), aTuft: new THREE.Float32BufferAttribute(U, 4), ...(flower ? { aPetal: new THREE.Float32BufferAttribute(Q, 2) } : {}),
+  };
+  const index = new THREE.Uint16BufferAttribute(I, 1), index1 = new THREE.Uint16BufferAttribute(I1, 1);
   const mat = toonMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const base = mat.onBeforeCompile, gs = ground.size, n1 = ground.seg + 1;
+  const base = mat.onBeforeCompile, gs = ground.size, n1 = ground.seg + 1, half = gs / 2;
   const uGround = { value: ground.tex }, uMask = { value: mask.tex };
   mat.onBeforeCompile = (sh) => {
     base(sh);
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, ''));
-    Object.assign(sh.uniforms, { uTime: windTime, uGust: shared.gust, uPush: grassPush, uRipple: grassRipple, uTurfAt: turfAt, uGround, uMask });
+    Object.assign(sh.uniforms, { uTime: windTime, uGust: shared.gust, uPush: grassPush, uRipple: grassRipple, uGround, uMask });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 aCell;
-        attribute vec2 aBlade;
+        attribute vec2 aTile;
+        attribute vec4 aTuft;
+        attribute vec3 aBlade;
+        ${flower ? 'attribute vec2 aPetal;' : ''}
         uniform float uTime;
         uniform float uGust;
         uniform vec4 uPush[8];
-        uniform vec2 uTurfAt;
         uniform sampler2D uGround;
         uniform sampler2D uMask;
         ${WAVE_GLSL}`)
       .replace('#include <begin_vertex>', `
         vec3 transformed = vec3(0.0, -400.0, 0.0);
         {
-          const float SIDE = ${side.toFixed(1)}, REACH = ${reach.toFixed(1)};
-          // Where this tuft is in the world: its place in the square, taken to the copy of the square the viewer's in.
-          vec2 at = uTurfAt + mod(aCell.xy - uTurfAt + SIDE * 0.5, SIDE) - SIDE * 0.5;
-          vec4 gr = texture2D(uGround, (at + ${(gs / 2).toFixed(1)}) * ${(ground.seg / (gs * n1)).toFixed(8)} + ${(0.5 / n1).toFixed(8)});
-          vec2 mk = texture2D(uMask, (at + ${(gs / 2).toFixed(1)}) / ${gs.toFixed(1)}).rg;
+          const float TILE = ${tile.toFixed(1)}, REACH = ${reach.toFixed(1)}, FULL = ${full.toFixed(3)};
+          // Where this tuft is in the world: its place in its tile, the tile turned one of four ways (and the two
+          // numbers of its own shifted by the tile's), so that no two tiles side by side are the same.
+          vec2 th = fract(sin(vec2(dot(aTile, vec2(12.9898, 78.233)), dot(aTile, vec2(39.346, 11.135)))) * 43758.5453);
+          vec2 o = aTuft.xy - TILE * 0.5;
+          o = th.x < 0.25 ? o : th.x < 0.5 ? vec2(-o.y, o.x) : th.x < 0.75 ? -o : vec2(o.y, -o.x);
+          vec2 at = aTile + TILE * 0.5 + o;
+          float own = fract(aTuft.w + th.y), own2 = fract(aTuft.z * 91.7 + th.x * 13.3);
+          vec4 gr = texture2D(uGround, (at + ${half.toFixed(1)}) * ${(ground.seg / (gs * n1)).toFixed(8)} + ${(0.5 / n1).toFixed(8)});
+          vec2 mk = texture2D(uMask, (at + ${half.toFixed(1)}) / ${gs.toFixed(1)}).rg;
           float far = distance(vec3(at.x, gr.a, at.y), cameraPosition);
-          vec2 edge = abs(at - uTurfAt);
-          // Each tuft has its own distance to give out at, so the turf thins away instead of ending at a line; the
-          // ones left stand a little broader the farther off they are, to cover for those gone.
-          float mine = REACH * (0.42 + 0.58 * aCell.z);
-          float size = smoothstep(0.12, 0.6, mk.r) * (1.0 - smoothstep(mine * 0.8, mine, far)) * (1.0 - smoothstep(SIDE * 0.4, SIDE * 0.49, max(edge.x, edge.y)));
+          // Each tuft has its own distance to give out at (most of them early, a few lasting right out to the
+          // edge), so the turf thins away; the ones left stand a little broader, to cover for those gone.
+          float mine = REACH * (FULL + (1.0 - FULL) * (1.0 - sqrt(1.0 - aTuft.z)));
+          float size = smoothstep(0.12, 0.6, mk.r) * (1.0 - smoothstep(mine * 0.8, mine, far));
           if (size > 0.02) {
-            float tall = (0.55 + mk.g * 0.95) * (0.8 + aCell.w * 0.45) * mix(0.55, 1.0, mk.r);
-            float broad = 1.0 + smoothstep(REACH * 0.3, REACH, far) * 1.1;
-            float turn = aCell.z * 47.0, cs = cos(turn), sn = sin(turn);
-            vec3 lp = vec3((position.x * cs - position.z * sn) * broad, position.y * tall, (position.x * sn + position.z * cs) * broad) * size;
+            // A patch's own character, the same for every tuft in it: here longer and lusher, there short and sun-dried.
+            float pn = 0.5 + 0.25 * (sin(at.x * 0.21 + sin(at.y * 0.16) * 1.7) + sin(at.y * 0.27 + sin(at.x * 0.12) * 2.1));
+            float pn2 = 0.5 + 0.25 * (sin(at.x * 0.83 + sin(at.y * 0.61) * 1.3) + sin(at.y * 1.07 + sin(at.x * 0.55) * 1.9));
+            // And tussocks a stride across: the grass stands up in some and lies low, in their shade, between.
+            float tus = 0.5 + 0.5 * sin(at.x * 4.7 + sin(at.y * 3.1) * 1.9) * sin(at.y * 5.3 + sin(at.x * 2.7) * 1.7);
+            float tall = (0.55 + mk.g * 0.95) * (0.8 + own * 0.45) * mix(0.55, 1.0, mk.r) * mix(0.8, 1.28, pn2) * mix(0.8, 1.14, tus);
+            float broad = 1.0 + smoothstep(REACH * 0.3, REACH, far) * ${broad.toFixed(2)};
+            vec3 lp = vec3(position.x * broad, position.y * tall, position.z * broad) * size;
             // The wind: a small shiver of its own, the gusts' crests running over, and whatever's pushing through.
             float k = pow(aBlade.x, 1.5) * tall * size * 0.5;
             float wave = pwWave(at, uTime) * (0.4 + uGust * 0.8);
-            vec3 wo = vec3(0.85, 0.0, 0.53) * (sin(uTime * 2.3 + at.x * 0.9 + at.y * 0.7 + aCell.w * 6.0) * 0.1 * (0.6 + uGust) + uGust * 0.12);
+            vec3 wo = vec3(0.85, 0.0, 0.53) * (sin(uTime * 2.3 + at.x * 0.9 + at.y * 0.7 + own * 6.0) * 0.1 * (0.6 + uGust) + uGust * 0.12);
             wo += vec3(0.85, -0.3, 0.53) * wave * 0.34 + pwRipple(at) * 1.5;
-            for (int i = 0; i < 8; i++) {
+            ${push ? `for (int i = 0; i < 8; i++) {
               vec2 dv = at - uPush[i].xy;
               float dl = length(dv);
               float f = (1.0 - smoothstep(uPush[i].z * 0.3, uPush[i].z, dl)) * uPush[i].w;
               wo.xz += dv / max(dl, 0.05) * f * 0.5;
               wo.y -= f * 0.3;
-            }
+            }` : ''}
+            // The ground's own color, pushed lusher or drier as the patch is; down in the tuft it's in its own shade,
+            // and the tips catch the sun (paler still on a gust's crest).
+            float dryK = smoothstep(0.3, 0.8, pn * 0.65 + own * 0.35);
+            vec3 hue = mix(gr.rgb * vec3(0.9, 1.02, 0.82), gr.rgb * vec3(1.09, 1.06, 0.78), dryK);
+            vec3 tip = hue * vec3(1.11, 1.18, 0.9) + vec3(0.02, 0.03, 0.0);
+            vColor.rgb = mix(hue * ${root.toFixed(2)}, tip, pow(aBlade.x, 0.8)) * (1.0 + aBlade.y + (own - 0.5) * 0.2) * mix(0.87, 1.05, tus) * (1.0 + wave * 0.16 * aBlade.x);
+            ${flower ? `if (aBlade.z > 0.5) {
+              // Two in three of the tufts that can flower do: daisies mostly, buttercups, the odd bit of lilac.
+              float pick = fract(own2 * 91.7 + own * 13.3);
+              float fs = 0.036 * (0.8 + pick * 0.5) * step(0.34, fract(own * 57.3 + own2 * 7.1)) * step(0.5, mk.r) * size * (1.0 + smoothstep(REACH * 0.2, REACH * 0.8, far) * 0.8);
+              lp += vec3(aPetal.x * fs, aBlade.z > 1.5 ? fs * 0.3 : 0.0, aPetal.y * fs);
+              vec3 petal = pick < 0.55 ? vec3(1.0, 0.99, 0.93) : pick < 0.82 ? vec3(1.0, 0.82, 0.24) : vec3(0.76, 0.62, 0.9);
+              vColor.rgb = aBlade.z > 1.5 ? (pick < 0.55 ? vec3(0.96, 0.72, 0.18) : petal * 0.72) : petal;
+            }` : ''}
             transformed = vec3(at.x, gr.a - 0.02, at.y) + lp + wo * k;
-            // The ground's own colour, deeper down in the tuft and sunnier at the tips; paler still on a gust's crest.
-            vec3 tip = gr.rgb * vec3(1.13, 1.2, 0.93) + vec3(0.03, 0.04, 0.0);
-            vColor.rgb = mix(gr.rgb * 0.78, tip, aBlade.x) * (1.0 + aBlade.y + (aCell.w - 0.5) * 0.14) * (1.0 + wave * 0.16 * aBlade.x);
           }
         }`);
   };
-  mat.customProgramCacheKey = () => 'pw-turf1-' + side + reach + gs + n1;
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'plants'; mesh.frustumCulled = false;
-  mesh.renderOrder = -1; // (before the ground, which then isn't drawn where turf hides it)
-  return mesh;
+  mat.customProgramCacheKey = () => ['pw-turf5', tile, reach, full, broad, root, push, flower, gs, n1].join('-');
+  // The same tile drawn by a mesh for each band of distance, each with its own list of where its tiles are and
+  // its own share of the tufts: all of them close to, only the longest-lasting far off.
+  const CAP = Math.ceil(((2 * reach) / tile + 2) ** 2);
+  const bands = cuts.map(([from, whole]) => {
+    const geo = new THREE.InstancedBufferGeometry(), lite = whole < 3 || tris === 1;
+    for (const k in attrs) geo.setAttribute(k, attrs[k]);
+    geo.setIndex(lite ? index1 : index);
+    const at = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); at.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aTile', at); geo.instanceCount = 0;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'plants'; mesh.frustumCulled = false; mesh.visible = false;
+    // (A tuft has shrunk to nothing by its own distance, so a tile whose nearest corner is past that never shows it.)
+    return { geo, at, mesh, from: from * from, ends: lite ? ends1 : ends, tufts: lasts.filter((z) => mine(z) > from).length, n: 0 };
+  });
+  // The lie of the land under every tile there could be: whether anything grows there at all, and how low and how
+  // high the ground runs (for telling what's in view).
+  const n = Math.ceil(gs / tile), has = new Uint8Array(n * n), lo = new Float32Array(n * n), hi = new Float32Array(n * n), step = gs / ground.seg;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const q = j * n + i, x0 = i * tile - half, z0 = j * tile - half;
+    let a = Infinity, b = -Infinity;
+    for (let jz = Math.max(0, Math.floor((z0 + half) / step)); jz <= Math.min(ground.seg, Math.ceil((z0 + tile + half) / step)); jz++)
+      for (let ix = Math.max(0, Math.floor((x0 + half) / step)); ix <= Math.min(ground.seg, Math.ceil((x0 + tile + half) / step)); ix++) { const y = ground.heights[jz * n1 + ix]; if (y < a) a = y; if (y > b) b = y; }
+    lo[q] = a; hi[q] = b;
+    for (let z = z0; z <= z0 + tile && !has[q]; z += 0.4) for (let x = x0; x <= x0 + tile; x += 0.4) if (mask.at(x, z) > 0.1) { has[q] = 1; break; }
+  }
+  const dist = new Float32Array(CAP), spot = new Float32Array(CAP * 2), order = [], byDist = (a, b) => dist[a] - dist[b], R2 = reach * reach;
+  return {
+    meshes: bands.map((b) => b.mesh),
+    thin(k) { for (const b of bands) b.geo.setDrawRange(0, b.ends[Math.max(1, Math.round(b.tufts * k))]); },
+    place(c, fr, box) {
+      let m = 0;
+      const i1 = Math.min(n - 1, Math.floor((c.x + reach + half) / tile)), j1 = Math.min(n - 1, Math.floor((c.z + reach + half) / tile));
+      for (let j = Math.max(0, Math.floor((c.z - reach + half) / tile)); j <= j1; j++) for (let i = Math.max(0, Math.floor((c.x - reach + half) / tile)); i <= i1; i++) {
+        const q = j * n + i;
+        if (!has[q]) continue;
+        const x0 = i * tile - half, z0 = j * tile - half;
+        const dx = Math.max(x0 - c.x, 0, c.x - x0 - tile), dz = Math.max(z0 - c.z, 0, c.z - z0 - tile), dy = Math.max(lo[q] - c.y, 0, c.y - hi[q]), d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= R2 || m >= CAP) continue;
+        // (Room round the tile for blades that lean out of it, bow to the wind or are pushed aside.)
+        box.min.set(x0 - 0.6, lo[q] - 0.1, z0 - 0.6); box.max.set(x0 + tile + 0.6, hi[q] + 0.8, z0 + tile + 0.6);
+        if (!fr.intersectsBox(box)) continue;
+        dist[m] = d2; spot[m * 2] = x0; spot[m * 2 + 1] = z0; m++;
+      }
+      order.length = m;
+      for (let k = 0; k < m; k++) order[k] = k;
+      order.sort(byDist);
+      for (const b of bands) b.n = 0;
+      for (let k = 0; k < m; k++) {
+        const t = order[k];
+        let b = bands[0];
+        for (let q = 1; q < bands.length && dist[t] >= bands[q].from; q++) b = bands[q];
+        b.at.array[b.n * 2] = spot[t * 2]; b.at.array[b.n * 2 + 1] = spot[t * 2 + 1]; b.n++;
+      }
+      for (const b of bands) { b.geo.instanceCount = b.n; b.mesh.visible = b.n > 0; if (b.n) b.at.needsUpdate = true; }
+    },
+  };
 }
-
 export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [], turf = false } = {}) {
   const r = rng(seed);
   const patch = (n, fit, size) => { const out = []; for (let i = 0; i < n * 5 && out.length < n; i++) { const x = (r() - 0.5) * area, z = (r() - 0.5) * area; if (!fit(x, z) || avoid(x, z)) continue; out.push([x, z, size()]); } return out; };
   // Tall clumps, thicker in some places than others.
   const tall = patch(count, (x, z) => N(x * 0.06 + 11, z * 0.06 + 5) + r() * 0.45 > 0.6, () => 0.6 + r() * 0.75);
   plantField(scene, plantTexture(128, 96, (x, pen) => {
-    for (let i = 0; i < 13; i++) { const bx = 14 + i * 8 + pen.rand(-3, 3), lean = pen.rand(-20, 20), h = 44 + pen.rand(0, 44); blade(x, bx, 96, bx + lean, 96 - h, 4.6, '#3f5526'); blade(x, bx, 96, bx + lean * 0.96, 98 - h, 3, ['#7d9845', '#9fb35a', '#6d8a3c', '#b4bd66'][i % 4]); }
+    for (let i = 0; i < 13; i++) { const bx = 14 + i * 8 + pen.rand(-3, 3), lean = pen.rand(-20, 20), h = 44 + pen.rand(0, 44); blade(x, bx, 96, bx + lean, 96 - h, 4.1, '#46602a'); blade(x, bx, 96, bx + lean * 0.96, 98 - h, 3.1, ['#7d9845', '#9fb35a', '#6d8a3c', '#b4bd66'][i % 4]); }
   }), tall, { lit: rich });
   if (!rich) return {};
   // Short, soft turf between, with no ink to it (where the turf that goes with the viewer isn't doing that job).

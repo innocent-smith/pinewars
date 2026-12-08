@@ -21,6 +21,7 @@ export const shared = {
   caveBox: { value: new THREE.Vector4(0, 0, 1, 0) },
   caveRoof: { value: 0 },
   caveTint: { value: new THREE.Color(0.3, 0.29, 0.42) },
+  detail: { value: null }, // brush streaks, wood grain and stone pitting (see detailCanvas)
 };
 
 // Ink cracks for damaged pieces. Each line's grey level is the damage at which it shows (white never
@@ -56,6 +57,72 @@ function crackCanvas(size = 256, seed = 31) {
   return c;
 }
 
+// What a brush leaves on flat color, in three layers that tile (each used where it suits: see DETAIL_FRAG):
+//   red: dry-brush streaks running up the picture, lighter and darker than the mid gray that changes nothing;
+//   green: ink lines of wood grain running the same way, with a knot here and there (white is no line);
+//   blue: the pits, chips and hairline cracks of stone and old iron (white is none).
+function detailCanvas(size = 512, seed = 23) {
+  let a = seed;
+  const r = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+  const layer = (bg, draw) => {
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const x = c.getContext('2d'); x.fillStyle = bg; x.fillRect(0, 0, size, size); x.lineCap = 'round'; x.lineJoin = 'round';
+    // Everything is drawn nine times over, a tile apart, so what runs off one edge comes in at the other.
+    const tiled = (fn) => { for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) { x.save(); x.translate(ox, oy); fn(); x.restore(); } };
+    draw(x, tiled);
+    return x.getImageData(0, 0, size, size).data;
+  };
+  const streaks = layer('rgb(128,128,128)', (x, tiled) => {
+    // Broad soft patches first, then the strokes of a dry brush over them.
+    for (let i = 0; i < 26; i++) {
+      const px = r() * size, py = r() * size, rx = 20 + r() * 50, ry = 50 + r() * 120, v = r() < 0.5 ? 60 : 205, al = 0.05 + r() * 0.06;
+      tiled(() => { const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, `rgba(${v},${v},${v},${al})`); g.addColorStop(1, `rgba(${v},${v},${v},0)`); x.save(); x.translate(px, py); x.scale(rx, ry); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 1, 0, 7); x.fill(); x.restore(); });
+    }
+    for (let i = 0; i < 1500; i++) {
+      const px = r() * size, py = r() * size, l = 26 + r() * r() * 230, w = 1.2 + r() * r() * 7, lean = (r() - 0.5) * 0.09, light = r() < 0.46;
+      const v = light ? 232 : 34, al = (light ? 0.05 : 0.045) + r() * 0.1;
+      tiled(() => { x.strokeStyle = `rgba(${v},${v},${v},${al})`; x.lineWidth = w; x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + lean * l * 0.5 + (r() - 0.5) * 3, py + l * 0.5, px + lean * l, py + l); x.stroke(); });
+    }
+  });
+  const grain = layer('#fff', (x, tiled) => {
+    // Lines that run the whole height and meet themselves at the top, wandering, breaking off and starting again.
+    const knots = Array.from({ length: 6 }, () => [r() * size, r() * size, 7 + r() * 9]);
+    for (let i = 0; i < 58; i++) {
+      const x0 = (i + r() * 0.8) * (size / 58), amp = 1.5 + r() * 5, n1 = 1 + Math.floor(r() * 3), n2 = 3 + Math.floor(r() * 4), ph = r() * 6.283, ph2 = r() * 6.283, w = 0.9 + r() * r() * 2.1, dark = 30 + r() * 110;
+      const at = (y) => {
+        let px = x0 + Math.sin((y / size) * 6.283 * n1 + ph) * amp + Math.sin((y / size) * 6.283 * n2 + ph2) * amp * 0.3;
+        // Grain parts round a knot and closes again past it.
+        for (const [kx, ky, kr] of knots) for (const oy of [-size, 0, size]) { const dy = (y - ky - oy) / (kr * 2.6), dx = px - kx; if (Math.abs(dy) < 1 && Math.abs(dx) < kr * 3) px += Math.sign(dx || 1) * kr * 1.15 * (1 - dy * dy) ** 2 * Math.max(0, 1 - Math.abs(dx) / (kr * 3)); }
+        return px;
+      };
+      let y = r() * 40;
+      while (y < size) {
+        const len = 30 + r() * 190, y1 = Math.min(size, y + len);
+        tiled(() => { x.strokeStyle = `rgb(${dark},${dark},${dark})`; x.lineWidth = w; x.beginPath(); for (let q = y; q <= y1; q += 6) (q === y ? x.moveTo(at(q), q) : x.lineTo(at(q), q)); x.stroke(); });
+        y = y1 + 8 + r() * 60;
+      }
+    }
+    for (const [kx, ky, kr] of knots) tiled(() => {
+      for (const [k, v, w] of [[1, 70, 1.8], [0.62, 110, 1.3], [0.3, 60, 0]]) { x.beginPath(); x.ellipse(kx, ky, kr * k * 0.62, kr * k * 1.25, 0, 0, 7); if (w) { x.strokeStyle = `rgb(${v},${v},${v})`; x.lineWidth = w; x.stroke(); } else { x.fillStyle = `rgb(${v},${v},${v})`; x.fill(); } }
+    });
+  });
+  const pits = layer('#fff', (x, tiled) => {
+    for (let i = 0; i < 420; i++) { const px = r() * size, py = r() * size, rad = 0.7 + r() * r() * 3.4, v = 40 + r() * 120; tiled(() => { x.fillStyle = `rgb(${v},${v},${v})`; x.beginPath(); x.ellipse(px, py, rad, rad * (0.6 + r() * 0.5), r() * 3, 0, 7); x.fill(); }); }
+    // Chips: small three- and four-cornered flakes off the surface, lightly marked.
+    for (let i = 0; i < 46; i++) { const px = r() * size, py = r() * size, rad = 4 + r() * 9, n = 3 + Math.floor(r() * 3), t0 = r() * 6.283, pts = Array.from({ length: n }, (_, k) => [px + Math.cos(t0 + (k / n) * 6.283) * rad * (0.6 + r() * 0.6), py + Math.sin(t0 + (k / n) * 6.283) * rad * (0.6 + r() * 0.6)]); tiled(() => { x.fillStyle = 'rgb(196,196,196)'; x.beginPath(); pts.forEach(([qx, qy], k) => (k ? x.lineTo(qx, qy) : x.moveTo(qx, qy))); x.closePath(); x.fill(); x.strokeStyle = 'rgb(120,120,120)'; x.lineWidth = 1; x.stroke(); }); }
+    for (let i = 0; i < 22; i++) {
+      let px = r() * size, py = r() * size, ang = r() * 6.283; const pts = [[px, py]];
+      for (let k = 0, n = 4 + Math.floor(r() * 7); k < n; k++) { ang += (r() - 0.5) * 1.1; px += Math.cos(ang) * (8 + r() * 14); py += Math.sin(ang) * (8 + r() * 14); pts.push([px, py]); }
+      tiled(() => { x.strokeStyle = 'rgb(70,70,70)'; x.lineWidth = 1 + r() * 0.8; x.beginPath(); pts.forEach(([qx, qy], k) => (k ? x.lineTo(qx, qy) : x.moveTo(qx, qy))); x.stroke(); });
+    }
+  });
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d'), out = x.createImageData(size, size);
+  for (let i = 0; i < size * size * 4; i += 4) { out.data[i] = streaks[i]; out.data[i + 1] = grain[i]; out.data[i + 2] = pits[i]; out.data[i + 3] = 255; }
+  x.putImageData(out, 0, 0);
+  return c;
+}
+
 let gradient = null;
 function gradientMap() {
   if (gradient) return gradient;
@@ -77,6 +144,11 @@ export function initToon() {
     const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
     t.needsUpdate = true;
     shared.cave.value = t;
+  }
+  if (!shared.detail.value) {
+    const t = new THREE.CanvasTexture(detailCanvas());
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8;
+    shared.detail.value = t;
   }
   if (!shared.paper.value) {
     const t = new THREE.CanvasTexture(paperCanvas(256, 5));
@@ -100,26 +172,77 @@ vec3 pwSway(vec3 p, mat4 im) {
   return p + transpose(m) * (wd * k) / dot(m[0], m[0]);
 }
 `;
-const CRACK_VERT_PARS = `
-attribute float aDmg;
-varying float vDmg;
+// A willow's tresses hang and swing below where they are tied: aHang is how far each point is free to move.
+const HANG_PARS = `
+attribute float aHang;
+`;
+const HANG_VERT = `
+#ifdef USE_INSTANCING
+  {
+    float hph = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.17 + position.x * 1.9 + position.z * 1.4 - position.y * 0.35;
+    float ha = uGust * 0.9 + sin(uWind * 1.7 + hph) * (0.3 + 0.5 * uGust);
+    float hb = sin(uWind * 1.15 + hph * 1.7) * (0.2 + 0.3 * uGust);
+    vec3 hw = vec3(0.85, 0.0, 0.53) * ha + vec3(-0.53, 0.0, 0.85) * hb;
+    mat3 hm = mat3(instanceMatrix);
+    transformed += transpose(hm) * (hw * aHang) / dot(hm[0], hm[0]);
+  }
+#endif
+`;
+const OWN_VERT_PARS = `
 varying vec3 vCrackPos;
 varying vec3 vCrackN;
+varying float vLie;
 `;
-const CRACK_VERT = `
+const OWN_VERT = `
   {
-    vDmg = aDmg;
     vec3 isc = vec3(1.0); float iid = 0.0;
     #ifdef USE_INSTANCING
       isc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
       iid = float(gl_InstanceID);
     #endif
-    // Fixed to the piece (not the world), so the cracks ride along when it leans or falls.
+    // Fixed to the piece (not the world), so cracks and grain ride along when it leans or falls.
     vCrackPos = position * isc + vec3(fract(iid * 0.618), fract(iid * 0.377), fract(iid * 0.291)) * 9.0;
     vCrackN = abs(normal);
+    // A timber lying down (a deck, a rail, a step) has its grain along its length: 1 along x, 2 along z.
+    vLie = isc.y < 0.62 * max(isc.x, isc.z) ? (isc.x >= isc.z ? 1.0 : 2.0) : 0.0;
   }
 `;
-const CRACK_FRAG_PARS = 'varying float vDmg;\nvarying vec3 vCrackPos;\nvarying vec3 vCrackN;\nuniform sampler2D uCracks;\n';
+const OWN_FRAG_PARS = 'varying vec3 vCrackPos;\nvarying vec3 vCrackN;\nvarying float vLie;\n';
+const CRACK_VERT_PARS = 'attribute float aDmg;\nvarying float vDmg;\n';
+const CRACK_VERT = '  vDmg = aDmg;\n';
+const CRACK_FRAG_PARS = 'varying float vDmg;\nuniform sampler2D uCracks;\n';
+// The painted layer over a thing's flat colors, laid on by whichever of its three sides a face looks out of, before
+// the light is worked out (so it's banded with everything else). What color a face is says what it's made of: browns
+// are wood and take the grain, grays are stone and iron and take the pitting, greens are leaves and take nothing.
+const DETAIL_FRAG_PARS = 'uniform sampler2D uDetail;\n';
+const DETAIL_FRAG = (scale, grain, streak) => `
+  {
+    vec3 dn = vCrackN, dq = vCrackPos * ${scale.toFixed(3)};
+    // (On a slope, a roof's say, the grain runs down it: along whichever way the face leans.)
+      vec2 duv = dn.y > 0.7 ? (max(dn.x, dn.z) > 0.16 ? (dn.x > dn.z ? dq.zx : dq.xz) : (vLie > 1.5 ? dq.xz : dq.zx)) : (dn.x > dn.z ? (vLie > 0.5 ? dq.yz : dq.zy) : (vLie > 0.5 ? dq.yx : dq.xy));
+    vec3 dt = texture2D(uDetail, duv).rgb;
+    vec3 dc = diffuseColor.rgb;
+    float dmax = max(dc.r, max(dc.g, dc.b)), dmin = min(dc.r, min(dc.g, dc.b));
+    float gr = dc.g / max(dc.r, 1e-3);
+    float leafK = smoothstep(0.98, 1.08, gr);
+    float woodK = smoothstep(0.2, 0.3, gr) * (1.0 - smoothstep(0.56, 0.66, gr)) * smoothstep(0.02, 0.06, dmax);
+    float stoneK = (1.0 - smoothstep(0.26, 0.38, (dmax - dmin) / max(dmax, 1e-3))) * smoothstep(0.03, 0.08, dmax);
+      // Straw (yellow, well short of green): strands, as dark lines between them and pale ones along them.
+      float strawK = ${grain > 0 ? "1.0" : "0.0"} * smoothstep(0.7, 0.78, gr) * (1.0 - smoothstep(0.9, 0.97, gr)) * smoothstep(0.36, 0.5, (dmax - dmin) / max(dmax, 1e-3));
+      vec3 st2 = texture2D(uDetail, duv * vec2(2.3, 0.9) + 0.37).rgb;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.7, 0.6, 0.4), (1.0 - st2.g) * strawK * 0.6);
+      diffuseColor.rgb *= 1.0 + (st2.r - 0.5) * 0.5 * strawK;
+    diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * dt.r, (1.0 - leafK) * ${streak.toFixed(2)});
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.4, 0.34), (1.0 - dt.g) * woodK * ${grain.toFixed(2)});
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.6, 0.58, 0.6), (1.0 - dt.b) * stoneK * ${(grain * 0.9).toFixed(2)});
+    // Stone also wears lichen: soft blotches of sage and ochre (never on iron, which is cold, nor on pale cloth).
+    {
+      float lz = pwSoft(duv * 5.3 + 3.1) * 0.6 + pwSoft(duv * 13.0 + 7.7) * 0.4;
+      float lk = smoothstep(0.6, 0.67, lz) * stoneK * smoothstep(0.0, 0.03, dc.r - dc.b) * (1.0 - smoothstep(0.6, 0.75, dmax)) * ${grain > 0 ? '1.0' : '0.0'};
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.36, 0.41, 0.17), vec3(0.6, 0.42, 0.13), step(0.62, pwSoft(duv * 1.9 + 11.0))), lk * 0.42);
+    }
+  }
+`;
 const CRACK_FRAG = `
   if (vDmg > 0.05) {
     vec3 cn = vCrackN;
@@ -249,37 +372,42 @@ const RIM_FRAG = `
 
 function addWorldLook(material) {
   const contours = !!material.userData.contours, rim = !!material.userData.rim;
-  const sway = !!material.userData.sway, cracks = !!material.userData.cracks, wet = !!material.userData.wet;
+  const sway = !!material.userData.sway, hang = material.userData.sway === 'hang', cracks = !!material.userData.cracks, wet = !!material.userData.wet;
+  // detail: true, or { scale: tiles to the meter, grain: how dark the ink of the grain is, streak: how strong the brush }.
+  const dOpt = material.userData.detail, detail = dOpt ? { scale: 0.5, grain: 0.55, streak: 0.8, ...(dOpt === true ? {} : dOpt) } : null;
+  const own = cracks || !!detail;
   material.onBeforeCompile = (sh) => {
     sh.uniforms.uPaper = shared.paper; sh.uniforms.uCloud = shared.cloud; sh.uniforms.uSky = shared.wind;
     sh.uniforms.uCave = shared.cave; sh.uniforms.uCaveBox = shared.caveBox; sh.uniforms.uCaveRoof = shared.caveRoof; sh.uniforms.uCaveTint = shared.caveTint;
     if (sway) { sh.uniforms.uWind = shared.wind; sh.uniforms.uGust = shared.gust; }
     if (cracks) sh.uniforms.uCracks = shared.cracks;
+    if (detail) sh.uniforms.uDetail = shared.detail;
     if (wet) sh.uniforms.uWet = shared.wet;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\n' + WORLD_VERT_PARS + (sway ? SWAY_PARS : '') + (cracks ? CRACK_VERT_PARS : ''))
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (sway ? '#ifdef USE_INSTANCING\n transformed = pwSway(transformed, instanceMatrix);\n#endif\n' : ''))
-      .replace('#include <project_vertex>', '#include <project_vertex>\n' + WORLD_VERT + (cracks ? CRACK_VERT : ''));
+      .replace('#include <common>', '#include <common>\n' + WORLD_VERT_PARS + (sway ? SWAY_PARS : '') + (hang ? HANG_PARS : '') + (own ? OWN_VERT_PARS : '') + (cracks ? CRACK_VERT_PARS : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (sway ? '#ifdef USE_INSTANCING\n transformed = pwSway(transformed, instanceMatrix);\n#endif\n' : '') + (hang ? HANG_VERT : ''))
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' + WORLD_VERT + (own ? OWN_VERT : '') + (cracks ? CRACK_VERT : ''));
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <lights_toon_pars_fragment>', SHADE_PARS()).replace('#include <lights_fragment_begin>', SHADE_LIGHTS())
-      .replace('#include <common>', '#include <common>\n' + WORLD_FRAG_PARS + (cracks ? CRACK_FRAG_PARS : '') + (wet ? 'uniform float uWet;\n' : ''))
+      .replace('#include <common>', '#include <common>\n' + WORLD_FRAG_PARS + (own ? OWN_FRAG_PARS : '') + (cracks ? CRACK_FRAG_PARS : '') + (detail ? DETAIL_FRAG_PARS : '') + (wet ? 'uniform float uWet;\n' : ''))
+      .replace('#include <color_fragment>', '#include <color_fragment>' + (detail ? DETAIL_FRAG(detail.scale, detail.grain, detail.streak) : ''))
       .replace('#include <opaque_fragment>', (rim ? RIM_FRAG : '') + WORLD_FRAG + (wet ? WET_FRAG : '') + (cracks ? CRACK_FRAG : '') + CAVE_FRAG + '\n#include <opaque_fragment>');
   };
   if (contours) material.defines = { ...(material.defines || {}), PW_CONTOURS: '' };
   if (wet) material.defines = { ...(material.defines || {}), PW_WET: '' };
-  material.customProgramCacheKey = () => 'pw-world5' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '');
+  material.customProgramCacheKey = () => 'pw-world6' + (contours ? '-contours' : '') + (sway ? '-sway' : '') + (hang ? '-hang' : '') + (cracks ? '-cracks' : '') + (wet ? '-wet' : '') + (rim ? '-rim' : '') + (detail ? '-detail' + detail.scale + '/' + detail.grain + '/' + detail.streak : '');
   return material;
 }
 
 // The toon material. Use vertexColors for merged multi-colour models.
 export function toonMaterial(opts = {}) {
   initToon();
-  const { contours, sway, cracks, wet, skin, ...rest } = opts;
+  const { contours, sway, cracks, wet, skin, detail, ...rest } = opts;
   const m = new THREE.MeshToonMaterial({ gradientMap: gradientMap(), ...rest });
   m.userData.contours = !!contours;
-  m.userData.sway = !!sway;
+  m.userData.sway = sway || false;   // true, or 'hang' for strands that swing below their ties
   m.userData.cracks = !!cracks;
-  m.userData.wet = !!wet; m.userData.rim = !!skin;
+  m.userData.wet = !!wet; m.userData.rim = !!skin; m.userData.detail = detail || null;
   return addWorldLook(m);
 }
 
@@ -369,9 +497,10 @@ export function outlined(geo, mat, width) {
   return group;
 }
 
-export function outlinedInstanced(geo, mat, count, width, sway = false) {
+// lineGeo: what to ink, when that's less than the whole shape (the small fittings on a thing are left without a line).
+export function outlinedInstanced(geo, mat, count, width, sway = false, lineGeo = geo) {
   const mesh = new THREE.InstancedMesh(geo, mat, count);
-  const line = new THREE.InstancedMesh(outlineGeometry(geo), outlineMaterial(width, INK, sway), count);
+  const line = new THREE.InstancedMesh(outlineGeometry(lineGeo), outlineMaterial(width, INK, sway), count);
   line.instanceMatrix = mesh.instanceMatrix;
   mesh.frustumCulled = line.frustumCulled = false;
   return { mesh, line };

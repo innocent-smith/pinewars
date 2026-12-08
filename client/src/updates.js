@@ -7,7 +7,7 @@
 export const UPDATES = [
   {
     date: '2026-12-08',
-    title: 'Swings with the whole arm, cheers and a golden pumpkin',
+    title: 'Swings with the whole arm, cheers, a golden pumpkin and a livelier valley',
     items: [
       '**Big swings you can read:** every sword, maul, pick and knife now winds up to a top corner and cuts down across with the whole arm. You can see a blow coming and time your block.',
       'Wolf, mole and hare swing a little slower to make room for the wind-up. The badger swings as fast as it did.',
@@ -24,6 +24,11 @@ export const UPDATES = [
       'Three knockouts in a row are called out, and so is payback on whoever last got you.',
       'Settings can turn off controller rumble (or the buzz on a phone), and the screen no longer goes to sleep in the middle of a battle.',
       'Players have a gold star by their name, so friends can find each other among the bots. A knockout is now one line in the feed, not two.',
+      '**A thicker meadow:** on Detailed graphics the grass is a full coat underfoot and runs much farther out, with toadstools, fairy rings and ferns in it.',
+      '**Willows worth a visit:** Brackenford\'s willows have leafy curtains that swing in the wind. Some have a little door and a lit window, and some a rope swing.',
+      '**Stone laid stone by stone:** the bridge, the shrine\'s columns, the fallen walls and the herons, with ivy and moss on them and a few surprises.',
+      '**Camp fires and lanterns:** a kettle on the fire, stump stools round it, and lantern posts that light at dusk.',
+      'Shields, swords and bows have more to look at up close. On Detailed graphics so do the fort\'s walls, towers and huts, and there is a scarecrow, birdhouses and a washing line to find.',
     ],
   },
   {
