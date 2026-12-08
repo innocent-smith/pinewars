@@ -6,6 +6,16 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-08',
+    title: 'Swings with the whole arm',
+    items: [
+      '**Big swings you can read:** every sword, maul, pick and knife now winds up to a top corner and cuts down across with the whole arm. You can see a blow coming and time your block.',
+      'Wolf, mole and hare swing a little slower to make room for the wind-up. The badger swings as fast as it did.',
+      '**Hits that make sense:** an enemy\'s hit lands when their blade does, a mark shows where it came from for long enough to turn, and a blow from out of view warns you first.',
+      'Light, heavy and knockdown blows look and sound different, and whoever is struck is thrown back by how hard it was.',
+    ],
+  },
+  {
     date: '2026-12-07',
     title: 'Kid Gloves, perfect blocks and things to throw',
     items: [

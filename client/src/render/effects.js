@@ -704,7 +704,10 @@ export class Effects {
     for (const [id, f] of this.flying) if (!seen.has(id) && !(f.mine && f.id == null)) this.flying.delete(id);
   }
 
+  // How shaken the view is, 0..1: each jolt adds to it, and it fades by itself. What's drawn goes with its square
+  // (game.js placeCamera), so a light knock barely shows and blows on top of one another build.
   shake(a) { this.shakeAmt = Math.min(1, this.shakeAmt + a); }
+  shakeTo(a) { this.shakeAmt = Math.max(this.shakeAmt, Math.min(1, a)); }
 
   // ---- per frame ----
   update(dt, camera) {
@@ -1017,6 +1020,6 @@ export class Effects {
       k.spark.scale.setScalar(0.28 + Math.random() * 0.22); k.spark.material.rotation = Math.random() * 0.6 - 0.3;
       if ((f.smT = (f.smT ?? 0) - dt) <= 0) { f.smT = 0.06; const w = k.spark.getWorldPosition(this._v); this.puff(w.x, w.y, w.z, { size: 0.14, grow: 0.42, life: 0.5, vx: 0, vz: 0, vy: 0.5, tex: this.smokeTex[0] }); if (Math.random() < 0.5) this.ember(w.x, w.y, w.z); }
     });
-    this.shakeAmt = Math.max(0, this.shakeAmt - dt * 2.5);
+    this.shakeAmt = Math.max(0, this.shakeAmt - dt * 1.7);
   }
 }

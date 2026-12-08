@@ -5,7 +5,7 @@ export const SPECIES = {
   wolf: {
     name: 'Wolf', role: 'Soldier', blurb: 'Sword and shield. Steady in any fight.',
     hp: 120, speed: 5.0, jump: 6.6, radius: 0.42,
-    weapon: { kind: 'melee', name: 'Sword', dmg: 30, range: 2.4, arc: 0.75, windup: 0.2, recover: 0.4, structure: 1.0, cleave: 1 },
+    weapon: { kind: 'melee', name: 'Sword', dmg: 30, range: 2.4, arc: 0.75, windup: 0.28, recover: 0.4, structure: 1.0, cleave: 1 },
     block: { guard: 200, slow: 0.55 },
     ability: { id: 'howl', name: 'Rally Howl', cd: 18, desc: 'You and allies nearby heal 25 and hit 25% harder for 6 seconds.' },
   },
@@ -19,7 +19,7 @@ export const SPECIES = {
   hare: {
     name: 'Hare', role: 'Skirmisher', blurb: 'Fastest, with a double jump. Knives hit hard from behind.',
     hp: 85, speed: 6.6, jump: 7.0, radius: 0.38, doubleJump: true,
-    weapon: { kind: 'melee', name: 'Twin knives', dmg: 17, range: 2.0, arc: 0.7, windup: 0.08, recover: 0.24, structure: 0.5, cleave: 1, backstab: 2.5 },
+    weapon: { kind: 'melee', name: 'Twin knives', dmg: 17, range: 2.0, arc: 0.7, windup: 0.12, recover: 0.24, structure: 0.5, cleave: 1, backstab: 2.5 },
     block: { guard: 75, slow: 0.7 },
     // uses: how many can be had one after another; each comes back on its own, one every `cd` seconds.
     ability: { id: 'dash', name: 'Bound', cd: 5, uses: 3, desc: 'A quick dash in the direction you are moving. Three in a row, then one back every 5 seconds.' },
@@ -34,7 +34,7 @@ export const SPECIES = {
   mole: {
     name: 'Mole', role: 'Sapper', blurb: 'Sturdy digger. Powder kegs blow holes in anything.',
     hp: 125, speed: 4.9, jump: 5.8, radius: 0.44,
-    weapon: { kind: 'melee', name: 'Pick', dmg: 24, range: 2.2, arc: 0.7, windup: 0.24, recover: 0.5, structure: 2.6, cleave: 1, leap: true },
+    weapon: { kind: 'melee', name: 'Pick', dmg: 24, range: 2.2, arc: 0.7, windup: 0.3, recover: 0.5, structure: 2.6, cleave: 1, leap: true },
     block: { guard: 105, slow: 0.5 },
     ability: { id: 'keg', name: 'Powder Keg', cd: 11, desc: 'Throw a lit keg. It blasts walls and anyone standing near.' },
   },
