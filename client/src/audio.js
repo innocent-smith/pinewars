@@ -370,6 +370,8 @@ export function play(name, pos = null, gain = 1, rate = null) {
 const WET = { thunder: 0.8, boom: 0.7, collapse: 0.5, howl: 0.6, horn: 0.5, alarm: 0.5, drum: 0.4, knockHeavy: 0.35, crack: 0.35, step: 0.08, stepGrass: 0.08, stepWood: 0.14, stepWet: 0.08, jingle: 0.1, land: 0.12, nock: 0.1, arrowOut: 0.1, creak: 0.12, drag: 0.06, crackle: 0.1 };
 // A great noise leaves the birds and the wind, for a moment, unheard.
 const DUCK = { thunder: 0.6, boom: 0.25, collapse: 0.45, horn: 0.5, fanfare: 0.4 };
+// (And one for a moment that should have the air to itself, like the blow that puts someone on the ground.)
+export function hush(to = 0.5) { if (ctx && ctx.state === 'running') duck(to, null); }
 function duck(to, pos) {
   const near = pos ? Math.max(0, 1 - Math.hypot(pos[0] - L.x, pos[1] - L.y, pos[2] - L.z) / 45) : 1, t = ctx.currentTime;
   if (near < 0.1) return;

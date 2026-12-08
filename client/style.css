@@ -102,7 +102,14 @@ body:has(#results:not([hidden])) #lobby { visibility: hidden; }
 @keyframes feed { 0% { opacity: 0; transform: translateX(10px); } 6% { opacity: 1; transform: none; } 85% { opacity: 1; } 100% { opacity: 0; } }
 #crosshair, #hitmarker { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
 #hitmarker { opacity: 0; transition: opacity .2s; }
+#hitmarker svg { overflow: visible; }
 #hitmarker.on { opacity: 1; transition: none; }
+#hitmarker circle { display: none; }
+#hitmarker.hard.on svg { animation: hmpop .18s ease-out; transform: scale(1.3); }
+#hitmarker.down.on svg { animation: hmpop .22s ease-out; transform: scale(1.3); }
+#hitmarker.down circle { display: block; }
+#hitmarker.down { transition: opacity .35s; }
+@keyframes hmpop { from { transform: scale(1.9); } }
 #hitmarker.head path:last-child { stroke: var(--gold); }
 /* Kid Gloves: its switch in Settings (on the choosing screens it's a round door), the mitten on the HUD, and a plainer screen. */
 .kid-toggle.row { display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 4px; text-align: left; background: var(--paper-2); border: 2.5px solid var(--ink);
@@ -189,7 +196,7 @@ body.touch .down-call, body.kid .down-call .key { display: none; }
 #down.called { animation: called .5s ease-out; } @keyframes called { 0% { box-shadow: 0 0 0 0 var(--gold); } 40% { box-shadow: 0 0 0 9px var(--gold); } 100% { box-shadow: 0 0 0 16px rgba(217,162,63,0); } }
 .down-quit b { position: absolute; left: 0; bottom: -2px; height: 4px; width: 0; background: var(--ink); border-radius: 2px; }
 body.down .hb { visibility: hidden; }
-body.down #crosshair, body.down #guard-aim, body.down #hitmarker { display: none; }
+body.down #crosshair, body.down #guard-aim, body.down #hitmarker, body.down #dmgdir { display: none; }
 body.down #view { filter: saturate(.55) brightness(.96); }
 body.down #hurt { animation: lowhp 0.95s ease-in-out infinite; }
 body.down .tb.attack, body.down .tb.block, body.down .tb.ability, body.down .tb.build { display: none; }
@@ -231,9 +238,16 @@ body:not(.pad) .pad-hint, body.pad .kbm-hint { display: none; }
 /* Badly hurt: the screen edges pulse red. */
 body.lowhp #hurt { animation: lowhp 0.95s ease-in-out infinite; }
 @keyframes lowhp { 0%, 100% { opacity: 0.15; } 30% { opacity: 0.55; } }
-#dmgdir { position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; opacity: 0; transition: opacity .6s; pointer-events: none; }
-#dmgdir.on { opacity: 1; transition: none; }
-#dmgdir svg { width: 100%; height: 100%; }
+#dmgdir { position: absolute; left: 50%; top: 50%; width: min(56vh, 460px); aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: none; }
+#dmgdir i { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; }
+#dmgdir i.on { opacity: 1; transition: none; }
+#dmgdir i.warn { transition: opacity .18s; }
+#dmgdir svg { width: 100%; height: 100%; overflow: visible; }
+#dmgdir .hit path:last-child { stroke: #c8371d; }
+#dmgdir .warn path:first-child { stroke-width: 8; }
+#dmgdir .warn path:last-child { stroke: #fbf1d8; stroke-width: 4; }
+#dmgdir .hit.on svg { animation: arcin .16s ease-out; }
+@keyframes arcin { from { transform: scale(1.14); } }
 
 /* Portraits in the HUD, feed, scores and knocked-out panel. */
 .board .pic { width: 26px; height: 26px; vertical-align: middle; margin: -6px 4px -6px 0; }
@@ -470,13 +484,13 @@ body.touch #killfeed div { font-size: 13px; } body.touch #killfeed img { width: 
 body:not(.novice) #cq-zone { display: none; }
 
 /* ---- coach marks: one move at a time by the crosshair, until it's been done ---- */
-#coach { position: absolute; left: 50%; top: calc(50% + 62px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 13px 4px 5px; background: rgba(242,228,196,.94); border: 2.5px solid var(--ink); border-radius: 999px; box-shadow: 0 3px 0 rgba(42,29,21,.35); font-weight: 800; font-size: 16px; white-space: nowrap; animation: pop .3s ease-out; }
+#coach { position: absolute; left: 50%; top: calc(50% + 30vh); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 13px 4px 5px; background: rgba(242,228,196,.94); border: 2.5px solid var(--ink); border-radius: 999px; box-shadow: 0 3px 0 rgba(42,29,21,.35); font-weight: 800; font-size: 16px; white-space: nowrap; animation: pop .3s ease-out; }
 #coach .g { min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px; display: grid; place-items: center; background: var(--ink); color: var(--paper); font-size: 20px; }
 #coach kbd { font: 800 13px/1 var(--ui); }
 #coach b { margin-left: 3px; }
 #coach.done { background: var(--gold); transition: opacity .4s .12s, background .1s; opacity: 0; }
 body.toasting #coach, body.endcam #coach, body.ko #coach { visibility: hidden; }
-@media (max-height: 520px) { #coach { top: calc(50% + 54px); font-size: 14px; padding: 3px 11px 3px 4px; } #coach .g { min-width: 26px; height: 26px; font-size: 17px; } }
+@media (max-height: 520px) { #coach { top: calc(50% + 27vh); font-size: 14px; padding: 3px 11px 3px 4px; } #coach .g { min-width: 26px; height: 26px; font-size: 17px; } }
 
 /* ---- touch, the top row: Menu, you, then the strip. It's centered when there's room between the health bar and
    the same distance in from the right; on a narrow phone it starts straight after the bar instead. The feed goes

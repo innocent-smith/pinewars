@@ -1158,7 +1158,7 @@ export const POSES = {
   },
 };
 
-// Melee combos: quick presses chain A, B and then C, a heavy sweep with the whole body behind it;
+// Melee combos: quick presses chain A, B and then C, a heavy blow with the whole body behind it;
 // a held press draws back into L.ready and lets go in a lunging thrust (L). Each has a wind-up, a
 // fast strike and a follow-through, aimed out at whoever is in front; `tw` turns the body into the
 // blow (+ toward the creature's left) and `lean` tips it forward.
@@ -1167,7 +1167,6 @@ export const POSES = {
 // the back, over the top, and down in front.
 const OVER_WIND = [[-0.1, 0.93, -0.3], [0.05, -0.28, -0.96]], OVER_STRIKE = [[0.05, -0.3, 0.95], [0, 0.95, 0.3]], OVER_FOLLOW = [[0.05, -0.92, 0.4], [0, 0.4, 0.92]];
 const overhead = () => ({ wind: P(...OVER_WIND), strike: P(...OVER_STRIKE), follow: P(...OVER_FOLLOW) });
-const sweep = () => ({ tw: 1.3, lean: 0.6, r: { wind: P([-0.8, 0.4, -0.3], [-0.45, 0.5, -0.74]), strike: P([0.05, -0.18, 0.98], [-0.05, 0.35, 0.94], [0.6, -0.76, 0.25]), follow: P([0.72, -0.36, 0.58], [0.95, -0.05, 0.3], [0.1, -0.95, -0.2]) } });
 const lunge = () => ({ tw: 0, lean: 0.7, r: { ready: P([-0.25, -0.95, -0.12], [0, 0.15, 1]), wind: P([-0.25, -0.95, -0.2], [0, 0.15, 1]), strike: P([0.12, -0.12, 1], [0.04, 0.06, 1], [0, -1, 0.1]), follow: P([0.14, -0.2, 0.97], [0.04, 0.02, 1], [0, -1, 0.1]) } });
 // The leaping blow: weapon slung behind the back while it's charged, brought over the top as they fall.
 const leap = (l) => ({ tw: 0, lean: 1.1, leap: true, r: { ready: P([-0.25, 0.8, -0.35], [0.1, -0.35, -0.93]), ...overhead() }, ...(l ? { l } : {}) });
@@ -1187,48 +1186,83 @@ function chop(tilt, tw, lean, keys) {
   }
   return { tw, lean, r, face: V(Math.cos(T), Math.sin(T), 0) }; // (the axle it turns on: see FACING)
 }
+// A key with the paw turned square to the weapon (as near the arm's own line as that allows), so the weapon points
+// exactly where it's put however the arm lies.
+const PS = (a, w) => { const A = V(...a).normalize(), W = V(...w).normalize(); return [A, W, A.clone().addScaledVector(W, -A.dot(W)).normalize()]; };
+// A key given as whoever the creature faces sees it: the body's turn at that key taken back out (as chop does), since
+// every key is carried round with the chest. Without this a drawn-back arm goes round behind the body and out of sight.
+const seen = (k, tw, pose) => pose.map((v) => v.applyAxisAngle(_ya, -SWING_TW[k] * tw));
+// Creatures whose blows have been made big: up into the wind-up quickly and held there a moment before it's let go
+// (swingPhase), and the view turning with them (game.js).
+export const BIG_SWING = new Set(['wolf', 'badger', 'mole', 'hare']);
 export const SWINGS = {
   wolf: {
-    // A forehand from over the right shoulder, the point out at the foe as it passes the middle and on down to the left;
-    // a backhand the other way; and a level sweep with the whole body. (The last of each three is the paw's own line.)
-    A: { tw: 1, r: { wind: P([-0.45, 0.7, -0.2], [0.1, 0.35, -0.93]), strike: P([0.05, -0.12, 1], [0.1, 0.45, 0.89], [0.08, -0.88, 0.44]), follow: P([0.5, -0.55, 0.68], [0.72, -0.35, 0.6], [0.06, -0.86, -0.5]) } },
-    B: { tw: -1, r: { wind: P([0.4, 0.45, 0.4], [0.72, 0.45, -0.52]), strike: P([-0.05, -0.12, 1], [-0.12, 0.4, 0.91], [0.05, -0.92, 0.4]), follow: P([-0.62, -0.42, 0.66], [-0.85, -0.25, 0.46], [0, -0.88, -0.47]) } },
-    C: { tw: 1.4, lean: 0.6, r: { wind: P([-0.8, 0.35, -0.3], [-0.45, 0.5, -0.74]), strike: P([0.05, -0.18, 0.98], [0.02, 0.25, 0.97], [0.05, -0.97, 0.25]), follow: P([0.72, -0.36, 0.58], [0.95, -0.05, 0.3], [0.1, -0.95, -0.2]) } },
+    // Big blows, each a wind-up and then a cut from a top corner down to the opposite bottom one, meant to be read from in
+    // front as well as from the side. A forehand: the sword goes up high and wide of the right shoulder, the body coiled
+    // away behind the shield, then comes down across the whole body to low on the left with a step into it. A backhand the
+    // other way, from up over the left shoulder down to low on the right. And the heavy one: the sword straight up
+    // overhead, as tall as the wolf can make itself (wide for the first, tall for this), then down across everything
+    // into a deep crouch. The shield goes forward as the sword goes back, and swings clear as it comes through.
+    // The drawn-back keys and the ends are given as the foe sees them (seen); the keys at the moment of the blow, as the body's.
+    // st: where the feet and the weight are, drawn back and struck (see STANCE); reach: how far the arm is out at each key.
+    A: { tw: 1.3, lean: 1, reach: { wind: 1.04, strike: 1.16, follow: 1.1 },
+      st: { wind: { r: -0.21, l: 0.12, wide: 1.15, low: 0 }, hit: { r: 0.2, l: -0.11, wide: 1.25, low: 0.13 } },
+      r: { wind: seen('wind', 1.3, PS([-0.78, 0.58, -0.15], [-0.36, 0.88, -0.3])), strike: P([0.05, -0.12, 1], [0.1, 0.45, 0.89], [0.08, -0.88, 0.44]), follow: seen('follow', 1.3, PS([0.74, -0.66, 0.12], [0.7, -0.66, -0.28])) },
+      l: { wind: P([0.22, -0.34, 0.92], [0, 1, 0]), strike: P([0.5, -0.62, 0.6], [0, 1, 0]), follow: P([0.62, -0.7, 0.36], [0.1, 1, 0]) } },
+    B: { tw: -1.3, lean: 0.9, reach: { wind: 0.98, strike: 1.16, follow: 1.1 },
+      st: { wind: { r: 0.15, l: -0.1, wide: 1.15, low: 0.01 }, hit: { r: -0.15, l: 0.17, wide: 1.25, low: 0.12 } },
+      r: { wind: seen('wind', -1.3, PS([0.74, 0.32, 0.58], [0.5, 0.82, -0.28])), strike: P([-0.05, -0.12, 1], [-0.12, 0.4, 0.91], [0.05, -0.92, 0.4]), follow: seen('follow', -1.3, PS([-0.82, -0.55, 0.08], [-0.72, -0.64, -0.26])) },
+      l: { wind: P([0.32, -0.8, 0.5], [0, 1, 0]), strike: P([0.3, -0.72, 0.62], [0, 1, 0]), follow: P([0.24, -0.6, 0.76], [0, 1, 0]) } },
+    C: { tw: 1.75, lean: 1.1, reach: { wind: 1.1, strike: 1.18, follow: 1.12 },
+      st: { wind: { r: -0.27, l: 0.17, wide: 1.3, low: 0 }, hit: { r: 0.27, l: -0.17, wide: 1.5, low: 0.19 } },
+      r: { wind: seen('wind', 1.75, PS([-0.4, 0.9, -0.12], [-0.2, 0.93, -0.3])), strike: P([0.05, -0.16, 0.99], [0.2, 0.14, 0.97], [0.05, -0.97, 0.25]), follow: seen('follow', 1.75, PS([0.72, -0.68, 0.12], [0.66, -0.72, -0.2])) },
+      l: { wind: seen('wind', 1.75, P([0.2, -0.35, 0.9], [0, 1, 0])), strike: P([0.6, -0.52, 0.6], [0, 1, 0]), follow: P([0.72, -0.6, 0.3], [0.1, 1, 0]) } },
     L: { ...lunge(), l: { ready: P([0.2, -0.5, 0.85], [0, 1, 0]), wind: P([0.2, -0.5, 0.85], [0, 1, 0]), strike: P([0.45, -0.7, 0.5], [0, 1, 0]), follow: P([0.45, -0.7, 0.5], [0, 1, 0]) } },
   },
   // Each blow comes over at the foe in one plane through them, so the head drives at them face first (see chop).
   badger: {
-    // Down from over the right shoulder; back down from over the left; a great sweep from the right with the whole
-    // body, low across the front; and the leap, straight down. The left paw goes wherever the haft does.
-    A: chop(18, 0.35, 0.5, { wind: [[-0.15, 0.95, -0.1], 125], strike: [[0.3, 0.12, 0.95], 42], follow: [[0.3, -0.62, 0.72], -12] }),
-    B: chop(-34, -0.55, 0.5, { wind: [[0.12, 0.95, 0.05], 125], strike: [[0.12, 0.12, 0.98], 42], follow: [[-0.22, -0.62, 0.75], -12] }),
-    C: chop(58, 1, 0.4, { wind: [[-0.75, 0.42, -0.3], 135], strike: [[0.02, 0.05, 1], 40], follow: [[0.55, -0.4, 0.73], -30] }),
+    // Down across from over the right shoulder; back down across from over the left; the great one from higher and
+    // further back on the right, down across the whole front; and the leap, straight down. The left paw goes wherever the haft does.
+    A: chop(30, 0.8, 0.7, { wind: [[-0.5, 0.85, -0.1], 125], strike: [[0.3, 0.12, 0.95], 42], follow: [[0.6, -0.66, 0.45], -22] }),
+    B: chop(-34, -0.8, 0.7, { wind: [[0.45, 0.88, 0], 125], strike: [[0.12, 0.12, 0.98], 42], follow: [[-0.55, -0.66, 0.5], -12] }),
+    C: chop(45, 1.2, 0.5, { wind: [[-0.62, 0.74, -0.25], 135], strike: [[0.02, 0.05, 1], 40], follow: [[0.7, -0.5, 0.5], -30] }),
     L: { ...chop(0, 0.2, 0.55, { ready: [[0.1, 0.8, 0.15], 165], wind: [[0.05, 0.95, 0.05], 120], strike: [[0.22, 0.08, 0.97], 36], follow: [[0.22, -0.62, 0.75], -14] }), leap: true },
   },
   hare: {
-    A: { tw: 0.9, lean: 0.8, r: { wind: P([-0.5, -0.1, -0.35], [0.1, 0.1, 1], [-0.1, -1, 0.1]), strike: P([0.14, 0.02, 1], [0.1, 0.02, 1], [0.1, -1, 0]), follow: P([0.2, -0.05, 0.98], [0.15, -0.05, 1], [0.1, -1, 0]) } },
-    B: { tw: -0.9, lean: 0.8, l: { wind: P([0.5, -0.1, -0.35], [-0.1, 0.1, 1], [0.1, -1, 0.1]), strike: P([-0.14, 0.02, 1], [-0.1, 0.02, 1], [-0.1, -1, 0]), follow: P([-0.2, -0.05, 0.98], [-0.15, -0.05, 1], [-0.1, -1, 0]) } },
-    // Both knives crossed high, then swept out to either side.
-    C: { tw: 0, lean: 0.9, r: { wind: P([0.25, 0.45, 0.6], [0.6, 0.5, -0.6]), strike: P([-0.5, -0.2, 0.84], [0.1, 0.95, 0.25]), follow: P([-0.9, -0.3, 0.3], [-0.2, 0.9, 0.3]) },
-      l: { wind: P([-0.25, 0.45, 0.6], [-0.6, 0.5, -0.6]), strike: P([0.5, -0.2, 0.84], [-0.1, 0.95, 0.25]), follow: P([0.9, -0.3, 0.3], [0.2, 0.9, 0.3]) } },
+    // Quick cuts, each knife from up at its own shoulder down across to the far hip: the right, the left, then both at
+    // once, crossing. (Keys drawn back and followed through are as the foe sees them: seen.)
+    A: { tw: 0.9, lean: 0.8, r: { wind: seen('wind', 0.9, PS([-0.72, 0.6, -0.1], [-0.3, 0.9, -0.3])), strike: P([0.1, -0.08, 1], [0.08, 0.35, 0.93]), follow: seen('follow', 0.9, PS([0.7, -0.66, 0.25], [0.6, -0.55, 0.58])) } },
+    B: { tw: -0.9, lean: 0.8, l: { wind: seen('wind', -0.9, PS([0.72, 0.6, -0.1], [0.3, 0.9, -0.3])), strike: P([-0.1, -0.08, 1], [-0.08, 0.35, 0.93]), follow: seen('follow', -0.9, PS([-0.7, -0.66, 0.25], [-0.6, -0.55, 0.58])) } },
+    C: { tw: 0, lean: 1, r: { wind: PS([-0.62, 0.72, 0.1], [-0.3, 0.9, -0.3]), strike: P([0.14, -0.1, 0.98], [0.1, 0.3, 0.95]), follow: PS([0.6, -0.7, 0.4], [0.55, -0.55, 0.62]) },
+      l: { wind: PS([0.62, 0.72, 0.1], [0.3, 0.9, -0.3]), strike: P([-0.14, -0.2, 0.97], [-0.1, 0.3, 0.95]), follow: PS([-0.6, -0.7, 0.4], [-0.55, -0.55, 0.62]) } },
     L: { tw: 0, lean: 0.8, r: { ready: P([-0.3, -0.95, -0.1], [0, 0.15, 1]), wind: P([-0.3, -0.95, -0.18], [0, 0.15, 1]), strike: P([-0.1, -0.05, 1], [0.02, 0.04, 1], [0, -1, 0.1]), follow: P([-0.12, -0.15, 0.98], [0.02, 0, 1], [0, -1, 0.1]) },
       l: { ready: P([0.3, -0.95, -0.1], [0, 0.15, 1]), wind: P([0.3, -0.95, -0.18], [0, 0.15, 1]), strike: P([0.1, -0.05, 1], [-0.02, 0.04, 1], [0, -1, 0.1]), follow: P([0.12, -0.15, 0.98], [-0.02, 0, 1], [0, -1, 0.1]) } },
   },
   mole: {
-    A: { tw: 0, lean: 1, r: overhead() },
-    B: { tw: 1, lean: 0.5, r: { wind: P([-0.5, 0.7, -0.1], [-0.1, -0.2, -0.97]), strike: P([0.3, -0.4, 0.86], [0.1, 0.9, 0.4]), follow: P([0.4, -0.85, 0.35], [0.35, 0.5, 0.8]) } },
-    C: sweep(), L: leap(),
+    // The pick as the wolf's sword, and read the same way from in front: up high and wide of the right shoulder and down
+    // across to low on the left; back from up over the left shoulder down to low on the right; and the great one from
+    // straight up overhead, down across everything into a crouch. (Drawn-back keys and the ends as the foe sees them.)
+    A: { tw: 1.15, lean: 0.9, reach: { wind: 1.04, strike: 1.14, follow: 1.08 },
+      st: { wind: { r: -0.14, l: 0.08, wide: 1.1, low: 0 }, hit: { r: 0.13, l: -0.07, wide: 1.2, low: 0.09 } },
+      r: { wind: seen('wind', 1.15, PS([-0.78, 0.58, -0.15], [-0.36, 0.88, -0.3])), strike: P([0.05, -0.12, 1], [0.1, 0.55, 0.83], [0.08, -0.83, 0.55]), follow: seen('follow', 1.15, PS([0.74, -0.66, 0.12], [0.8, -0.4, -0.2])) } },
+    B: { tw: -1.15, lean: 0.85, reach: { wind: 0.98, strike: 1.14, follow: 1.08 },
+      st: { wind: { r: 0.1, l: -0.07, wide: 1.1, low: 0.01 }, hit: { r: -0.1, l: 0.12, wide: 1.2, low: 0.08 } },
+      r: { wind: seen('wind', -1.15, PS([0.74, 0.32, 0.58], [0.5, 0.82, -0.28])), strike: P([-0.05, -0.12, 1], [-0.12, 0.5, 0.86], [0.05, -0.86, 0.5]), follow: seen('follow', -1.15, PS([-0.82, -0.55, 0.08], [-0.8, -0.4, -0.2])) } },
+    C: { tw: 1.5, lean: 1.2, reach: { wind: 1.1, strike: 1.16, follow: 1.1 },
+      st: { wind: { r: -0.18, l: 0.12, wide: 1.2, low: 0 }, hit: { r: 0.18, l: -0.12, wide: 1.4, low: 0.14 } },
+      r: { wind: seen('wind', 1.5, PS([-0.4, 0.9, -0.12], [-0.2, 0.93, -0.3])), strike: P([0.05, -0.16, 0.99], [0.2, 0.3, 0.93], [0.05, -0.95, 0.3]), follow: seen('follow', 1.5, PS([0.72, -0.68, 0.12], [0.75, -0.5, -0.2])) } },
+    L: leap(),
   },
 };
 export const SWING_KEYS = ['A', 'B', 'C', 'L', 'A']; // (a riposte, step 4, is a quick first blow)
 // A maul's head (a pick's, a sword's edge) is turned about its haft so that it meets the blow face first. Each swing has the axle it
 // turns on; the head, along the weapon's local Y, lies across that and the haft. The badger's come from the planes its
-// blows are swung in; the others' are measured from the swings as they play (tools/scratch/face-audit.mjs prints them):
-// measure again if those change. At rest it's held side-on, but for the maul, which is held as for its first blow (A) so it
+// blows are swung in; the others' are measured from the swings as they play (tools/scratch/face-audit.mjs prints them;
+// the wolf's are from its sword's path in a running game, a foe swinging at the view): measure again if those change. At rest it's held side-on, but for the maul, which is held as for its first blow (A) so it
 // needn't turn in the paws as that starts (tools/scratch/maul-rest.mjs measures it: again if A or the rest pose change).
 const BS = SWINGS.badger;
 export const FACING = { badger: { A: BS.A.face, B: BS.B.face, C: BS.C.face, L: BS.L.face, rest: (164 * Math.PI) / 180, at: 0.66 },
-  wolf: { A: V(1, 0.07, 0.05), B: V(0.8, -0.45, 0.4), C: V(0.7, 0.54, 0.46), rest: 0, at: 0.55 }, mole: { A: V(1, 0, 0), B: V(0.96, 0, -0.28), C: V(0.53, 0.61, 0.59), L: V(1, 0, 0), rest: 0, at: 0.54 } };
+  wolf: { A: V(0.42, 0.76, -0.5), B: V(0.15, -0.77, 0.62), C: V(0.2, 0.78, -0.6), rest: 0, at: 0.55 }, mole: { A: V(0.51, 0.71, -0.49), B: V(0.24, -0.74, 0.63), C: V(0.31, 0.75, -0.58), L: V(1, 0, 0), rest: 0, at: 0.54 } };
 const _ry = V(0, 0, 0), _rf = V(0, 0, 0), _rh = V(0, 0, 0);
 // How far to turn a weapon held at `q` about its haft so that its head lies along the blow.
 export function rollOf(q, axle) {
@@ -1253,9 +1287,19 @@ export const easeOut = (x) => 1 - (1 - x) * (1 - x);
 
 // Where a swing is at time t: the two keys to blend and how far. The strike is fast and centred on
 // the end of the wind-up, which is the moment the server lands the hit.
-export function swingPhase(t, windup, recover, quick = false, heavy = false) {
-  const strikeT = quick ? 0.07 : heavy ? 0.15 : 0.11, followT = quick ? 0.08 : heavy ? 0.18 : 0.13;
-  const windEnd = Math.max(0.03, windup - strikeT * 0.5);
+// landed: the weapon is a third of the way through its follow at the end of the wind-up, the instant the blow lands
+// (rather than only halfway into the strike). For a creature seen from outside: its hit is drawn at that instant and
+// it's held there a beat, so that's the pose to be caught in, weapon across the one it hit.
+// How long the blow itself and its follow-through take to draw, in seconds, and how much of the blow is drawn before the
+// moment it lands: [strike, follow, lead]. A big blow's are longer, so the cut is seen to cross from one corner to the
+// other instead of flicking past, and more of it comes before the landing, so the blade is on its foe when the hit shows.
+export const swingTimes = (quick, heavy, big) => (big ? (quick ? (heavy ? [0.1, 0.13, 0.8] : [0.08, 0.1, 0.75]) : heavy ? [0.19, 0.24, 0.8] : [0.14, 0.17, 0.8]) : quick ? [0.07, 0.08, 0.5] : heavy ? [0.15, 0.18, 0.5] : [0.11, 0.13, 0.5]);
+export function swingPhase(t, windup, recover, quick = false, heavy = false, landed = false, big = false) {
+  let [strikeT, followT, lead] = swingTimes(quick, heavy, big);
+  let windEnd = Math.max(0.03, windup - strikeT * lead);
+  if (landed) { const T = Math.max(0.05, windup - followT * 0.3); strikeT = Math.min(strikeT, T * (big ? 0.42 : 0.55)); windEnd = T - strikeT; }
+  // big: up into the wind-up fast and all but there by half way, so the drawn-back pose is held to be seen before it goes.
+  if (big && t < windEnd) { const u = 1 - t / windEnd; return ['rest', 'wind', 1 - u * u * u]; }
   if (t < windEnd) return ['rest', 'wind', easeInOut(t / windEnd)];
   t -= windEnd;
   if (t < strikeT) return ['wind', 'strike', easeIn(t / strikeT)];

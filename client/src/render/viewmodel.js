@@ -1,12 +1,12 @@
 // First-person paws and weapons. A pose says where the paw sits in front of the camera, which way
 // the weapon points and how far the wrist bends to point it there; the arm is then aimed from a fixed
-// shoulder to reach it. Quick presses chain three strikes (A, B, then a heavy sweep C), each driving
+// shoulder to reach it. Quick presses chain three strikes (A, B, then a heavy C), each driving
 // out toward the target; a held press draws back (L.ready) and lets go in a lunging thrust. A short
 // smear trails the blade. The bow is drawn for real: it rises to aim, the paw pulls the string back
 // while the limbs bend, and on release the string buzzes and the paw flicks away. After each
 // shot the paw reaches back over the shoulder for the next arrow and brings it down onto the string.
 import * as THREE from 'three';
-import { buildArm, buildLeg, LEG_LEN, buildMallet, hammerAt, swingPhase, slerpDir, easeInOut, easeOut, updateBow, rollOf, rollTo } from '../art/creature3d.js';
+import { buildArm, buildLeg, LEG_LEN, buildMallet, hammerAt, swingPhase, swingTimes, BIG_SWING, slerpDir, easeInOut, easeOut, updateBow, rollOf, rollTo } from '../art/creature3d.js';
 import { SPECIES, LUNGE, KICK, swingDef } from '../../../shared/species.js';
 import { SIM_DT } from '../../../shared/sim.js';
 import { SwingTrail } from './trail.js';
@@ -28,13 +28,6 @@ const SH_R = V(0.3, -0.42, 0.15), SH_L = V(-0.3, -0.42, 0.15);
 const UP = V(0, 1, 0), FWD = V(0, 0, -1), RIGHT = V(1, 0, 0);
 const VARIANT = ['A', 'B', 'C', 'L', 'A']; // (a riposte, step 4, is a quick first blow)
 
-// A heavy sweep: from cocked far back over the right shoulder, round through the middle at full
-// reach with the point toward the target, out to the far left.
-const sweepR = (y = 0) => ({
-  wind: K(V(0.5, -0.1 + y, -0.32), V(0.6, 0.5, 0.6), 0.3),
-  strike: K(V(0.1, -0.2 + y, -0.78), V(-0.55, 0.2, -0.8), 1),
-  follow: K(V(-0.42, -0.34 + y, -0.5), V(-0.9, -0.2, -0.3), 0.6),
-});
 // The lunge: drawn back low at the side with the point forward, then a straight thrust at full reach.
 const lungeR = (x = 0.3, y = 0) => ({
   ready: K(V(x, -0.28 + y, -0.38), V(-0.2, 0.25, -0.95), 1),
@@ -56,16 +49,23 @@ const FP = {
   wolf: {
     r: {
       rest: K(V(0.24, -0.32, -0.54), V(-0.12, 0.85, -0.5)), block: K(V(0.3, -0.34, -0.55), V(-0.3, 0.9, -0.2)),
-      // A forehand cut, high right to low left; then a backhand from the upper left; both reach out
-      // so the point is toward the target as it passes the middle.
-      A: { wind: K(V(0.4, -0.1, -0.5), V(0.3, 0.8, 0.5), 0.2), strike: K(V(0.12, -0.22, -0.72), V(-0.45, 0.45, -0.77), 1), follow: K(V(-0.1, -0.4, -0.62), V(-0.75, -0.35, -0.55), 0.7) },
-      B: { wind: K(V(-0.1, -0.2, -0.55), V(-0.6, 0.6, 0.3), 0.3), strike: K(V(0.0, -0.24, -0.74), V(0.45, 0.45, -0.77), 1), follow: K(V(0.3, -0.42, -0.6), V(0.75, -0.35, -0.55), 0.7) },
-      C: sweepR(), L: lungeR(),
+      // Big blows, each a plain one-handed cut: the whole arm goes from a top corner of the view to the opposite bottom
+      // one, and the sword goes with it. It's the paw that crosses the view, not the blade turning in the paw: the blade
+      // stays near the line of the forearm, cocked back over the shoulder at the top, pointing up at the foe as it lands,
+      // and out ahead of the paw, low on the far side, at the end. So its tip runs one line across the view and is never
+      // swept round the paw like a wiper: from your own eyes a blade you're cutting with always points away from you. Forehand from the top right; backhand from over the left shoulder (the paw lower there,
+      // as a paw at your own shoulder is, so the arm isn't across the foe); the heavy one from right up overhead, further.
+      A: { wind: K(V(0.36, 0.14, -0.44), V(0.25, 0.88, 0.4), 1), strike: K(V(0.04, -0.14, -0.72), V(-0.12, 0.66, -0.74), 1), follow: K(V(-0.36, -0.3, -0.46), V(-0.72, -0.03, -0.69), 1) },
+      B: { wind: K(V(-0.22, -0.06, -0.42), V(-0.3, 0.88, 0.36), 1), strike: K(V(0.0, -0.14, -0.72), V(0.12, 0.66, -0.74), 1), follow: K(V(0.38, -0.3, -0.46), V(0.72, -0.03, -0.69), 1) },
+      C: { wind: K(V(0.28, 0.2, -0.42), V(0.15, 0.8, 0.58), 1), strike: K(V(0.02, -0.16, -0.74), V(-0.1, 0.6, -0.79), 1), follow: K(V(-0.3, -0.34, -0.48), V(-0.66, -0.12, -0.74), 1) },
+      L: lungeR(),
     },
     l: {
       rest: K(V(-0.42, -0.52, -0.56), V(0.15, 1, 0)), block: K(V(-0.08, -0.3, -0.5), V(0, 1, 0)),
-      // The shield tucks in out of the way of the big blows.
-      C: { wind: K(V(-0.36, -0.46, -0.5), V(0.15, 1, 0)), strike: K(V(-0.5, -0.56, -0.44), V(0.25, 1, 0)), follow: K(V(-0.46, -0.58, -0.46), V(0.2, 1, 0)) },
+      // The shield comes forward a little as the sword goes back, and tucks down out of the way as it comes across.
+      A: { wind: K(V(-0.36, -0.46, -0.6), V(0.1, 1, 0)), strike: K(V(-0.5, -0.58, -0.48), V(0.22, 1, 0)), follow: K(V(-0.54, -0.62, -0.44), V(0.25, 1, 0)) },
+      B: { wind: K(V(-0.5, -0.6, -0.46), V(0.25, 1, 0)), strike: K(V(-0.46, -0.56, -0.52), V(0.2, 1, 0)), follow: K(V(-0.4, -0.5, -0.58), V(0.12, 1, 0)) },
+      C: { wind: K(V(-0.28, -0.4, -0.6), V(0.06, 1, 0)), strike: K(V(-0.52, -0.58, -0.44), V(0.25, 1, 0)), follow: K(V(-0.5, -0.62, -0.44), V(0.25, 1, 0)) },
       L: { ready: K(V(-0.22, -0.4, -0.5), V(0.05, 1, 0)), wind: K(V(-0.22, -0.4, -0.5), V(0.05, 1, 0)), strike: K(V(-0.36, -0.5, -0.48), V(0.15, 1, 0)), follow: K(V(-0.38, -0.5, -0.5), V(0.15, 1, 0)) },
     },
   },
@@ -77,21 +77,23 @@ const FP = {
       rest: K(V(0.2, -0.2, -0.6), V(0.78, 0.57, -0.26), 1), block: K(V(0.17, -0.17, -0.56), V(0.97, 0.16, -0.18), 1),
       charge: K(V(0.2, -0.24, -0.66), V(0.93, 0.22, -0.3), 1),
       // Each blow comes over in one plane straight out at whoever is ahead, so the head drives away into them face
-      // first and drops (see chop): down from the right, down from the left, the great sweep low from the right, the leap.
-      A: chop(18, { wind: [[0.3, 0.02, -0.46], 120], strike: [[0.06, -0.26, -0.8], 30], follow: [[-0.02, -0.46, -0.62], -8] }),
-      B: chop(-34, { wind: [[-0.1, -0.02, -0.5], 120], strike: [[0.04, -0.26, -0.8], 30], follow: [[0.12, -0.46, -0.62], -8] }),
-      C: chop(58, { wind: [[0.44, -0.12, -0.38], 135], strike: [[0.08, -0.26, -0.82], 30], follow: [[-0.22, -0.42, -0.58], -25] }),
+      // first and drops (see chop): down from the right, down from the left, the great one from high on the right, the leap.
+      // The paws carry it corner to corner: up over one shoulder, down across to the far hip, the maul still in sight
+      // out ahead of them at the end.
+      A: chop(30, { wind: [[0.36, 0.1, -0.44], 120], strike: [[0.05, -0.2, -0.78], 32], follow: [[-0.28, -0.36, -0.54], -6] }),
+      B: chop(-34, { wind: [[-0.2, 0, -0.46], 120], strike: [[0.02, -0.2, -0.78], 32], follow: [[0.3, -0.36, -0.54], 0] }),
+      C: chop(45, { wind: [[0.44, 0.1, -0.38], 135], strike: [[0.06, -0.22, -0.82], 30], follow: [[-0.36, -0.4, -0.52], -18] }),
       L: chop(0, { ready: [[0.24, -0.08, -0.52], 110], wind: [[0.1, 0.02, -0.52], 115], strike: [[0.04, -0.26, -0.8], 28], follow: [[0.03, -0.47, -0.62], -10] }),
     },
     l: { rest: K(V(-0.04, -0.33, -0.52), V(0, 1, 0)) },
   },
   hare: {
-    // A stab with the right knife, a stab with the left, then both sweep out across; the lunge drives
-    // both in together.
+    // A cut with the right knife, down across from its own top corner; one with the left; then both at once, crossing.
+    // Each is the arm's doing: the knife stays near the forearm's line (see the wolf's). The lunge drives both in together.
     r: {
       rest: K(V(0.28, -0.28, -0.52), V(-0.1, 0.55, -0.83)), block: K(V(0.14, -0.22, -0.48), V(-0.85, 0.45, -0.2)),
-      A: { wind: K(V(0.34, -0.26, -0.4), V(-0.1, 0.45, -0.9), 1), strike: K(V(0.1, -0.24, -0.76), V(-0.25, 0.35, -0.9), 1), follow: K(V(0.12, -0.27, -0.72), V(-0.22, 0.3, -0.92), 1) },
-      C: { wind: K(V(0.14, -0.26, -0.56), V(-0.55, 0.65, -0.5), 0.5), strike: K(V(0.2, -0.22, -0.76), V(0.55, 0.25, -0.8), 1), follow: K(V(0.44, -0.34, -0.52), V(0.9, -0.1, -0.4), 0.6) },
+      A: { wind: K(V(0.34, 0.1, -0.42), V(0.3, 0.85, 0.3), 1), strike: K(V(0.04, -0.12, -0.68), V(-0.2, 0.55, -0.81), 1), follow: K(V(-0.3, -0.3, -0.46), V(-0.72, -0.08, -0.69), 1) },
+      C: { wind: K(V(0.4, 0.14, -0.5), V(0.3, 0.85, 0.3), 1), strike: K(V(0.06, -0.1, -0.7), V(-0.2, 0.5, -0.84), 1), follow: K(V(-0.26, -0.3, -0.44), V(-0.7, -0.12, -0.7), 1) },
       L: lungeR(0.24, 0.02),
     },
     l: {
@@ -101,9 +103,12 @@ const FP = {
   mole: {
     r: {
       rest: K(V(0.3, -0.34, -0.55), V(-0.15, 0.9, -0.4)), block: K(V(0.3, -0.3, -0.52), V(-0.9, 0.4, -0.1)),
-      A: { wind: K(V(0.38, -0.06, -0.5), V(0.2, 0.8, 0.55), 0.2), strike: K(V(0.08, -0.26, -0.72), V(-0.3, 0.4, -0.86), 1), follow: K(V(-0.06, -0.5, -0.6), V(-0.4, -0.6, -0.65), 0.7) },
-      B: { wind: K(V(-0.08, -0.2, -0.55), V(-0.6, 0.6, 0.3), 0.3), strike: K(V(0.02, -0.26, -0.74), V(0.45, 0.4, -0.8), 1), follow: K(V(0.3, -0.44, -0.6), V(0.75, -0.35, -0.55), 0.7) },
-      C: sweepR(-0.04), L: leapR(0.02),
+      // The pick as the wolf's sword: up to a top corner, then the whole arm down across to the far one, the haft near
+      // the forearm's line. Down from the right; back down from the left; and the great one from right overhead.
+      A: { wind: K(V(0.36, 0.14, -0.44), V(0.25, 0.88, 0.4), 1), strike: K(V(0.04, -0.14, -0.72), V(-0.1, 0.42, -0.9), 1), follow: K(V(-0.36, -0.3, -0.46), V(-0.7, -0.08, -0.71), 1) },
+      B: { wind: K(V(-0.22, -0.06, -0.42), V(-0.3, 0.88, 0.36), 1), strike: K(V(0, -0.14, -0.72), V(0.1, 0.42, -0.9), 1), follow: K(V(0.38, -0.3, -0.46), V(0.7, -0.08, -0.71), 1) },
+      C: { wind: K(V(0.28, 0.2, -0.42), V(0.15, 0.8, 0.58), 1), strike: K(V(0.02, -0.16, -0.74), V(-0.08, 0.36, -0.93), 1), follow: K(V(-0.3, -0.34, -0.48), V(-0.66, -0.2, -0.72), 1) },
+      L: leapR(0.02),
     },
     l: { rest: K(V(-0.3, -0.38, -0.52), V(0, 1, 0)), block: K(V(-0.2, -0.3, -0.5), V(0.4, 1, 0)) },
   },
@@ -141,6 +146,8 @@ const FP = {
 // The hare's left knife mirrors the right.
 FP.hare.l.B = mirror(FP.hare.r.A);
 FP.hare.l.C = mirror(FP.hare.r.C);
+// (Crossing, the left goes under and beyond the right, so the two don't pass through each other.)
+for (const [k, dy, dz] of [['strike', -0.08, -0.05], ['follow', -0.04, -0.08]]) { FP.hare.l.C[k][0].y += dy; FP.hare.l.C[k][0].z += dz; }
 FP.hare.l.L = mirror(FP.hare.r.L);
 
 // Mending a wall: a mallet in the right paw, up beside the head and down onto the timber; the left paw steadies.
@@ -198,7 +205,7 @@ export class Viewmodel {
   constructor(scene) {
     this.scene = scene;
     this.cur = null;
-    this.trail = new SwingTrail(scene);
+    this.trail = new SwingTrail(scene, 26);
     this.prevDraw = 0;
     this.relAt = -1;
   }
@@ -341,14 +348,15 @@ export class Viewmodel {
       const def = swingDef(w, step);
       // A press still held at the top of the wind-up waits there (it may yet become a lunge).
       const quick = c.sp === 'hare', heavy = step === 2 || (step === 3 && !!w.leap);
-      const windEnd = Math.max(0.03, def.windup - (quick ? 0.07 : heavy ? 0.15 : 0.11) * 0.5);
+      const st = swingTimes(quick, heavy, BIG_SWING.has(c.sp)), windEnd = Math.max(0.03, def.windup - st[0] * st[2]);
       const at = step < 3 && p.ownHold && p.swing < def.windup ? Math.min(p.swing, windEnd) : p.swing;
-      const [k0, k1, f] = swingPhase(at, def.windup, def.recover, quick, heavy);
+      const [k0, k1, f] = swingPhase(at, def.windup, def.recover, quick, heavy, false, BIG_SWING.has(c.sp));
       const fast = k0 === 'wind' || k0 === 'strike';
       if (k0 !== 'follow' && F.r[variant] && F.r[variant].axle) faceOn = variant;
       for (const side of ['r', 'l']) {
         const v = F[side][variant];
-        if (!v) continue;
+        // A paw with no part in this blow goes back to rest from wherever the last one left it (a hare's other knife).
+        if (!v) { const was = this.swingFrom && this.swingFrom[side === 'r' ? 0 : 1]; if (was && F[side].rest) { const b = blendKey(was, F[side].rest, easeInOut(Math.min(1, p.swing / 0.2))); if (side === 'r') r = b; else l = b; } continue; }
         // A lunge starts from the drawn-back pose it was charged in.
         const from = this.swingFrom && this.swingFrom[side === 'r' ? 0 : 1];
         const key = (k, first) => (k === 'rest' ? (first ? from || (step === 3 ? this.readyAt(v.ready, p.lungeK) : F[side].rest) : F[side].rest) : v[k]);
@@ -358,7 +366,8 @@ export class Viewmodel {
       }
       // The smear runs from just before impact through the follow-through.
       // Phases are named by their starting key: "wind" is the strike itself, "strike" the follow-through.
-      active = (k0 === 'wind' && f > 0.3) || k0 === 'strike';
+      // (A big blow's starts as the blade leaves the corner it was drawn back to, so the whole cut is drawn.)
+      active = (k0 === 'wind' && f > (BIG_SWING.has(c.sp) ? 0.03 : 0.3)) || k0 === 'strike';
     }
     // Drawing back for a lunge: from wherever the paws were, ease into the ready pose, pulling further
     // back as it charges; at full charge the blade trembles.
@@ -463,9 +472,11 @@ export class Viewmodel {
     if (active && striker) {
       const tb = this.tipOf(striker === 'r' ? c.armR : c.armL);
       // Only the part of the arc out in front of you; a narrow band near the edge of the blade.
-      if (tb && tb[0].z < -0.2) this.trail.push(tb[0], tb[1].lerp(tb[0], step >= 2 ? 0.6 : 0.78), t); // (a broader smear for the heavy blows)
+      const big = BIG_SWING.has(c.sp);
+      if (tb && tb[0].z < -0.2) this.trail.push(tb[0], tb[1].lerp(tb[0], big ? (step >= 2 ? 0.4 : 0.55) : step >= 2 ? 0.6 : 0.78), t); // (a broader smear for the heavy blows)
     }
-    this.trail.update(t);
+    // (A big blow's smear lasts long enough to lie along the whole cut, corner to corner.)
+    this.trail.update(t, BIG_SWING.has(c.sp) ? 0.2 : 0.11);
   }
 
   // The mallet takes the weapon's place in the right paw while mending.
