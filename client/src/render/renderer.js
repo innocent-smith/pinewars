@@ -8,7 +8,7 @@ import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, s
 import { Pen } from '../art/paint2d.js';
 import { TEAMS, MAT } from '../art/palette.js';
 import { groundHeight, FORT } from '../../../shared/terrain.js';
-import { SPECIES, SPECIES_IDS, EYE_H, SIGHT, swingDef } from '../../../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, SIGHT, COMBO, lungeFor, swingDef } from '../../../shared/species.js';
 import { PieceRenderer } from './pieces.js';
 import { CampRibbons } from './ribbon.js';
 import { Effects } from './effects.js';
@@ -17,7 +17,7 @@ import { Butterflies } from './butterflies.js';
 import { Meadow } from './meadow.js';
 import { Pickups } from './pickups.js';
 import { SwingTrail } from './trail.js';
-import { swingPhase } from '../art/creature3d.js';
+import { swingPhase, BIG_SWING } from '../art/creature3d.js';
 import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
 
 // Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
@@ -36,6 +36,7 @@ import { buildRam } from './ram.js';
 
 export class Renderer {
   constructor(canvas, world, quality) {
+    this.threats = []; // enemies whose blow, this frame, is on its way to me (poseAvatar fills it; the game empties it)
     this.quality = quality;
     this.world = world;
     const map = world.map;
@@ -696,11 +697,19 @@ export class Renderer {
 
   poseAvatar(a, s) {
     const dt = Math.min(0.1, this.t - a.lastT); a.lastT = this.t;
-    const ht = this.t - a.hurtAt;
+    // Struck: thrown into the recoil in a blink, held there for the beat of the blow (longer the harder it was),
+    // then let spring back. (The white flash keeps its own time, so a long hold isn't a long white-out.)
+    if (a.hurtHold > 0 && this.t - a.hurtAt >= 0.045) { const h = Math.min(a.hurtHold, dt); a.hurtHold -= h; a.hurtAt += h; }
+    const ht = this.t - a.hurtAt, hk = a.hurtK ?? 1, ft = this.t - (a.flashAt ?? -9);
     const down = s.alive && !!s.down;
-    const fl = !s.alive ? 0 : ht < 0.07 ? 2 : ht < 0.18 ? 1 : 0;
+    const fl = !s.alive ? 0 : ft < 0.045 + 0.03 * hk ? 2 : ft < 0.2 || ht < 0.12 ? 1 : 0;
     if (fl !== (a.flash || 0)) { this.setFlash(a, fl); a.flash = fl; }
     a.group.position.set(s.x, s.y, s.z);
+    // ...and knocked a little way back from the blow, in the drawing only (where they really stand is the server's).
+    if (a.hurtFrom && ht >= 0 && ht < 0.5 && s.alive && !down) {
+      const kx = s.x - a.hurtFrom[0], kz = s.z - a.hurtFrom[2], kl = Math.hypot(kx, kz);
+      if (kl > 0.05) { const k = 0.11 * hk * hk * Math.sin(Math.min(1, ht / 0.05) * Math.PI / 2) * Math.exp(-Math.max(0, ht - 0.05) * 9); a.group.position.x += (kx / kl) * k; a.group.position.z += (kz / kl) * k; }
+    }
     // Knocked into the river: carried off downstream on your back, bobbing, before you're gone.
     if (a.drift && !s.alive) {
       const W = this.world.map.water, R = this.world.map.river, u = this.t - a.drift.at;
@@ -726,14 +735,44 @@ export class Renderer {
     a.bank = (a.bank || 0) + ((dt > 0 ? Math.max(-0.25, Math.min(0.25, (dyaw / dt) * 0.05 * Math.min(1, s.speed / 3))) : 0) - (a.bank || 0)) * Math.min(1, dt * 8);
     a.c.root.rotation.y = s.yaw + Math.PI;
     const sp = SPECIES[a.sp], w = sp.weapon;
-    if (s.swingN !== a.lastSwingN) {
-      if (a.lastSwingN !== -1 && w.kind === 'melee') { a.swingAt = this.t; if (s.enemy) a.glintAt = this.t + (s.combo === 3 ? 0 : 0.04); }
-      if (a.lastSwingN !== -1 && w.kind === 'crossbow') a.relAt = this.t; // a crossbow's shot: the kick
-      a.lastSwingN = s.swingN;
+    // News of a blow gets here a moment before the drawing of it does (everyone else is drawn a little in the past: see
+    // interp.js). The body starts drawing back on the news and takes that much longer over it, so a blow is seen
+    // coming for longer and still lands when it would have. lead: how much longer. (Not much on a steady line, where
+    // the drawing is only a frame or two behind the news, about 20 ms; more on a jittery one, where it's held back.)
+    const begun = (combo, lead) => {
+      a.swingAt = this.t; a.lead = lead;
+      // The glint is for a blow that could reach me: your cue to block. (Others' quarrels don't glint.)
+      if (s.enemy && s.alive && this.threatens(s, w.range + (COMBO[combo]?.range || 0) + 1.2, Math.min(1.5, w.arc * (COMBO[combo]?.arc || 1)) + 0.25)) {
+        a.glintAt = this.t + (combo === 3 ? 0 : 0.04);
+        a.threatUntil = this.t + swingDef(w, combo | 0).windup + lead + 0.06; a.threatNew = true;
+      }
+    };
+    const ea = s.early;
+    if (ea && w.kind === 'melee' && a.lastSwingN !== -1 && a.earlyN == null && ea.n !== a.lastSwingN && ea.lead > 0.008 && ea.lead < 0.25 && s.alive && !s.lungeC && !down) {
+      a.earlyN = ea.n; a.earlyCombo = ea.combo | 0; begun(a.earlyCombo, ea.lead);
     }
-    const sd = w.kind === 'melee' ? swingDef(w, s.combo | 0) : { windup: 0.2, recover: 0.4 };
+    if (s.swingN !== a.lastSwingN) {
+      if (a.lastSwingN !== -1 && w.kind === 'melee') {
+        if (a.earlyN === s.swingN && a.swingAt >= 0) a.lead = this.t - a.swingAt; // (already drawing back: now it's known how long for)
+        else begun(s.combo | 0, 0);
+      }
+      if (a.lastSwingN !== -1 && w.kind === 'crossbow') a.relAt = this.t; // a crossbow's shot: the kick
+      a.lastSwingN = s.swingN; a.earlyN = null;
+    }
+    // (News of a blow the drawing never gets to, as when the picture skips: let it go.)
+    if (a.earlyN != null && !(a.swingAt >= 0 && this.t - a.swingAt < 0.3)) { a.earlyN = null; a.swingAt = -1; }
+    // Which blow is being drawn: the one the news was of, until the drawing reaches it.
+    const combo = a.earlyN != null ? a.earlyCombo : s.combo | 0, swN = a.earlyN != null ? a.earlyN : s.swingN;
+    const sd = w.kind === 'melee' ? swingDef(w, combo) : { windup: 0.2, recover: 0.4 };
+    if (w.kind === 'melee' && a.swingAt >= 0 && a.lead > 0) sd.windup += a.lead;
     // A press held into a lunge never strikes: drop the swing and draw back instead.
     if (s.lungeC) { if (!(a.lungeAt >= 0)) a.lungeAt = this.t; a.swingAt = -1; } else a.lungeAt = -1;
+    // Drawn back for a lunge at me, or a badger's charge coming my way: a threat for as long as it's aimed at me.
+    if (s.enemy && s.alive && !s.down && w.kind === 'melee') {
+      const L = lungeFor(w), aimed = (s.lungeC && this.threatens(s, w.range + L.range + L.speed * (w.leap ? 0.42 : 0.2) + 0.6, 0.5)) || (s.charging && this.threatens(s, 9, 0.4));
+      if (aimed) { if (!(a.threatUntil > this.t)) a.threatNew = true; a.threatUntil = this.t + 0.12; }
+    }
+    if (a.threatUntil > this.t && s.alive) this.threats.push(a);
     if (s.kicking) { if (!(a.kickAt >= 0)) { a.kickAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('swing', [s.x, s.y + 0.5, s.z], 0.4, 1.25); } } else if (this.t - (a.kickAt ?? -9) > 0.5) a.kickAt = -1; // (with the whoosh of a kick, landing or not)
     if (s.building) { if (!(a.buildAt >= 0)) a.buildAt = this.t; } else a.buildAt = -1;
     if (s.nocking) { if (!(a.nockAt >= 0) || a.nockN !== s.swingN) { a.nockAt = this.t; a.nockN = s.swingN; } } else a.nockAt = -1;
@@ -741,7 +780,7 @@ export class Renderer {
     if (a.hold > 0 && a.swingAt >= 0) { const h = Math.min(a.hold, dt); a.hold -= h; a.swingAt += h; }
     const swingT = a.swingAt >= 0 ? this.t - a.swingAt : -1;
     if (swingT > sd.windup + sd.recover) a.swingAt = -1;
-    const strikeArm = a.sp === 'hare' && s.combo === 1 ? 'handL' : 'handR';
+    const strikeArm = a.sp === 'hare' && combo === 1 ? 'handL' : 'handR';
     if (!s.alive && a.deadAt < 0) a.deadAt = this.t;
     // Arrows drop out in time, and a fresh life starts without them.
     if (a.stuckIn && a.stuckIn.length && (this.t - a.stuckIn[0].t > 14 || (s.alive && a.deadAt >= 0))) { const all = s.alive && a.deadAt >= 0; do { a.stuckIn.shift().m.removeFromParent(); } while (all && a.stuckIn.length); }
@@ -862,7 +901,7 @@ export class Renderer {
     animateCreature(a.c, {
       shuffle, gust: shared.gust.value, cheer: this.cheer && s.alive ? (a.team === this.cheer.team ? 1 : -1) : 0, cheerT: this.cheer ? Math.max(0, this.t - this.cheer.at - (a.id % 5) * 0.13) : 0,
       hurtPF: hPF, hurtPR: hPR, look: a.look, fidget: a.fidget, fidgetT: this.t - (a.fidgetAt ?? -9), fall: a.fall, bank: a.bank, abil: a.abil, abilT: this.t - (a.abilAt ?? -9),
-      t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: s.swingN, combo: s.combo | 0, windup: sd.windup, recover: sd.recover,
+      t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hurtK: a.hurtK ?? 1, landed: true, hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: swN, combo, windup: sd.windup, recover: sd.recover,
       lungeC: s.lungeC && s.alive, lungeCT: this.t - a.lungeAt, lunging: s.lunging && s.alive, nocking: s.nocking && s.alive, nockU: w.nock ? Math.min(1, (this.t - a.nockAt) / w.nock) : 0, building: s.building && s.alive, buildT: this.t - a.buildAt,
       draw: s.draw, relT: this.t - a.relAt < 1 ? this.t - a.relAt : -1, blocking: s.blocking, stunned: s.stunned, charging: s.charging,
       downT: lying ? (a.deadAt >= 0 ? Math.max(this.t - a.downAt, 0.4) : this.t - a.downAt) : -1, upT: this.t - (a.upAt ?? -9), helping: s.helping && s.alive, kickT: s.alive && !down && a.kickAt >= 0 ? this.t - a.kickAt : -1,
@@ -881,10 +920,10 @@ export class Renderer {
       }
     }
     // The ground shakes a little when a badger charges past.
-    if (s.charging && s.enemy && this.camera.position.distanceTo(a.group.position) < 7) this.fx.shake(dt * 1.5);
+    if (s.charging && s.enemy) { const cd = this.camera.position.distanceTo(a.group.position); if (cd < 7) this.fx.shakeTo(0.42 * (1 - cd / 9)); }
     // Motion smear on nearby swings.
     if (swingT >= 0 && a.c.parts) {
-      const [k0, , f] = swingPhase(swingT, sd.windup, sd.recover, a.sp === 'hare', s.combo === 2 || (s.combo === 3 && !!w.leap));
+      const [k0, , f] = swingPhase(swingT, sd.windup, sd.recover, a.sp === 'hare', combo === 2 || (combo === 3 && !!w.leap), true, BIG_SWING.has(a.sp));
       const near = this.camera.position.distanceTo(a.group.position) < 20;
       if (near && ((k0 === 'wind' && f > 0.3) || k0 === 'strike')) { // the strike and its follow-through
         const arm = a.c.parts[strikeArm];
@@ -905,7 +944,11 @@ export class Renderer {
     if (a.hpBar) {
       const show = s.alive && this.t < (a.hpUntil || 0) && s.hpFrac != null;
       a.hpBar.sp.visible = show;
-      if (show) this.drawHealth(a, s.hpFrac, s.guard, s.guardOut);
+      // What the last blow took stays on the bar, pale, for a moment, then drains away.
+      const hb = a.hpBar;
+      if (hb.was == null || s.hpFrac > hb.was || !show) { hb.was = s.hpFrac; hb.wasAt = this.t; }
+      else if (s.hpFrac < hb.was) { if (hb.seen !== s.hpFrac) { hb.seen = s.hpFrac; hb.wasAt = this.t; } if (this.t - hb.wasAt > 0.45) hb.was = Math.max(s.hpFrac, hb.was - dt * 1.4); }
+      if (show) this.drawHealth(a, s.hpFrac, s.guard, s.guardOut, hb.was);
       a.hpBar.sp.position.y = down ? 1.0 : a.c.height + 0.25;
     }
     // Knocked out: topple, then vanish in a puff of stars.
@@ -1014,7 +1057,16 @@ export class Renderer {
   }
 
   holdAvatar(id, secs) { const a = this.avatars.get(id); if (a) a.hold = secs; }
-  hurtAvatar(id, from = null) { const a = this.avatars.get(id); if (a) { a.hurtAt = this.t; a.hurtFrom = from; } }
+  // k: how hard (about 0.75 a light blow, 1.3 a heavy one, 1.6 one that fells them); hold: seconds frozen in the recoil.
+  hurtAvatar(id, from = null, k = 1, hold = 0) { const a = this.avatars.get(id); if (a) { a.hurtAt = a.flashAt = this.t; a.hurtFrom = from; a.hurtK = k; a.hurtHold = hold; } }
+  // Could a blow from a creature standing and facing as in s reach me? reach: metres; arc: radians either side.
+  threatens(s, reach, arc) {
+    const f = this.selfFeet;
+    if (!f || this.selfDown) return false;
+    const dx = f[0] - s.x, dz = f[2] - s.z, d = Math.hypot(dx, dz);
+    if (d > reach || Math.abs(f[1] - s.y) > 2.2) return false;
+    return d < 0.9 || (dx * -Math.sin(s.yaw) + dz * -Math.cos(s.yaw)) / d > Math.cos(arc);
+  }
   // A blow that landed on someone's guard.
   guardAvatar(id) { const a = this.avatars.get(id); if (a) a.guardAt = this.t; }
   abilityAvatar(id, kind) { const a = this.avatars.get(id); if (a) { a.abil = kind; a.abilAt = this.t; } }
@@ -1035,14 +1087,15 @@ export class Renderer {
   }
 
   // Health, with the guard (if it has one) as a thin blue line beneath, red while it's worn out.
-  drawHealth(a, frac, guard, out) {
-    const b = a.hpBar, k = Math.round(frac * 40), gk = guard == null ? -1 : Math.round(guard * 30) + (out ? 100 : 0);
-    if (b.shown === k && b.shownG === gk) return;
-    b.shown = k; b.shownG = gk;
+  drawHealth(a, frac, guard, out, was = frac) {
+    const b = a.hpBar, k = Math.round(frac * 40), gk = guard == null ? -1 : Math.round(guard * 30) + (out ? 100 : 0), wk = Math.round(was * 40);
+    if (b.shown === k && b.shownG === gk && b.shownW === wk) return;
+    b.shown = k; b.shownG = gk; b.shownW = wk;
     const x = b.c.getContext('2d');
     x.clearRect(0, 0, 96, 24);
     x.fillStyle = '#f6ecd4'; x.strokeStyle = '#2a1d15'; x.lineWidth = 3;
     x.beginPath(); x.roundRect(2, 2, 92, gk < 0 ? 12 : 20, 4); x.fill(); x.stroke();
+    if (was > frac) { x.fillStyle = '#f2d27a'; x.beginPath(); x.roundRect(5, 5, Math.max(0, 86 * was), 6, 2); x.fill(); }
     x.fillStyle = frac < 0.35 ? '#c0502c' : '#6b8a3e';
     x.beginPath(); x.roundRect(5, 5, Math.max(0, 86 * frac), 6, 2); x.fill();
     if (gk >= 0) { x.fillStyle = out ? '#c0502c' : '#4d7396'; x.beginPath(); x.roundRect(5, 14, Math.max(0, 86 * guard), 5, 2); x.fill(); }
