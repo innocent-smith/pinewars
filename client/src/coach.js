@@ -16,6 +16,7 @@ const PRESS = {
   block: { kbm: () => ic('mouse-r'), pad: () => key('LT'), touch: () => ic('shield') },
   kick: { kbm: () => ic('mouse-r'), pad: () => key('LT'), touch: () => ic('boot') },
   skill: { kbm: () => key('E'), pad: () => key('X'), touch: (sp) => ic(SKILL[sp] || 'star') },
+  cheer: { kbm: () => key('C'), pad: () => key('\u25BC'), touch: () => ic('cheer') },
 };
 const MOVES = {
   strike: { press: ['attack'], text: 'Strike, strike, strike' },
@@ -25,6 +26,7 @@ const MOVES = {
   draw: { press: ['attack'], text: 'Hold, then let go' },
   kick: { press: ['kick'], text: 'Kick them back' },
   spray: { press: ['attack'], text: 'Shoot up close' },
+  cheer: { press: ['cheer'], text: 'Cheer' },
 };
 const FIRST = 4000, NEXT = 4000, ASIDE = 20000;
 
@@ -37,11 +39,13 @@ export class Coach {
   get el() { return this._el || (this._el = document.querySelector('#coach')); }
 
   // A creature takes the field: the moves of its own that haven't been learned yet, in the order they're worth knowing.
-  start(sp, mode = this.mode) {
+  // (Waiting for the horn is the time to learn to cheer: then it comes first. In a fight it waits till last.)
+  start(sp, mode = this.mode, prep = false) {
     this.sp = sp; this.mode = mode;
     const s = SPECIES[sp], w = s.weapon.kind, skill = 'skill:' + sp;
     const all = w === 'bow' ? ['draw', 'kick', skill] : w === 'crossbow' ? ['spray', skill, 'block'] : ['strike', 'lunge', 'block', 'riposte', skill];
     this.queue = all.filter((id) => !this.done.has(id) && (id !== 'kick' || s.kick) && (id !== 'block' && id !== 'riposte' || s.block));
+    if (!this.done.has('cheer')) { if (prep) this.queue.unshift('cheer'); else this.queue.push('cheer'); }
     this.cur = null; this.hide(); this.nextAt = performance.now() + FIRST;
   }
   stop() { this.queue = []; this.cur = null; this.hide(); }

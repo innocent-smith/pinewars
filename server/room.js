@@ -203,7 +203,7 @@ export class Room {
 
   onMatchOver(winner) {
     const g = this.game;
-    this.lastResult = { winner, mode: g.mode, results: g.results.map((r) => (r === false || r == null ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(b * 10) / 10), posts: g.cq ? undefined : g.taken, postsOf: g.cq ? undefined : g.posts.length, board: g.scoreboard(), roster: this.roster(),
+    this.lastResult = { winner, mode: g.mode, results: g.results.map((r) => (r === false || r == null ? -1 : Math.round(r))), best: g.best.map((b) => Math.round(b * 10) / 10), posts: g.cq ? undefined : g.taken, postsOf: g.cq ? undefined : g.posts.length, board: g.scoreboard(), honors: g.honors(), roster: this.roster(),
       held: g.cq ? g.flags.map((f) => f.own) : undefined, tickets0: g.cq ? g.ticketsStart : undefined, hist: g.cq ? (g.cqHist || []).slice(-200) : undefined };
     this.broadcast({ t: 'over', ...this.lastResult });
     this.stop();

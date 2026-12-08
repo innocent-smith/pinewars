@@ -3,7 +3,7 @@
 // way; defenders hold posts inside the fort and engage whoever comes near. They know only what they could:
 // foes in front of them with nothing in between (noticed after a moment), where they last saw one, and which
 // way a blow came from.
-import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, swingDef } from '../shared/species.js';
+import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, CHEER, swingDef } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 import { RAM, along, ends, fromRam } from '../shared/ram.js';
 import { SWARM } from '../shared/pickups.js';
@@ -308,7 +308,8 @@ export class Bot {
       for (const f of g.fallen[P.team]) {
         const Q = g.players.get(f.id);
         if (!Q || !Q.alive || !Q.st.down) continue;
-        const d = Math.hypot(f.x - st.x, f.z - st.z), max = onBanner ? 4 : Q.bot ? 8 : 16;
+        // (A player who has just called for help is heard from further off.)
+        const d = Math.hypot(f.x - st.x, f.z - st.z), max = onBanner ? 4 : Q.bot ? 8 : g.time - (Q.calledAt ?? -9) < CHEER.heard ? CHEER.call : 16;
         if (d > max || Math.abs(f.y - st.y) > 3 || d / 4 > Q.downT) continue;
         if (Q.helper && Q.helper !== P.id) continue;
         // The banner comes first, and defenders don't stray outside the walls for another bot.

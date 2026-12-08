@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { World, rayCyl } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
-import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, swingDef, sprayOf } from '../../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, CHEER, swingDef, sprayOf } from '../../shared/species.js';
 import { play, setListener, voice, hush, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
 import { ITEMS, ITEM_IDS } from '../../shared/pickups.js';
+const STREAKS = { 3: 'Three', 5: 'Five', 8: 'Eight', 12: 'Twelve' }; // knockouts in a row worth a word
 import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
@@ -45,7 +46,7 @@ export class ClientGame {
       if (d < 2.5) return 0;
       return this.world.raycast(L.x, L.y, L.z, tx / d, ty / d, tz / d, d - 1.3, { noTrees: true }) ? 1 : 0;
     });
-    this.me = null; this.roster = new Map();
+    this.me = null; this.roster = new Map(); this.downBy = new Map();
     this.pred = null; this.pending = []; this.seq = 0; this.acc = 0; this.sendBuf = [];
     this.prev = null; this.smooth = { x: 0, y: 0, z: 0 };
     this.yaw = Math.PI; this.pitch = 0;
@@ -138,7 +139,7 @@ export class ClientGame {
     this.r.setCapture(0);
     this.r.cheer = null;
     this.pred = null; this.pending = []; this.snaps = []; this.clock = newClock();
-    if (!this.active) { this.newStat(); this.snapAt = this.frameAt = 0; }
+    if (!this.active) { this.newStat(); this.snapAt = this.frameAt = 0; this.streak = 0; this.nemesis = 0; }
     this.active = true;
   }
 
@@ -168,7 +169,7 @@ export class ClientGame {
     for (const e of s.ev) if (e[0] === 'fire' && e[1] === this.me) this.r.fx.nameArrow(e[2]);
     if (s.pr) this.r.fx.setProjectiles(s.pr, (id) => this.r.bowOf(id));
     // Things to pick up: which are there, and any bees about.
-    if (s.pk != null) this.r.pickups.set(s.pk);
+    if (s.pk != null) this.r.pickups.set(s.pk, s.pg || 0);
     this.r.pickups.swarms(s.bz || []);
     if (s.sb) for (const [id, k, d, w, c, m, u] of s.sb) this.sb.set(id, { k, d, w, c, m, u });
     const prevG = this.g;
@@ -249,7 +250,7 @@ export class ClientGame {
       if (!me.down) setMuffle(false); document.body.classList.remove('ko');
       this.hud.fadeIn();
       this.r.setViewmodel(me.species, this.myTeam());
-      this.hud.spawned(me.species, this.myTeam());
+      this.hud.spawned(me.species, this.myTeam(), this.g?.[2] === 'prep');
       // Come back at a banner: a swirl of leaves where you appear, and a bright note.
       if (this.mode === 'conquest') {
         const f = this.world.map.flags.find((q) => Math.hypot(q.x - me.x, q.z - me.z) < q.r + 3);
@@ -334,6 +335,58 @@ export class ClientGame {
       }
     }
     T.length = 0;
+  }
+
+  // A cheer (C, D-pad down, the Cheer button): nothing but show. Mine is seen and heard here at once; everyone else's
+  // comes with the server's news. Knocked down, the same button calls for help; knocked out, it does nothing.
+  cheer() {
+    const now = performance.now();
+    if (!this.active || !this.pred || this.introCam || now - (this.cheeredAt || 0) < CHEER.gap * 1000) return;
+    this.cheeredAt = now;
+    this.net.send({ t: 'cheer' });
+    this.hud.coach.did('cheer');
+    this.cheerFeel(this.me, this.pred.down ? 1 : 0);
+  }
+  // to: the one this cheer thanks, for getting them back on their feet.
+  cheerFeel(id, down, to = 0) {
+    const mine = id === this.me, sp = this.speciesOf(id), pos = mine && !down ? null : this.posOf(id);
+    if (!mine && !pos) return;
+    if (down) {
+      // A call for help: a yelp, and the mark over them flares for their friends to see.
+      voice(sp, 'hurt', mine ? null : pos, id, 1.15);
+      this.r.callMark(id);
+      if (mine) { this.input.rumble(0.2, 0.3, 80); this.hud.called(); }
+      return;
+    }
+    voice(sp, 'cry', pos, id);
+    if (mine) { this.cheerUntil = this.r.t + 1.25; this.kickBy(-0.02, 0, -1.5); this.input.rumble(0.25, 0.35, 90); return; }
+    const a = this.r.avatars.get(id);
+    if (a) { a.cheerAt = this.r.t; this.r.fx.starBurst(pos[0], pos[1] + (a.c.height || 1.6) - 0.5, pos[2], 3, false, 1.6); }
+    if (to) {
+      this.r.fx.word('thanks', pos[0], pos[1] + (a?.c.height || 1.6) - 0.3, pos[2], 0.75);
+      if (to === this.me && !this.roster.get(id)?.bot) this.hud.toast(`${this.nameOf(id)} says thanks`);
+    }
+  }
+  // Two paws meeting between two cheering friends: stars, a clap, and a word over it.
+  highFive(a, b) {
+    const pa = this.posOf(a), pb = this.posOf(b);
+    if (!pa || !pb) return;
+    const mine = a === this.me || b === this.me, fx = this.r.fx;
+    const x = (pa[0] + pb[0]) / 2, z = (pa[2] + pb[2]) / 2, y = Math.max(pa[1], pb[1]) + 0.75, at = mine ? null : [x, y, z];
+    for (const id of [a, b]) { const av = this.r.avatars.get(id); if (av) av.cheerAt = this.r.t; }
+    fx.starBurst(x, y, z, 9, true, 3.2); fx.flash(x, y, z, 0.7, 0, 0.12);
+    fx.word('five', x, y + 0.45, z, 0.85);
+    play('knock', at, 0.8, 1.9); play('ting', at, 0.5, 1.5);
+    if (mine) { this.cheerUntil = Math.max(this.cheerUntil || 0, this.r.t + 0.9); this.kickBy(-0.012, 0, 1.5); this.input.rumble(0.5, 0.6, 90); this.hud.toast(`High five, ${this.nameOf(a === this.me ? b : a)}!`, 1500); }
+  }
+
+  // Somebody has the golden pumpkin (picked it up, or burst it where it lay): a line in the feed for all, and bells.
+  foundGold(id, x, y, z) {
+    const mine = id === this.me, r = this.roster.get(id);
+    this.hud.news(this.nameOf(id), r?.team, this.speciesOf(id), 'found the golden pumpkin', mine);
+    this.r.fx.starBurst(x, y, z, 10, true, 4);
+    play('ready', mine ? null : [x, y, z], 0.9); play('jingle', mine ? null : [x, y, z], 1, 0.9);
+    if (mine) this.input.rumble(0.4, 0.6, 140);
   }
 
   // A leaping overhead blow coming down: dust, a thump and a shake for anyone close. (Called for your own
@@ -585,12 +638,25 @@ export class ClientGame {
         }
         break;
       }
+      case 'ch': { // a cheer, or a call for help from the ground (mine was shown as I pressed it)
+        const [, id, down, wait, to] = e;
+        if (id === me) break;
+        if (wait) setTimeout(() => { if (this.active) this.cheerFeel(id, down, to); }, wait); else this.cheerFeel(id, down, to);
+        break;
+      }
+      case 'hi': { // two of a side cheering side by side: a high five
+        const [, a, b, wait] = e;
+        setTimeout(() => { if (this.active) this.highFive(a, b); }, wait || 0);
+        break;
+      }
       case 'grab': { // someone took something up off the ground (shared/pickups.js)
-        const [, id, i] = e, p = this.world.map.pickups[i];
+        const [, id, i, gold] = e, p = this.world.map.pickups[i];
         if (!p) break;
         play('rustleBreak', id === me ? null : [p.x, p.y + 0.3, p.z], id === me ? 0.55 : 0.4, 1.3);
         fx.puff(p.x, p.y + 0.15, p.z, { size: 0.3, grow: 0.8, life: 0.4 });
         if (id === me) { this.input.rumble(0.2, 0.3, 60); this.hud.picked(ITEMS[p.kind].name); }
+        // The golden pumpkin, found: everyone hears of it.
+        if (gold) this.foundGold(id, p.x, p.y + 0.4, p.z);
         break;
       }
       case 'thr': { // ...and threw it
@@ -600,17 +666,39 @@ export class ClientGame {
         break;
       }
       case 'splat': { // ...and it hit someone, or came down somewhere
-        const [, item, x0, y0, z0, hitId] = e, x = x0 / 100, y = y0 / 100, z = z0 / 100, at = [x, y, z], kind = ITEM_IDS[item];
-        if (kind === 'pumpkin') {
+        const [, item, x0, y0, z0, hitId, off, by] = e, x = x0 / 100, y = y0 / 100, z = z0 / 100, at = [x, y, z], kind = ITEM_IDS[item];
+        if (kind === 'pumpkin' || kind === 'gold') {
+          const gold = kind === 'gold', it = ITEMS[kind];
           play('thump', at, 1, 1.15); play('plop', at, 0.9, 0.8);
-          fx.splinters(x, y, z, '#e8862e', 7, 3.6, 0.16); fx.splinters(x, y, z, '#f4c27a', 4, 2.6, 0.1);
-          fx.puff(x, y, z, { size: 0.5, grow: 1.4, life: 0.5 }); fx.word('thud', x, y + 0.7, z, 0.8);
+          fx.splinters(x, y, z, gold ? '#f6cf3a' : '#e8862e', gold ? 12 : 7, 3.6, 0.16); fx.splinters(x, y, z, gold ? '#fff6c8' : '#f4c27a', gold ? 8 : 4, 2.6, 0.1);
+          fx.puff(x, y, z, { size: 0.5, grow: 1.4, life: 0.5 });
+          // A golden one goes off like a little firework: stars, a shower of leaves, bells.
+          if (gold) {
+            fx.starBurst(x, y + 0.2, z, 14, true, 5); fx.leafBurst(x, y + 0.3, z, 26); fx.word('gold', x, y + 0.9, z, 1, true);
+            for (let k = 0; k < 4; k++) setTimeout(() => { if (this.active) play('jingle', at, 1, 0.8 + k * 0.14); }, k * 90);
+          } else fx.word('thud', x, y + 0.7, z, 0.8);
+          // Landed on someone still standing: they wear it for a moment, and see out through its face (ITEMS.pumpkin.hat).
+          if (hitId && off) {
+            this.r.wear(hitId, it.hat, gold);
+            if (hitId === me) { this.hud.pumpkined(it.blind); setTimeout(() => { if (this.active) { play('plop', null, 0.7, 1.25); play('strawHit', null, 0.5); } }, it.blind * 1000); }
+          }
+          // Burst where it lay, by a shot of mine or my keg (GOURD in shared/pickups.js): I feel it land.
+          if (!hitId && by === me) { this.hud.hitmarker(false, false); play('hitmark', null, 0.7, 0.8); this.input.rumble(0.25, 0.35, 90); if (gold) this.foundGold(me, x, y, z); }
+          else if (!hitId && by && gold) this.foundGold(by, x, y, z);
         } else if (kind === 'fish') {
           play('plop', at, 1, 1.5); play('hit', at, 0.6, 1.4);
-          fx.starBurst(x, y, z, 4, true, 2.6); if (hitId) fx.word('splosh', x, y + 0.7, z, 0.7);
+          fx.starBurst(x, y, z, 4, true, 2.6);
+          // Full in the face of someone standing: a slap. Into the water: it swims off, with a flick or two on the way.
+          if (hitId) fx.word(off ? 'slap' : 'splosh', x, y + 0.7, z, 0.7, true);
+          else if (this.world.water && y <= this.world.water.level + 0.06) {
+            const a = Math.random() * 6.283;
+            for (let k = 1; k <= 3; k++) setTimeout(() => { if (!this.active) return; const fxx = x + Math.cos(a) * k * 1.3, fzz = z + Math.sin(a) * k * 1.3; this.splash(fxx, fzz, 0.5 - k * 0.1); play('plop', [fxx, y, fzz], 0.6 - k * 0.12, 1.5 + k * 0.15); }, 320 * k + 80);
+          }
         } else if (kind === 'hive') {
           play('crack', at, 0.8, 1.3); play('strawHit', at, 0.9);
           fx.splinters(x, y, z, '#e3b656', 8, 3.2, 0.14); fx.puff(x, y, z, { size: 0.5, grow: 1.2, life: 0.5 });
+          // Knocked off its stump by a shot (HIVE in shared/pickups.js): whoever did it feels it land.
+          if (off && by === me) { this.hud.hitmarker(false, false); play('hitmark', null, 0.7, 0.8); this.input.rumble(0.25, 0.35, 90); }
         } else {
           play('thunk', at, 0.8, 1.5);
           fx.splinters(x, y, z, '#8a5a30', 3, 2.4, 0.08); fx.puff(x, y, z, { size: 0.2, grow: 0.6, life: 0.3 });
@@ -652,15 +740,27 @@ export class ClientGame {
         voice(this.speciesOf(victim), 'die', mine ? null : [x, y, z], victim);
         this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause, this.roster.get(killer)?.team, this.roster.get(victim)?.team, mine || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim), this.nearMe(x, z));
         if (mine) { this.killer = killer; this.hud.knockedDown(killer && killer !== me ? this.nameOf(killer) : null, cause, killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team); }
-        if (killer === me && !mine) { this.hud.echo(`You knocked down ${this.nameOf(victim)}`); play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); this.felled(); }
+        this.downBy.set(victim, killer);
+        if (killer === me && !mine) {
+          play('takedown', null, 0.9); this.input.rumble(0.4, 0.8, 160); this.felled();
+          // A run of them without going down yourself is called out at three, five, eight and twelve; getting the one
+          // who last got you is payback. (Either takes the place of the plain line a new player is shown.)
+          this.streak = (this.streak || 0) + 1;
+          if (victim === this.nemesis) { this.nemesis = 0; this.hud.toast(`Payback on ${this.nameOf(victim)}!`, 2400); }
+          else if (STREAKS[this.streak]) this.hud.toast(`${STREAKS[this.streak]} in a row!`, 2400);
+          else this.hud.echo(`You knocked down ${this.nameOf(victim)}`);
+        }
+        if (mine) { this.streak = 0; if (killer && killer !== me && this.roster.get(killer)?.team !== this.myTeam()) this.nemesis = killer; }
         break;
       }
       case 'up': { // a friend got them back on their feet
         const [, id, helper] = e, pos = this.posOf(id);
         play('gotUp', id === me || helper === me ? null : pos, 0.9);
         if (pos) { fx.puff(pos[0], pos[1] - 0.4, pos[2], { size: 0.5, grow: 1.4, life: 0.6 }); voice(this.speciesOf(id), 'attack', id === me ? null : pos, id); }
-        if (id === me) { this.hud.toast(`${this.nameOf(helper)} got you back up`); this.input.rumble(0.3, 0.5, 120); this.hud.backUp(); }
-        else if (helper === me) { this.hud.toast(`You got ${this.nameOf(id)} back up`); this.input.rumble(0.3, 0.4, 100); }
+        // (e[3]: with moments to spare. A cheer straight after says thanks: CHEER.thanksT.)
+        const close = !!e[3];
+        if (id === me) { this.hud.toast(`${this.nameOf(helper)} got you back up${close ? ', just in time' : ''}. ${this.hud.cheerKey()} says thanks.`, 3000); this.input.rumble(0.3, 0.5, 120); this.hud.backUp(); }
+        else if (helper === me) { this.hud.toast(close ? `Just in time! You got ${this.nameOf(id)} back up` : `You got ${this.nameOf(id)} back up`, close ? 2800 : 2200); this.input.rumble(0.3, 0.4, 100); if (close) play('ready', null, 0.8); }
         break;
       }
       case 'die': {
@@ -669,7 +769,9 @@ export class ClientGame {
         if (e[7]) { // out from the ground
           fx.puff(x, y + 0.4, z, { size: 0.7, grow: 1.6, life: 0.8 });
           play('knockout', [x, y, z], 0.5, 0.8);
-          this.hud.killfeed(killer ? this.nameOf(killer) : null, this.nameOf(victim), cause === 'bled' || cause === 'quit' || cause === 'swap' || cause === 'change' ? cause : 'finish', this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, killer ? this.speciesOf(killer) : null, this.speciesOf(victim), this.nearMe(x, z));
+          // (One line a knockout: the feed said it when they went down, unless somebody else has finished them.)
+          if (killer && killer !== this.downBy.get(victim)) this.hud.killfeed(this.nameOf(killer), this.nameOf(victim), cause === 'bled' || cause === 'quit' || cause === 'swap' || cause === 'change' ? cause : 'finish', this.roster.get(killer)?.team, this.roster.get(victim)?.team, victim === me || killer === me, this.speciesOf(killer), this.speciesOf(victim), this.nearMe(x, z));
+          this.downBy.delete(victim);
           if (victim === me) { if (killer) this.killer = killer; this.hud.died(killer && killer !== me ? this.nameOf(killer) : null, cause === 'swap' || cause === 'change' || cause === 'quit' || cause === 'bled' ? cause : 'finish', killer ? this.speciesOf(killer) : null, this.roster.get(killer)?.team, this.myTeam() === this.g?.[1]); }
           else if (killer === me) this.hud.echo(`${this.nameOf(victim)} is out`);
           break;
@@ -937,7 +1039,7 @@ export class ClientGame {
     if (!p || p.down) return null;
     if (p.carry) return { carry: ITEMS[ITEM_IDS[p.carry]]?.name || 'thing' };
     const i = this.r.pickups.near(p.x, p.y, p.z);
-    return i < 0 ? null : { take: ITEMS[this.world.map.pickups[i].kind].name };
+    return i < 0 ? null : { take: this.r.pickups.isGold(i) ? ITEMS.gold.name : ITEMS[this.world.map.pickups[i].kind].name };
   }
 
   splash(x, z, size = 1) {
@@ -1190,7 +1292,7 @@ export class ClientGame {
     if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
     if (this.pred) {
       this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
-      this.r.viewmodel.cheer = this.r.cheer ? (this.myTeam() === this.r.cheer.team ? 1 : -1) : 0;
+      this.r.viewmodel.cheer = this.r.cheer ? (this.myTeam() === this.r.cheer.team ? 1 : -1) : this.r.t < (this.cheerUntil || 0) ? 1 : 0;
       this.r.animateViewmodel(this.pred, this.moving, dt);
       this.hammerBlow();
     }
@@ -1219,7 +1321,7 @@ export class ClientGame {
       seen.add(id);
       const sp = SPECIES_IDS[pb[9]] || 'wolf';
       const info = this.roster.get(id);
-      const av = this.r.avatar(id, sp, pb[11], info ? info.name : '', pb[11] === myTeam);
+      const av = this.r.avatar(id, sp, pb[11], info ? info.name : '', pb[11] === myTeam, !!info && !info.bot);
       const flags = pb[7];
       const alive = !!(flags & 1);
       let news = this.swNews?.get(id);

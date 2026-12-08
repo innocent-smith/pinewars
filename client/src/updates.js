@@ -7,12 +7,23 @@
 export const UPDATES = [
   {
     date: '2026-12-08',
-    title: 'Swings with the whole arm',
+    title: 'Swings with the whole arm, cheers and a golden pumpkin',
     items: [
       '**Big swings you can read:** every sword, maul, pick and knife now winds up to a top corner and cuts down across with the whole arm. You can see a blow coming and time your block.',
       'Wolf, mole and hare swing a little slower to make room for the wind-up. The badger swings as fast as it did.',
       '**Hits that make sense:** an enemy\'s hit lands when their blade does, a mark shows where it came from for long enough to turn, and a blow from out of view warns you first.',
       'Light, heavy and knockdown blows look and sound different, and whoever is struck is thrown back by how hard it was.',
+      '**Cheer:** press C (D-pad down, or the Cheer button on a phone) and your creature throws its arms up. Friends nearby cheer back. Knocked down, the same button calls for help, and your side comes from farther off to get you up.',
+      '**An honor for everyone:** when a battle ends, each creature is named for what it did best. Wall of oak, Eagle eye, Friend in need and more.',
+      '**Mind the hive:** an arrow, a throw or a keg blast knocks a beehive off its stump, and the bees go for the other side. A Fox\'s smoke sends bees to sleep.',
+      '**Pumpkin heads:** land a pumpkin on a foe who isn\'t guarding and they wear it for a few seconds, peering out through its carved face.',
+      '**High five:** cheer beside a friend who is cheering too and your paws meet. A friend you get back on their feet says thanks.',
+      '**The golden pumpkin:** now and then one grows gold. Find it and everyone hears. Throw it and it bursts in a shower of gold.',
+      'An arrow or a keg blast bursts a pumpkin where it lies. A fish full in the face goes Slap!',
+      'A bot knocked down near you calls for help. Get a friend up with moments to spare and the game says so.',
+      'Three knockouts in a row are called out, and so is payback on whoever last got you.',
+      'Settings can turn off controller rumble (or the buzz on a phone), and the screen no longer goes to sleep in the middle of a battle.',
+      'Players have a gold star by their name, so friends can find each other among the bots. A knockout is now one line in the feed, not two.',
     ],
   },
   {

@@ -111,7 +111,17 @@ export const KICK = { dmg: 12, downDmg: 20, wind: 0.14, time: 0.42, cd: 1.2, rea
 // your feet with `back` of your health) or the time runs out. A further `hp` points of damage put you out for good.
 // fall: seconds before you can crawl; grace: seconds before another blow counts; quit: seconds of holding jump to
 // give up and come back sooner. h, r: how tall and how wide a body on the ground is, to a blow or an arrow.
-export const DOWN = { time: 12, hp: 40, speed: 1.35, fall: 0.8, grace: 0.7, quit: 0.8, reach: 2.1, revive: 2.6, back: 0.4, h: 0.8, r: 0.6, undo: 0.5, slow: 0.35 };
+// close: got up with no more than this many seconds left is a rescue 'just in time' (told on the page, and an honor).
+export const DOWN = { time: 12, hp: 40, speed: 1.35, fall: 0.8, grace: 0.7, quit: 0.8, reach: 2.1, revive: 2.6, back: 0.4, h: 0.8, r: 0.6, undo: 0.5, slow: 0.35, close: 3 };
+// A cheer (C, D-pad down, the Cheer button): nothing but show. gap: seconds between one creature's cheers. Friendly
+// bots within `reach` metres answer (up to `answers` of them, each at most once in `again` seconds), unless a foe is
+// within `clear` of them once the battle's on. Knocked down, the same button calls for help.
+// A call for help carries: for `heard` seconds a friendly bot will come from up to `call` metres (16 otherwise).
+// Two of a side who cheer within `fiveT` seconds of each other, no more than `five` metres apart, share a high five.
+// A bot knocked down calls too, for a player of its side within `botCall` metres to hear (one such call on a side
+// every `botGap` seconds at most): it brings no bot any sooner, it only tells the player where to go.
+// thanksT: how long after being got up a cheer says thanks to whoever did it.
+export const CHEER = { gap: 0.9, reach: 11, answers: 5, again: 4, clear: 14, heard: 6, call: 28, five: 2.4, fiveT: 1.2, botCall: 14, botGap: 5, thanksT: 4 };
 
 // How a bot sees: within `half` radians of where it's facing, and nothing in between.
 export const SIGHT = { half: 1.05 };

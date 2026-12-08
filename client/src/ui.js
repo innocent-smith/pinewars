@@ -5,13 +5,14 @@ import { Picker, TEAM_NAME } from './picker.js';
 import { Minimap } from './minimap.js';
 import { mapFor, MODE_MAP } from '../../shared/maps.js';
 import { Coach } from './coach.js';
+import { HONOR } from '../../shared/honors.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const withA = (w) => (w === 'knives' ? w : (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w);
-const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', cone: 'pine cone', pumpkin: 'pumpkin', fish: 'fish', hive: 'beehive', bees: 'swarm of bees', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
+const CAUSE = { wolf: 'sword', badger: 'maul', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'stick crossbow', sticks: 'stick crossbow', kick: 'kick', keg: 'powder keg', cone: 'pine cone', pumpkin: 'pumpkin', gold: 'golden pumpkin', fish: 'fish', hive: 'beehive', bees: 'swarm of bees', charge: 'bulldozed', fall: 'fell', swap: 'switched sides', change: 'changed creature', finish: 'finished', bled: 'is out', quit: 'gave up', river: 'dunked' };
 const TEAM_COL = ['#c0502c', '#3d6d9b'];
 // Pictures (drawn once in index.html) for what did it, and for each creature's skill with a short name for its button.
 const CAUSE_IC = { wolf: 'sword', badger: 'hammer', hare: 'knives', fox: 'arrow', arrow: 'arrow', mole: 'pick', beaver: 'sticks', sticks: 'sticks', kick: 'boot', keg: 'keg', charge: 'ram', fall: 'fall', river: 'drop', finish: 'sword' };
@@ -369,7 +370,21 @@ export class UI {
       const pic = this.pic(p.sp, p.team);
       return `<figure class="medal" title="${title}"><span class="tok t${p.team}">${pic ? `<img src="${pic}" alt="">` : ''}</span><b>${esc(p.name)}</b><span>${ic(icon)}${n}</span></figure>`;
     };
-    $('#res-awards').innerHTML = medal('Most knockouts', 'swords', best('k'), best('k')?.k) + medal('Most wood broken', 'hammer', best('w'), best('w')?.w) + medal('Longest on the banner', 'flag', best('c'), `${best('c')?.c}s`);
+    // The honors by the fire (shared/honors.js): everyone has one. Mine first, then the other players', then the
+    // best of the bots' to make three. Each comes up in turn. (An older server sends none: the three faces as before.)
+    const hs = (over.honors || []).filter((h) => who.has(h[0]));
+    clearTimeout(this.honorT);
+    if (hs.length) {
+      const bots = hs.filter((h) => who.get(h[0]).bot).sort((a, b) => b[3] - a[3]);
+      const row = [...hs.filter((h) => h[0] === me), ...hs.filter((h) => h[0] !== me && !who.get(h[0]).bot)].slice(0, 5);
+      for (const pass of [0, 1]) for (const b of bots) { if (row.length >= 3) break; if (row.includes(b) || (!pass && row.some((r) => r[1] === b[1]))) continue; row.push(b); } // (different honors first)
+      $('#res-awards').innerHTML = row.map(([id, hid, n], i) => {
+        const p = who.get(id), h = HONOR[hid] || HONOR.company, pic = this.pic(p.sp, p.team);
+        return `<figure class="medal honor${id === me ? ' me' : ''}" style="--i:${i}"><span class="tok t${p.team}">${pic ? `<img src="${pic}" alt="">` : ''}</span><b>${esc(p.name)}</b><em>${h.name}</em><span>${ic(h.icon)}${h.say(n)}</span></figure>`;
+      }).join('');
+      let i = 0; const next = () => { if ($('#results').hidden || i >= row.length) return; if (this.onHonor) this.onHonor(i, row[i][0] === me); i++; this.honorT = setTimeout(next, 220); };
+      this.honorT = setTimeout(next, 600);
+    } else $('#res-awards').innerHTML = medal('Most knockouts', 'swords', best('k'), best('k')?.k) + medal('Most wood broken', 'hammer', best('w'), best('w')?.w) + medal('Longest on the banner', 'flag', best('c'), `${best('c')?.c}s`);
     $('#results').dataset.team = w;
     $('#btn-res-again').hidden = !host;
     $('#btn-res-close').classList.toggle('primary', !host);
@@ -418,7 +433,8 @@ export class UI {
   }
 
   // ---------- HUD ----------
-  spawned(sp, team) {
+  spawned(sp, team, prep = false) {
+    this.unpumpkin();
     $('#dead').hidden = true; $('#down').hidden = true;
     const s = SPECIES[sp], [abIc, abShort] = SKILL[sp] || ['star', 'Skill'];
     $('#hud-portrait').src = this.pic(sp, team);
@@ -429,7 +445,7 @@ export class UI {
     const tb = $('.tb.ability'); useIc(tb, abIc); tb.querySelector('b').textContent = abShort;
     useIc($('.tb.attack'), CAUSE_IC[sp] || 'sword');
     // How it fights is shown a move at a time by the crosshair. (With Kid Gloves on, a word on that instead.)
-    if (this.kid) { this.coach.stop(); this.kidTip(); } else this.coach.start(sp, this.mode);
+    if (this.kid) { this.coach.stop(); this.kidTip(); } else this.coach.start(sp, this.mode, prep);
   }
 
   // Once a visit (or when it's just been switched on): how Kid Gloves plays.
@@ -445,6 +461,7 @@ export class UI {
     this.mode = mode;
     $('#hud-ab-key').textContent = mode === 'pad' ? 'X' : 'E';
     $('#down-key').textContent = mode === 'pad' ? 'A' : 'Space';
+    $('#down-call-key').textContent = mode === 'pad' ? '\u25BC' : 'C';
     document.body.classList.toggle('touch', mode === 'touch');
     document.body.classList.toggle('pad', mode === 'pad');
     $('#touch').hidden = mode !== 'touch';
@@ -455,6 +472,7 @@ export class UI {
   setNovice(v) { this.novice = !!v; document.body.classList.toggle('novice', this.novice); }
 
   helpKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Help' : 'F'; }
+  cheerKey() { return this.mode === 'pad' ? 'D-pad down' : this.mode === 'touch' ? 'Cheer' : 'C'; }
   mendKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Mend' : 'F'; }
 
   // Back in the fight: the page fades in from paper.
@@ -548,6 +566,18 @@ export class UI {
     setTimeout(() => el.remove(), 6000);
   }
 
+  // A line of news in the same place, for the few things everyone should hear of (the golden pumpkin, found).
+  news(name, team, sp, text, mine = false) {
+    const el = document.createElement('div');
+    el.className = 'news' + (mine ? ' mine' : '');
+    const p = this.pic(sp, team);
+    el.innerHTML = `${p ? `<img class="t${team}" src="${p}" alt="">` : ''}<span class="t${team}">${esc(name)}</span><span class="what">${esc(text)}</span>`;
+    const feed = $('#killfeed');
+    feed.appendChild(el);
+    while (feed.children.length > 2) feed.firstChild.remove();
+    setTimeout(() => el.remove(), 6000);
+  }
+
   // Who got you: their face and name, what with, and yours.
   gotBy(killer, cause, killerSp, killerTeam) {
     const mine = this.lastSpawn ? `<img class="me" src="${this.pic(this.lastSpawn[0], this.lastSpawn[1])}" alt="">` : '';
@@ -557,6 +587,7 @@ export class UI {
     return killer ? `<img class="t${killerTeam}" src="${this.pic(killerSp, killerTeam)}" alt=""><span class="t${killerTeam}">${esc(killer)}</span>${how}${mine}` : `${how}${mine}`;
   }
   died(killer, cause, killerSp, killerTeam) {
+    this.unpumpkin();
     $('#dead-sub').innerHTML = this.gotBy(killer, cause, killerSp, killerTeam);
     $('#dead-sub').title = CAUSE[cause] || '';
     $('#dead').hidden = false; $('#down').hidden = true;
@@ -565,10 +596,20 @@ export class UI {
 
   // On the ground: who did it, how long there is, and what can be done.
   knockedDown(killer, cause, killerSp, killerTeam) {
+    this.unpumpkin();
     $('#down-sub').innerHTML = this.gotBy(killer, cause, killerSp, killerTeam);
     this.lastHud.downHelp = null;
   }
   backUp() { $('#down').hidden = true; }
+  // A pumpkin landed on my head: I see out through its carved face for `secs`, then it falls apart.
+  pumpkined(secs) {
+    const e = $('#pumpkined'); clearTimeout(this.pkT); clearTimeout(this.pkT2);
+    e.classList.remove('off'); e.hidden = false;
+    this.pkT = setTimeout(() => { e.classList.add('off'); this.pkT2 = setTimeout(() => { e.hidden = true; }, 320); }, secs * 1000);
+  }
+  unpumpkin() { clearTimeout(this.pkT); clearTimeout(this.pkT2); $('#pumpkined').hidden = true; }
+  // I called for help from the ground: the card rings once.
+  called() { const d = $('#down'); d.classList.remove('called'); void d.offsetWidth; d.classList.add('called'); }
 
   guardHit() { const g = $('#guard-aim'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
   guardBroke() { this.echo('Block broken! It needs a moment to come back', 2600); }
@@ -729,7 +770,7 @@ export class UI {
     const self = s.self, p = s.pred;
     // On the ground.
     const dn = s.down;
-    set('#down', 'downOn', !!dn, (e, v) => { e.hidden = !v; $('.tb.jump b').textContent = v ? 'Give up' : 'Jump'; });
+    set('#down', 'downOn', !!dn, (e, v) => { e.hidden = !v; $('.tb.jump b').textContent = v ? 'Give up' : 'Jump'; $('.tb.cheer b').textContent = v ? 'Help!' : 'Cheer'; });
     if (dn) {
       const on = dn.by || dn.help > 0;
       set('#down-bar', 'downB', !!on, (e, v) => { e.classList.toggle('helped', v); });

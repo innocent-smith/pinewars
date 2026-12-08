@@ -22,7 +22,7 @@ const store = {
 };
 const coarse = matchMedia('(pointer: coarse)').matches;
 const BUILD = (document.querySelector('meta[name="pw-build"]') || {}).content || 'dev';
-const settings = Object.assign({ sens: 1, invertY: false, assist: 1, fov: 78, vol: 0.7, music: 0.5, motion: 1, quality: coarse ? 'low' : 'high', kid: false }, store.get('settings', {}));
+const settings = Object.assign({ sens: 1, invertY: false, assist: 1, fov: 78, vol: 0.7, music: 0.5, motion: 1, rumble: true, quality: coarse ? 'low' : 'high', kid: false }, store.get('settings', {}));
 
 // ---------- boot ----------
 $('#paper').style.backgroundImage = `url(${paperCanvas(256, 2).toDataURL()})`;
@@ -37,7 +37,7 @@ const input = new Input(canvas, $('#touch'));
 // One look speed became three (mouse, controller, touch): each starts from the old one.
 for (const k of ['sensMouse', 'sensPad', 'sensTouch']) if (settings[k] == null) settings[k] = settings.sens;
 Reflect.deleteProperty(settings, 'sens');
-for (const k of ['sensMouse', 'sensPad', 'sensTouch', 'invertY', 'assist']) input.settings[k] = settings[k];
+for (const k of ['sensMouse', 'sensPad', 'sensTouch', 'invertY', 'assist', 'rumble']) input.settings[k] = settings[k];
 setVolume(settings.vol);
 setMusicVolume(settings.music);
 loadTheme(); // the title theme, fetched now so it's there by the first click
@@ -75,6 +75,8 @@ ui.onRiposte = () => {
   input.rumble(0.9, 0.3, 55); setTimeout(() => input.rumble(0.9, 0.3, 55), 115);
 };
 ui.onTap = () => play('ui');
+// The honors at a battle's end come up one by one: a tick for each, a step higher every time, and a brighter one for mine.
+ui.onHonor = (i, mine) => { play('capTick', null, mine ? 0.6 : 0.4, 1.25 + i * 0.14); if (mine) play('ready', null, 0.45); };
 // (Stepping through the faces on a controller, only the one you stop on calls out.)
 let pickVoice = 0;
 ui.onPick = (sp) => { net.send({ t: 'species', sp }); play('ui'); clearTimeout(pickVoice); pickVoice = setTimeout(() => voice(sp, 'attack', null, -2, 0.6), 200); };
@@ -471,6 +473,7 @@ click('#btn-p-switch', openSwitch);
 click('#btn-sw-cancel', closeSwitch);
 click('#btn-sw-go', switchGo);
 input.onSwitch = () => { if (!ui.anyOverlay()) openSwitch(); };
+input.onCheer = () => { if (game.active && !paused && !ui.anyOverlay()) game.cheer(); };
 function closePause() { paused = false; ui.overlay('pause', false); if (!coarse) input.lock(); }
 input.onPause = () => { if (!paused && !ui.anyOverlay()) openPause(); };
 input.onBoard = (on) => { const v = on === 'toggle' ? $('#board').hidden : on; ui.showBoard(v, game); };
@@ -545,6 +548,8 @@ function openSettings() {
   for (const [id, k] of SENS) { $('#s-' + id).value = settings[k]; $('#o-' + id).textContent = settings[k].toFixed(2); }
   $$('#seg-assist button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.a === settings.assist)));
   $('#s-invert').checked = settings.invertY;
+  // (Rumble in a controller, a buzz in a phone: offered only where there is one to turn off.)
+  $('#s-rumble').checked = settings.rumble !== false; $('#l-rumble').hidden = !has.pad && !has.touch; $('#t-rumble').textContent = has.pad ? 'Controller rumble' : 'Buzz on hits';
   $('#s-fov').value = settings.fov; $('#o-fov').textContent = settings.fov + '°';
   $('#s-vol').value = settings.vol; $('#o-vol').textContent = Math.round(settings.vol * 100) + '%';
   $('#s-music').value = settings.music; $('#o-music').textContent = Math.round(settings.music * 100) + '%';
@@ -560,6 +565,16 @@ $$('#seg-assist button').forEach((b) => b.addEventListener('click', () => {
   $$('#seg-assist button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
 }));
 $('#s-invert').addEventListener('change', (e) => { settings.invertY = e.target.checked; input.settings.invertY = settings.invertY; saveSettings(); });
+$('#s-rumble').addEventListener('change', (e) => { settings.rumble = input.settings.rumble = e.target.checked; saveSettings(); if (settings.rumble) input.rumble(0.6, 0.6, 120); });
+// The screen stays awake through a battle: with a controller in hand, nothing touches it for minutes on end.
+let awake = null;
+const keepAwake = async (on) => {
+  try {
+    if (on && !awake && navigator.wakeLock && !document.hidden) { awake = await navigator.wakeLock.request('screen'); awake.addEventListener('release', () => { awake = null; }); }
+    else if (!on && awake) { const w = awake; awake = null; await w.release(); }
+  } catch {}
+};
+setInterval(() => keepAwake(game.active), 2000);
 $('#s-fov').addEventListener('input', (e) => { settings.fov = +e.target.value; game.fovBase = settings.fov; $('#o-fov').textContent = settings.fov + '°'; saveSettings(); });
 $('#s-vol').addEventListener('input', (e) => { settings.vol = +e.target.value; setVolume(settings.vol); $('#o-vol').textContent = Math.round(settings.vol * 100) + '%'; saveSettings(); });
 $('#s-music').addEventListener('input', (e) => { settings.music = +e.target.value; setMusicVolume(settings.music); $('#o-music').textContent = Math.round(settings.music * 100) + '%'; saveSettings(); });
@@ -671,6 +686,7 @@ function frame(now) {
       // (D-pad up moves between the buttons on the knocked-out screen, so there Y switches instead: see padMenus.)
       if (meta.switch && !ui.anyOverlay() && $('#dead').hidden) openSwitch();
       if (meta.board !== boardHeld) { boardHeld = meta.board; ui.showBoard(boardHeld, game); }
+      if (meta.cheer && !paused && !ui.anyOverlay() && $('#dead').hidden) game.cheer();
     }
     input.paused = paused || ui.anyOverlay();
     $('#clickplay').hidden = !(input.mode === 'kbm' && !input.locked && !paused && !ui.anyOverlay());

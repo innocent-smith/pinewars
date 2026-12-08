@@ -1,0 +1,25 @@
+// Quick check of the cheer: in the muster (the camp answers), in a fight, and knocked down (a call for help).
+import { serve, open, battle, dev, drive, look, shot, ROOT } from './joy-lib.mjs';
+import { mkdirSync } from 'node:fs';
+const OUT = process.env.OUT || `${ROOT}/tools/scratch/out`; mkdirSync(OUT, { recursive: true });
+const PORT = +(process.env.PORT || 3162);
+const S = await serve(PORT);
+process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message.slice(0, 800)); S.stop(); process.exit(1); });
+const { b, p, errs } = await open(PORT, { sp: 'wolf' });
+const wait = (ms) => p.waitForTimeout(ms);
+await battle(p, { side: 'attack' });
+await drive(p, 'return {}');
+await wait(2500);
+const evs = await p.evaluate(() => { const g = window.__pw.game; window.__ch = []; const o = g.event.bind(g); g.event = (e) => { if (e[0] === 'ch') window.__ch.push(e.slice()); return o(e); }; return 1; });
+await p.keyboard.press('KeyC'); await wait(350); await shot(p, `${OUT}/cheer-1-muster.png`);
+await wait(900); await shot(p, `${OUT}/cheer-2-answers.png`);
+console.log('muster cheer events', JSON.stringify(await p.evaluate(() => window.__ch)));
+console.log('coach', await p.evaluate(() => document.querySelector('#coach')?.innerText));
+await dev(p, { live: 1 }); await wait(1500);
+await dev(p, { hurt: 999 }); await wait(1500);
+await p.evaluate(() => { window.__ch = []; });
+await p.keyboard.press('KeyC'); await wait(250); await shot(p, `${OUT}/cheer-3-down-call.png`);
+console.log('down call events', JSON.stringify(await p.evaluate(() => window.__ch)), 'card', await p.evaluate(() => document.querySelector('#down').className + ' | ' + document.querySelector('.down-foot').innerText));
+console.log('errors', [...new Set(errs)].join(' | ') || 'none');
+console.log('server:', S.log().split('\n').filter((l) => /CRASH|Error|error/.test(l)).slice(0, 5).join('\n') || 'clean');
+await b.close(); S.stop(); setTimeout(() => process.exit(0), 300);
