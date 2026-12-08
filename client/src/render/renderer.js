@@ -17,7 +17,7 @@ import { Butterflies } from './butterflies.js';
 import { Meadow } from './meadow.js';
 import { Pickups } from './pickups.js';
 import { SwingTrail } from './trail.js';
-import { swingPhase } from '../art/creature3d.js';
+import { swingPhase, BIG_SWING } from '../art/creature3d.js';
 import { play, setAmbienceMood, setRain, setWindGust, setRainCover, setRiver, setCave } from '../audio.js';
 
 // Footfalls by species: [loudness, pitch]. Badgers thud, hares patter.
@@ -735,20 +735,36 @@ export class Renderer {
     a.bank = (a.bank || 0) + ((dt > 0 ? Math.max(-0.25, Math.min(0.25, (dyaw / dt) * 0.05 * Math.min(1, s.speed / 3))) : 0) - (a.bank || 0)) * Math.min(1, dt * 8);
     a.c.root.rotation.y = s.yaw + Math.PI;
     const sp = SPECIES[a.sp], w = sp.weapon;
+    // News of a blow gets here a moment before the drawing of it does (everyone else is drawn a little in the past: see
+    // interp.js). The body starts drawing back on the news and takes that much longer over it, so a blow is seen
+    // coming for longer and still lands when it would have. lead: how much longer. (Not much on a steady line, where
+    // the drawing is only a frame or two behind the news, about 20 ms; more on a jittery one, where it's held back.)
+    const begun = (combo, lead) => {
+      a.swingAt = this.t; a.lead = lead;
+      // The glint is for a blow that could reach me: your cue to block. (Others' quarrels don't glint.)
+      if (s.enemy && s.alive && this.threatens(s, w.range + (COMBO[combo]?.range || 0) + 1.2, Math.min(1.5, w.arc * (COMBO[combo]?.arc || 1)) + 0.25)) {
+        a.glintAt = this.t + (combo === 3 ? 0 : 0.04);
+        a.threatUntil = this.t + swingDef(w, combo | 0).windup + lead + 0.06; a.threatNew = true;
+      }
+    };
+    const ea = s.early;
+    if (ea && w.kind === 'melee' && a.lastSwingN !== -1 && a.earlyN == null && ea.n !== a.lastSwingN && ea.lead > 0.008 && ea.lead < 0.25 && s.alive && !s.lungeC && !down) {
+      a.earlyN = ea.n; a.earlyCombo = ea.combo | 0; begun(a.earlyCombo, ea.lead);
+    }
     if (s.swingN !== a.lastSwingN) {
       if (a.lastSwingN !== -1 && w.kind === 'melee') {
-        a.swingAt = this.t;
-        // The glint is for a blow that could reach me: your cue to block. (Others' quarrels don't glint.)
-        if (s.enemy && s.alive && this.threatens(s, w.range + (COMBO[s.combo]?.range || 0) + 1.2, Math.min(1.5, w.arc * (COMBO[s.combo]?.arc || 1)) + 0.25)) {
-          a.glintAt = this.t + (s.combo === 3 ? 0 : 0.04);
-          const sd0 = swingDef(w, s.combo | 0);
-          a.threatUntil = this.t + sd0.windup + 0.06; a.threatNew = true;
-        }
+        if (a.earlyN === s.swingN && a.swingAt >= 0) a.lead = this.t - a.swingAt; // (already drawing back: now it's known how long for)
+        else begun(s.combo | 0, 0);
       }
       if (a.lastSwingN !== -1 && w.kind === 'crossbow') a.relAt = this.t; // a crossbow's shot: the kick
-      a.lastSwingN = s.swingN;
+      a.lastSwingN = s.swingN; a.earlyN = null;
     }
-    const sd = w.kind === 'melee' ? swingDef(w, s.combo | 0) : { windup: 0.2, recover: 0.4 };
+    // (News of a blow the drawing never gets to, as when the picture skips: let it go.)
+    if (a.earlyN != null && !(a.swingAt >= 0 && this.t - a.swingAt < 0.3)) { a.earlyN = null; a.swingAt = -1; }
+    // Which blow is being drawn: the one the news was of, until the drawing reaches it.
+    const combo = a.earlyN != null ? a.earlyCombo : s.combo | 0, swN = a.earlyN != null ? a.earlyN : s.swingN;
+    const sd = w.kind === 'melee' ? swingDef(w, combo) : { windup: 0.2, recover: 0.4 };
+    if (w.kind === 'melee' && a.swingAt >= 0 && a.lead > 0) sd.windup += a.lead;
     // A press held into a lunge never strikes: drop the swing and draw back instead.
     if (s.lungeC) { if (!(a.lungeAt >= 0)) a.lungeAt = this.t; a.swingAt = -1; } else a.lungeAt = -1;
     // Drawn back for a lunge at me, or a badger's charge coming my way: a threat for as long as it's aimed at me.
@@ -764,7 +780,7 @@ export class Renderer {
     if (a.hold > 0 && a.swingAt >= 0) { const h = Math.min(a.hold, dt); a.hold -= h; a.swingAt += h; }
     const swingT = a.swingAt >= 0 ? this.t - a.swingAt : -1;
     if (swingT > sd.windup + sd.recover) a.swingAt = -1;
-    const strikeArm = a.sp === 'hare' && s.combo === 1 ? 'handL' : 'handR';
+    const strikeArm = a.sp === 'hare' && combo === 1 ? 'handL' : 'handR';
     if (!s.alive && a.deadAt < 0) a.deadAt = this.t;
     // Arrows drop out in time, and a fresh life starts without them.
     if (a.stuckIn && a.stuckIn.length && (this.t - a.stuckIn[0].t > 14 || (s.alive && a.deadAt >= 0))) { const all = s.alive && a.deadAt >= 0; do { a.stuckIn.shift().m.removeFromParent(); } while (all && a.stuckIn.length); }
@@ -885,7 +901,7 @@ export class Renderer {
     animateCreature(a.c, {
       shuffle, gust: shared.gust.value, cheer: this.cheer && s.alive ? (a.team === this.cheer.team ? 1 : -1) : 0, cheerT: this.cheer ? Math.max(0, this.t - this.cheer.at - (a.id % 5) * 0.13) : 0,
       hurtPF: hPF, hurtPR: hPR, look: a.look, fidget: a.fidget, fidgetT: this.t - (a.fidgetAt ?? -9), fall: a.fall, bank: a.bank, abil: a.abil, abilT: this.t - (a.abilAt ?? -9),
-      t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hurtK: a.hurtK ?? 1, landed: true, hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: s.swingN, combo: s.combo | 0, windup: sd.windup, recover: sd.recover,
+      t: this.t + a.id * 0.37, phase: a.phase, speed: down ? s.speed : going, vf, vs, vy: a.vy, wx: s.x, wy: s.y, wz: s.z, ground: near ? this.underfoot : null, guardHitT: this.t - (a.guardAt ?? -9), hurtK: a.hurtK ?? 1, landed: true, hp: s.hpFrac, dashing: s.dashing && s.alive, swingT, swingN: swN, combo, windup: sd.windup, recover: sd.recover,
       lungeC: s.lungeC && s.alive, lungeCT: this.t - a.lungeAt, lunging: s.lunging && s.alive, nocking: s.nocking && s.alive, nockU: w.nock ? Math.min(1, (this.t - a.nockAt) / w.nock) : 0, building: s.building && s.alive, buildT: this.t - a.buildAt,
       draw: s.draw, relT: this.t - a.relAt < 1 ? this.t - a.relAt : -1, blocking: s.blocking, stunned: s.stunned, charging: s.charging,
       downT: lying ? (a.deadAt >= 0 ? Math.max(this.t - a.downAt, 0.4) : this.t - a.downAt) : -1, upT: this.t - (a.upAt ?? -9), helping: s.helping && s.alive, kickT: s.alive && !down && a.kickAt >= 0 ? this.t - a.kickAt : -1,
@@ -907,7 +923,7 @@ export class Renderer {
     if (s.charging && s.enemy) { const cd = this.camera.position.distanceTo(a.group.position); if (cd < 7) this.fx.shakeTo(0.42 * (1 - cd / 9)); }
     // Motion smear on nearby swings.
     if (swingT >= 0 && a.c.parts) {
-      const [k0, , f] = swingPhase(swingT, sd.windup, sd.recover, a.sp === 'hare', s.combo === 2 || (s.combo === 3 && !!w.leap), true);
+      const [k0, , f] = swingPhase(swingT, sd.windup, sd.recover, a.sp === 'hare', combo === 2 || (combo === 3 && !!w.leap), true, BIG_SWING.has(a.sp));
       const near = this.camera.position.distanceTo(a.group.position) < 20;
       if (near && ((k0 === 'wind' && f > 0.3) || k0 === 'strike')) { // the strike and its follow-through
         const arm = a.c.parts[strikeArm];

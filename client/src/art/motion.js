@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { SPECIES } from '../../../shared/species.js';
 import { makeRigged } from './rig.js';
-import { buildCreature3D, buildMallet, buildBow, updateBow, weaponTips, slerpDir, slerpPose, swingPhase, easeInOut, easeIn, easeOut, hammerAt, DETAIL, POSES, SWINGS, SWING_KEYS, SWING_TW, FACING, rollOf, rollTo,
+import { buildCreature3D, buildMallet, buildBow, updateBow, weaponTips, slerpDir, slerpPose, swingPhase, easeInOut, easeIn, easeOut, hammerAt, DETAIL, POSES, SWINGS, SWING_KEYS, SWING_TW, BIG_SWING, FACING, rollOf, rollTo,
   CHARGE_R, CHARGE_L, LIMP, CRAWL, SPRAWL_R, SPRAWL_L, HELP_R, HELP_L, FALLEN, HAMMER_UP, HAMMER_DN, QUIVER_R, SLUMP_R, SLUMP_L, CHEER_R0, CHEER_R1, CHEER_L0, CHEER_L1, RAP_OUT, RAP_IN, RAP_L, PROP, FLIP_R, FLIP_L, GOGGLE, KEG_BACK, KEG_FWD, HOWL_R, HOWL_L, SMOKE_UP, SMOKE_DN, HAFT } from './creature3d.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -178,14 +178,14 @@ export function animateCreature(c, s) {
   let faceOn = null, striking = false, habitYaw = 0; // which blow the weapon's head is being turned into
   if (sw && s.swingT >= 0) {
     const step = s.combo | 0, v = sw[SWING_KEYS[step]] || sw.A;
-    const [k0, k1, f] = swingPhase(s.swingT, s.windup, s.recover, c.sp === 'hare', step === 2 || (step === 3 && !!v.leap), !!s.landed);
+    const [k0, k1, f] = swingPhase(s.swingT, s.windup, s.recover, c.sp === 'hare', step === 2 || (step === 3 && !!v.leap), !!s.landed, BIG_SWING.has(c.sp));
     // A lunge starts from the drawn-back pose it was charged in; a blow chained on from the last, from wherever that
     // left the paws, so a combo flows from one into the next instead of heading back to rest in between.
     if (s.swingN !== m.swN) { m.swFrom = m.swN != null && m.swLast ? m.swLast : null; m.swN = s.swingN; }
     const key = (side, k, first) => (k === 'rest' ? (first && v[side].ready ? v[side].ready : (first && m.swFrom && m.swFrom[side]) || Pz[side].rest) : v[side][k]);
     if (v.r) r = slerpPose(key('r', k0, k1 === 'wind'), key('r', k1), f);
     if (v.l) l = slerpPose(key('l', k0, k1 === 'wind'), key('l', k1), f);
-    const TW = SWING_TW, LN = { rest: 0, wind: -0.22, strike: 0.3, follow: 0.32 }, RK = { rest: 0.9, wind: 0.84, strike: 1.12, follow: 1.0 };
+    const TW = SWING_TW, LN = { rest: 0, wind: -0.22, strike: 0.3, follow: 0.32 }, RK = { rest: 0.9, wind: 0.84, strike: 1.12, follow: 1.0, ...v.reach };
     // (The body's turn and lean too.)
     const from = k0 === 'rest' && k1 === 'wind' && m.swFrom;
     twist = lerp(from ? m.swFrom.tw : TW[k0] * v.tw, TW[k1] * v.tw, f);
@@ -195,7 +195,7 @@ export function animateCreature(c, s) {
     striking = k0 === 'wind' || k0 === 'strike';
     if (v.r) reachR = lerp(RK[k0], RK[k1], f); if (v.l) reachL = lerp(RK[k0], RK[k1], f);
     const tag = step === 3 ? 'lunge' : SWING_KEYS[step];
-    const stk = (k) => (k === 'rest' ? STANCE.stand : step === 3 ? (k === 'wind' ? STANCE.ready : STANCE.lunge) : k === 'wind' ? STANCE['wind' + tag] : STANCE['hit' + tag]);
+    const stk = (k) => (k === 'rest' ? STANCE.stand : step === 3 ? (k === 'wind' ? STANCE.ready : STANCE.lunge) : k === 'wind' ? v.st?.wind || STANCE['wind' + tag] : v.st?.hit || STANCE['hit' + tag]);
     const s0 = stk(k0), s1 = stk(k1); stance = { r: lerp(s0.r, s1.r, f), l: lerp(s0.l, s1.l, f), wide: lerp(s0.wide, s1.wide, f), low: lerp(s0.low, s1.low, f) };
     face = k1 === 'rest' && f > 0.4 ? FACE.fight : k1 === 'wind' ? FACE.fight : FACE.strike;
   } else m.swLast = null;

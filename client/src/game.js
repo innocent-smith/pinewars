@@ -11,9 +11,13 @@ import { KINDS } from '../../shared/map.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { newClock, onSnap, pick } from './interp.js';
 import { STEP_FEEL } from './render/renderer.js';
+import { BIG_SWING, swingTimes } from './art/creature3d.js';
 import { KidGloves } from './kidgloves.js';
 // How far a step carries each of them, and how the view goes with it: up and down, side to side, and tipping.
 const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35, beaver: 1.45 };
+// How far a big blow takes the view with it, in radians: [turn, roll, tip] as the weapon is drawn back, and as the blow
+// goes through. Scaled by the Motion setting like every other movement of the view.
+const SWING_VIEW = { light: { back: [0.012, 0.018, 0.008], thru: [0.028, 0.042, 0.016] }, heavy: { back: [0.026, 0.03, 0.012], thru: [0.05, 0.068, 0.03] }, by: { hare: 0.55, badger: 1.15 } };
 const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006], beaver: [0.026, 0.026, 0.008] };
 import { LOOKS } from './art/palette.js';
 
@@ -154,6 +158,10 @@ export class ClientGame {
     onSnap(this.clock, s.tm, now);
     const players = new Map();
     for (const p of s.p) players.set(p[0], p);
+    // News of others' blows, ahead of the drawing of them: the body can start drawing back at once (see poseAvatar).
+    // due: when, by the clock they're drawn on, the drawing gets there.
+    { const last = this.snaps[this.snaps.length - 1];
+      if (last) for (const p of s.p) { const q = last.players.get(p[0]); if (q && q[8] !== p[8] && p[0] !== this.me) (this.swNews ||= new Map()).set(p[0], { n: p[8], combo: p[13] | 0, due: last.tm }); } }
     this.snaps.push({ tm: s.tm, players });
     if (this.snaps.length > 60) this.snaps.shift();
     // Your own arrows are already in the air on screen: learn the server's numbers for them first.
@@ -1107,7 +1115,7 @@ export class ClientGame {
         if (Math.random() < (ev.strike >= 3 ? 0.6 : 0.2)) voice(sp, 'attack', null, this.me);
         // Weight to the big blows: the heavy sweep rolls the view with it; the lunge punches forward.
         // The view goes with the blow a little.
-        if (ev.strike !== 4 && SPECIES[sp].weapon.kind === 'melee') this.kickYaw((ev.strike === 2 ? -1 : 1) * (ev.strike === 3 ? 0.03 : sp === 'hare' ? 0.006 : 0.013));
+        if (ev.strike !== 4 && SPECIES[sp].weapon.kind === 'melee' && !BIG_SWING.has(sp)) this.kickYaw((ev.strike === 2 ? -1 : 1) * (ev.strike === 3 ? 0.03 : sp === 'hare' ? 0.006 : 0.013));
         if (ev.strike === 5) { this.kickBy(-0.012, 0, 3); this.input.rumble(0.3, 0.3, 60); }
         if (ev.strike === 3) { this.kickBy(0.02, 0, -2); this.input.rumble(0.25, 0.3, 60); }
         if (ev.strike === 4) { this.input.rumble(0.3, 0.4, 70); if (SPECIES[sp].weapon.leap) { this.leapSlam(); this.kickBy(0.035, 0, -3); } }
@@ -1214,6 +1222,8 @@ export class ClientGame {
       const av = this.r.avatar(id, sp, pb[11], info ? info.name : '', pb[11] === myTeam);
       const flags = pb[7];
       const alive = !!(flags & 1);
+      let news = this.swNews?.get(id);
+      if (news && news.n === pb[8]) { this.swNews.delete(id); news = null; }
       // Don't slide corpses back to spawn: freeze on the last living pose.
       this.r.poseAvatar(av, {
         x: lerp(pa[1], pb[1], t) / 100, y: lerp(pa[2], pb[2], t) / 100, z: lerp(pa[3], pb[3], t) / 100,
@@ -1221,6 +1231,7 @@ export class ClientGame {
         lungeC: !!(flags & 128), nocking: !!(flags & 256), lunging: !!(flags & 512), building: !!(flags & 1024), down: !!(flags & 2048), helping: !!(flags & 4096), guardOut: !!(flags & 8192), kicking: !!(flags & 16384), guard: SPECIES[sp].block ? (pb[14] ?? 100) / 100 : null,
         blocking: !!(flags & 2), stunned: !!(flags & 8), carry: (flags >> 15) & 7, charging: !!(flags & 16), air: !(flags & 4), rallied: !!(flags & 32), dashing: !!(flags & 64), enemy: pb[11] !== myTeam, alive, showTag: pb[11] === myTeam && !isMe,
         hpFrac: Math.max(0, Math.min(1, pb[6] / (SPECIES[sp].hp || 100))),
+        early: news && this.clock.pt != null ? { n: news.n, combo: news.combo, lead: (news.due - this.clock.pt) / 1000 } : null,
       });
     }
     for (const [id, av] of [...this.r.avatars]) {
@@ -1289,16 +1300,34 @@ export class ClientGame {
       const strafe = this.lastMx || 0;
       this.roll = (this.roll || 0) + ((-strafe * 0.018) - (this.roll || 0)) * Math.min(1, dt * 6);
       let swingRoll = 0;
-      const w = SPECIES[p.species].weapon;
+      const w = SPECIES[p.species].weapon, big = BIG_SWING.has(p.species), sv = this.swingView || (this.swingView = { yaw: 0, roll: 0, pitch: 0 });
+      let bigYaw = 0, bigRoll = 0, bigPitch = 0;
       if (w.kind === 'melee' && p.swing >= 0 && p.combo !== 3) {
         // The view rolls with the blow: one way for the forehand, the other for the backhand, and
         // further for the heavy sweep. (A riposte is a quick forehand.)
-        const dir = p.combo === 1 ? -1 : 1, wu = swingDef(w, p.combo).windup, amt = p.combo === 2 ? 0.05 : 0.022;
-        const u = p.swing < wu ? -0.4 * (p.swing / wu) : Math.max(0, 1 - (p.swing - wu) / (p.combo === 2 ? 0.4 : 0.25));
-        swingRoll = dir * amt * u;
+        const dir = p.combo === 1 ? -1 : 1, sd = swingDef(w, p.combo), wu = sd.windup, heavy = p.combo === 2;
+        if (big) {
+          // A big blow takes the view with it, as a turn of the shoulders would: round a little the way the weapon is
+          // drawn back, through with the blow as it lands, and easing back while it's recovered. u: -1 drawn right
+          // back, +1 right through. (Where the blow is aimed doesn't move: this is the view only.)
+          const [T, , lead] = swingTimes(p.species === 'hare', heavy, true), t0 = Math.max(0.03, wu - T * lead), t = p.swing;
+          let u;
+          if (t < t0) { const a = 1 - t / t0; u = a * a * a - 1; }
+          else if (t < t0 + T) { const f = (t - t0) / T; u = 2 * f * f * (3 - 2 * f) - 1; }
+          else { const a = Math.max(0, 1 - (t - t0 - T) / (sd.recover * 0.8)); u = a * a; }
+          const V = SWING_VIEW[heavy ? 'heavy' : 'light'], A = u < 0 ? V.back : V.thru;
+          const k = SWING_VIEW.by[p.species] || 1; // (less for a knife, more for a maul)
+          bigYaw = dir * A[0] * u * k; bigRoll = dir * A[1] * u * k; bigPitch = -A[2] * u * k;
+        } else {
+          const amt = heavy ? 0.05 : 0.022;
+          const u = p.swing < wu ? -0.4 * (p.swing / wu) : Math.max(0, 1 - (p.swing - wu) / (heavy ? 0.4 : 0.25));
+          swingRoll = dir * amt * u;
+        }
       }
+      // (Eased, so one blow's turn runs on into the next's instead of jumping.)
+      { const e = Math.min(1, dt * 26); sv.yaw += (bigYaw - sv.yaw) * e; sv.roll += (bigRoll - sv.roll) * e; sv.pitch += (bigPitch - sv.pitch) * e; }
       const walkRoll = -Math.sin(this.stride) * F[2] * this.moving * M;
-      cam.rotation.set(viewPitch + k.pitch * M + (dip * 0.22 - this.push.f * 0.006) * M + shP, this.yaw + k.yaw * M + shY, (this.roll + k.roll + swingRoll) * M + walkRoll + shR, 'YXZ');
+      cam.rotation.set(viewPitch + (k.pitch + sv.pitch) * M + (dip * 0.22 - this.push.f * 0.006) * M + shP, this.yaw + (k.yaw + sv.yaw) * M + shY, (this.roll + k.roll + swingRoll + sv.roll) * M + walkRoll + shR, 'YXZ');
       // Fox zooms as the string comes back; a dash or charge widens the view.
       const drawK = w.kind === 'bow' ? Math.min(1, p.draw / w.draw) : 0;
       const set = this.fovBase || 78, base = this.r.viewFov(set);
