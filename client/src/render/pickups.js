@@ -19,6 +19,14 @@ function shapes() {
   const pumpkin = mergeGeometries([...lobes,
     painted(new THREE.CylinderGeometry(0.022, 0.034, 0.1, 6), '#5d7a34', trs(0.01, 0.16, 0, 0, 0, -0.25)),
   ]);
+  // The golden one (GOLD in shared/pickups.js): the same pumpkin in gold, with a bright fleck on every other lobe.
+  const gl = [];
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2;
+    gl.push(painted(new THREE.SphereGeometry(0.15, 8, 7), k % 2 ? '#f6cf3a' : '#e3ad1c', trs(Math.cos(a) * 0.1, 0, Math.sin(a) * 0.1, 0, 0, 0, 1, 0.86, 1)));
+    if (k % 2) gl.push(painted(new THREE.SphereGeometry(0.03, 6, 5), '#fff6c8', trs(Math.cos(a) * 0.215, 0.06, Math.sin(a) * 0.215, 0, 0, 0, 1, 1.5, 1)));
+  }
+  const gold = mergeGeometries([...gl, painted(new THREE.CylinderGeometry(0.022, 0.034, 0.1, 6), '#a9781a', trs(0.01, 0.16, 0, 0, 0, -0.25))]);
   const fish = mergeGeometries([
     painted(new THREE.SphereGeometry(0.1, 10, 8), '#8fb4c8', trs(0, 0, 0.02, 0, 0, 0, 0.55, 1, 2.3)),
     painted(new THREE.SphereGeometry(0.085, 8, 6), '#dfe9ea', trs(0, -0.03, 0.03, 0, 0, 0, 0.5, 0.8, 2)),
@@ -34,7 +42,7 @@ function shapes() {
   ]);
   // (Lying under a pine there are three of them, so they show in the grass.)
   const pile = mergeGeometries([[0, 0, 0, 0, 0, 1.4, 1], [0.21, -0.01, 0.1, 0, 1.1, -1.25, 0.9], [-0.07, 0.03, -0.2, 0.35, 0, 0.1, 0.82]].map(([x, y, z, rx, ry, rz, k]) => cone.clone().applyMatrix4(trs(x, y, z, rx, ry, rz, k))));
-  return [null, cone, pumpkin, fish, hive, pile];
+  return [null, cone, pumpkin, fish, hive, pile, gold];
 }
 // What stays where one lay, taken or not: a stump under the hive, leaves round the pumpkin.
 function bases() {
@@ -72,12 +80,15 @@ export class Pickups {
       if (p.kind === 'fish') m.rotation.z = Math.PI / 2; // lying on its side
       scene.add(m);
       if (B[p.kind]) { const b = outlined(B[p.kind], this.mat, 0.0025); b.position.set(p.x, p.y, p.z); b.rotation.y = i * 1.7; scene.add(b); }
-      return { m, k, kind: p.kind, on: true, pop: 1, y: m.position.y, ph: i * 1.9, glint: 2 + (i % 5) };
+      // (A pumpkin has its golden self in the same place, shown instead when this one comes up gold.)
+      let gm = null;
+      if (p.kind === 'pumpkin') { gm = this.mesh(6); gm.position.copy(m.position); gm.rotation.y = m.rotation.y; gm.visible = false; scene.add(gm); }
+      return { m, gm, k, kind: p.kind, on: true, gold: false, pop: 1, y: m.position.y, ph: i * 1.9, glint: 2 + (i % 5) };
     });
-    this.bits = -1;
-    // In the air: a few of each.
-    this.air = [null, [], [], [], []];
-    for (let id = 1; id <= 4; id++) for (let i = 0; i < 5; i++) { const m = this.mesh(id); m.visible = false; scene.add(m); this.air[id].push(m); }
+    this.bits = -1; this.goldBits = 0;
+    // In the air: a few of each (two golden pumpkins are plenty).
+    this.air = [null, [], [], [], [], []];
+    for (let id = 1; id <= 5; id++) for (let i = 0; i < (id === 5 ? 2 : 5); i++) { const m = this.item(id); m.visible = false; scene.add(m); this.air[id].push(m); }
     // In my own paws.
     this.held = new THREE.Group(); this.held.visible = false; this.heldId = 0; // (joins the first-person scene when first used)
     // The bees: a few clouds of dots that mill about.
@@ -95,7 +106,7 @@ export class Pickups {
     this.clouds = [];
     for (let i = 0; i < 4; i++) {
       const pts = bees(BEES, 0.16, true); scene.add(pts);
-      this.clouds.push({ pts, on: false, x: 0, y: 0, z: 0, k: 0, seed: Array.from({ length: BEES }, () => [Math.random() * 6.28, 0.3 + Math.random() * 0.7, Math.random() * 6.28, 1.6 + Math.random() * 2.2, Math.random() * 2 - 0.6]) });
+      this.clouds.push({ pts, on: false, x: 0, y: 0, z: 0, k: 0, calm: 0, ph: 0, seed: Array.from({ length: BEES }, () => [Math.random() * 6.28, 0.3 + Math.random() * 0.7, Math.random() * 6.28, 1.6 + Math.random() * 2.2, Math.random() * 2 - 0.6]) });
     }
     this.bz = [];
   }
@@ -103,13 +114,16 @@ export class Pickups {
   // A fresh one of these (1 cone, 2 pumpkin, 3 fish, 4 hive).
   // (They share their shapes and paint, so one can be made and thrown away freely.)
   mesh(id) { const g = new THREE.Group(); g.add(new THREE.Mesh(this.geo[id], this.mat), new THREE.Mesh(this.lineGeo[id], this.lineMat)); return g; }
+  // The same, by what a creature carries (ITEM_IDS: 5 is the golden pumpkin).
+  item(id) { return this.mesh(id === 5 ? 6 : id); }
 
-  // Which are there to take: a bit each, in the map's order.
-  set(bits) {
-    if (bits === this.bits) return;
-    this.bits = bits;
-    this.spots.forEach((s, i) => { const on = !!((bits >> i) & 1); if (on && !s.on) s.pop = 0; s.on = on; });
+  // Which are there to take: a bit each, in the map's order. gold: which of those are golden pumpkins.
+  set(bits, gold = 0) {
+    if (bits === this.bits && gold === this.goldBits) return;
+    this.bits = bits; this.goldBits = gold;
+    this.spots.forEach((s, i) => { const on = !!((bits >> i) & 1); if (on && !s.on) s.pop = 0; s.on = on; s.gold = on && !!s.gm && !!((gold >> i) & 1); });
   }
+  isGold(i) { return !!this.spots[i] && this.spots[i].gold; }
   has(i) { return !!this.spots[i] && this.spots[i].on; }
   // The nearest one within reach of someone standing here, or -1.
   near(x, y, z) {
@@ -128,7 +142,7 @@ export class Pickups {
     if (this.held.parent !== vmScene) vmScene.add(this.held);
     if (id !== this.heldId) {
       this.held.clear(); this.heldId = id; this.heldAt = t;
-      if (id) { const m = this.mesh(id); m.scale.setScalar([0, 1.3, 0.62, 0.9, 0.62][id]); if (id === 3) m.rotation.set(0, 0.5, Math.PI / 2 - 0.3); this.held.add(m); if (id === 4) this.held.add(this.heldBees); }
+      if (id) { const m = this.item(id); m.scale.setScalar([0, 1.3, 0.62, 0.9, 0.62, 0.62][id]); if (id === 3) m.rotation.set(0, 0.5, Math.PI / 2 - 0.3); this.held.add(m); if (id === 4) this.held.add(this.heldBees); }
     }
     this.held.visible = !!id;
     if (!id) return;
@@ -143,26 +157,33 @@ export class Pickups {
     const c = cam.position;
     for (const s of this.spots) {
       if (s.pop < 1) s.pop = Math.min(1, s.pop + dt * 3);
-      s.m.visible = s.on;
+      s.m.visible = s.on && !s.gold;
+      if (s.gm) s.gm.visible = s.gold;
       if (!s.on) continue;
       // Back again: it swells into place. A fish flaps now and then.
       const e = s.pop, big = e < 1 ? 1 + Math.sin(e * Math.PI) * 0.25 : 1;
       s.m.scale.setScalar(s.k * e * big * (1 + Math.sin(t * 2 + s.ph) * 0.03));
+      // A golden one twinkles all the time, and can be made out from a good way off.
+      if (s.gold) {
+        s.gm.scale.copy(s.m.scale); s.gm.rotation.y += dt * 0.6;
+        if ((s.glint -= dt * 5) <= 0) { s.glint = 1.6 + Math.random() * 1.6; const p = s.m.position; if (Math.hypot(p.x - c.x, p.z - c.z) < 60) this.fx.starBurst(p.x + (Math.random() - 0.5) * 0.5, p.y + 0.15 + Math.random() * 0.4, p.z + (Math.random() - 0.5) * 0.5, 1, true, 0.9); }
+        continue;
+      }
       if (s.kind === 'hive' && e >= 1) this.buzz(s.m.position.x, s.y, s.m.position.z, 0.42);
       if (s.kind === 'fish') { const f = Math.max(0, Math.sin(t * 1.3 + s.ph) - 0.72) * 3.5; s.m.position.y = s.y + Math.abs(Math.sin(t * 14)) * 0.12 * f; s.m.rotation.x = Math.sin(t * 20) * 0.35 * f; }
       // A glint over it now and then, so it catches the eye in the grass.
       if ((s.glint -= dt) <= 0) { s.glint = 2.6 + Math.random() * 2.4; const p = s.m.position; if (Math.hypot(p.x - c.x, p.z - c.z) < 30) this.fx.starBurst(p.x, p.y + 0.3, p.z, 1, true, 0.7); }
     }
     // In the air: tumbling along the way it's going.
-    const used = [0, 0, 0, 0, 0];
+    const used = [0, 0, 0, 0, 0, 0];
     if (flying) for (const f of flying.values()) {
-      const id = f.kind - 1; if (id < 1 || id > 4) continue;
+      const id = f.kind - 1; if (id < 1 || id > 5) continue;
       const m = this.air[id][used[id]++]; if (!m) continue;
       m.visible = true; m.position.set(f.x + f.ox, f.y + f.oy, f.z + f.oz);
       m.rotation.set(f.age * 9, Math.atan2(f.vx, f.vz), id === 3 ? Math.PI / 2 : 0, 'YXZ');
       if (id === 4) this.buzz(m.position.x, m.position.y, m.position.z);
     }
-    for (let id = 1; id <= 4; id++) for (let i = used[id]; i < this.air[id].length; i++) this.air[id][i].visible = false;
+    for (let id = 1; id <= 5; id++) for (let i = used[id]; i < this.air[id].length; i++) this.air[id][i].visible = false;
     // The few bees round each whole hive (the ones on stumps and in the air from just above, the carried ones from
     // the renderer as it poses whoever carries them).
     {
@@ -175,13 +196,16 @@ export class Pickups {
     this.clouds.forEach((cl, i) => {
       const b = this.bz[i];
       if (!b) { cl.pts.visible = false; cl.on = false; return; }
-      if (!cl.on || Math.hypot(cl.x - b[0] / 100, cl.z - b[2] / 100) > 0.5) { cl.on = true; cl.k = 0; cl.x = b[0] / 100; cl.y = b[1] / 100; cl.z = b[2] / 100; }
+      if (!cl.on || Math.hypot(cl.x - b[0] / 100, cl.z - b[2] / 100) > 0.5) { cl.on = true; cl.k = 0; cl.calm = 0; cl.ph = 0; cl.x = b[0] / 100; cl.y = b[1] / 100; cl.z = b[2] / 100; }
+      // In smoke they settle (b[5]): slow, close in, and low to the ground.
+      cl.calm += ((b[5] ? 1 : 0) - cl.calm) * Math.min(1, dt * 2.5); cl.ph += dt * (1 - 0.8 * cl.calm);
+      const q = cl.calm, tt = cl.ph;
       // They pour out, mill about, and thin away at the end.
       cl.k = Math.min(1, cl.k + dt * 2.2);
-      const left = Math.min(1, b[3] / 10), R = SWARM.r * 0.85 * cl.k, a = cl.pts.geometry.attributes.position;
+      const left = Math.min(1, b[3] / 10), R = SWARM.r * 0.85 * cl.k * (1 - 0.45 * q), a = cl.pts.geometry.attributes.position, jit = 1 - 0.7 * q;
       cl.seed.forEach(([ang, rad, ph, sp, h], j) => {
-        const aa = ang + t * sp * (j % 2 ? 1 : -1) * 0.6, rr = R * rad * (0.75 + 0.25 * Math.sin(t * 1.7 + ph));
-        a.setXYZ(j, cl.x + Math.cos(aa) * rr + Math.sin(t * 9 + ph) * 0.12, cl.y + h * 0.7 * cl.k + Math.sin(t * 6 + ph * 2) * 0.22, cl.z + Math.sin(aa) * rr + Math.cos(t * 8 + ph) * 0.12);
+        const aa = ang + tt * sp * (j % 2 ? 1 : -1) * 0.6, rr = R * rad * (0.75 + 0.25 * Math.sin(tt * 1.7 + ph));
+        a.setXYZ(j, cl.x + Math.cos(aa) * rr + Math.sin(tt * 9 + ph) * 0.12 * jit, cl.y + (h * 0.7 * cl.k + Math.sin(tt * 6 + ph * 2) * 0.22) * jit - 0.55 * q, cl.z + Math.sin(aa) * rr + Math.cos(tt * 8 + ph) * 0.12 * jit);
       });
       a.needsUpdate = true;
       cl.pts.geometry.setDrawRange(0, Math.max(4, Math.round(BEES * left)));

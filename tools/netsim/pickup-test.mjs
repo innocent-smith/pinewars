@@ -11,6 +11,7 @@ const mk = (list, mode = 'siege') => {
   const g = new Game(new Proxy({}, { get: (t, k) => (k === 'settings' ? { mode } : noop) }));
   list.forEach(([team, sp], i) => g.addPlayer({ id: i + 1, name: 'p' + i, team, species: sp }));
   g.phase = 'live'; g.phaseT = 1e4;
+  g.gold.clear(); // (no golden pumpkins by chance: the checks that want one put it there)
   for (const P of g.players.values()) P.hp = 1e4;
   const seq = {}, w = { g, ev: [], p: (i) => g.players.get(i), where: {} };
   // inp: { id: [buttons, yaw, pitch] }; everyone is put back where `where` says first, so nobody drifts.
@@ -137,6 +138,166 @@ for (const kind of ['cone', 'pumpkin', 'fish', 'hive']) {
   ok(`they sting a foe who stays in them, guard or no guard: ${want} times for ${SWARM.dmg}`, Math.abs(stings.filter((e) => e[2] === 2).length - want) <= 1 && stings.every((e) => e[3] === SWARM.dmg && e[4] === 0 && e[1] === 1), stings.length);
   ok('and nobody on the thrower\'s side, or out of the cloud', stings.every((e) => e[2] === 2), stings.map((e) => e[2]));
   ok('then they are gone', !w.g.swarms.length && !w.g.snapshot().bz);
+}
+// ---- a hive on its stump: a shot knocks it off, and smoke settles the bees ----
+{
+  const { HIVE } = await import(root + '/shared/pickups.js');
+  const hiveOf = (w) => { const L = w.g.map.pickups, i = L.findIndex((p) => p.kind === 'hive'); return [i, L[i]]; };
+  // Where to stand d metres from the hive with a clear line to it, and the yaw and pitch that look at its middle.
+  const stand = (w, h, d) => {
+    for (let a = 0; a < 6.28; a += 0.35) {
+      const x = h.x + Math.sin(a) * d, z = h.z + Math.cos(a) * d, gy = w.g.world.ground(x, z), ey = gy + EYE_H, ty = h.y + HIVE.up;
+      const dx = h.x - x, dy = ty - ey, dz = h.z - z, len = Math.hypot(dx, dy, dz);
+      if (Math.abs(gy - h.y) > 0.6 || w.g.world.raycast(x, ey, z, dx / len, dy / len, dz / len, len - 0.5, { arrow: true })) continue;
+      return { x, z, yaw: Math.atan2(-dx, -dz), pitch: Math.asin(dy / len), a };
+    }
+    return null;
+  };
+  { // An arrow.
+    const w = mk([[0, 'fox'], [1, 'wolf'], [0, 'wolf']]), [i, h] = hiveOf(w), at = stand(w, h, 9);
+    w.where = { 1: [at.x, at.z], 2: [h.x + Math.sin(at.a + 2) * 1.6, h.z + Math.cos(at.a + 2) * 1.6], 3: [h.x + Math.sin(at.a - 2) * 1.6, h.z + Math.cos(at.a - 2) * 1.6] };
+    w.step({}, 2);
+    // (An arrow drops on the way: aim a little over it, by trying.)
+    let off = null;
+    for (let lift = 0; lift < 0.12 && !off; lift += 0.01) {
+      const t = mk([[0, 'fox']]); t.where = { 1: [at.x, at.z] }; t.step({}, 2);
+      t.step({ 1: [BTN.attack, at.yaw, at.pitch + lift] }, 40); t.step({ 1: [0, at.yaw, at.pitch + lift] }, 40);
+      if (t.ev.some((e) => e[0] === 'splat' && e[6] === 1)) off = lift;
+    }
+    ok('an arrow can reach a hive on its stump', off !== null, off);
+    w.step({ 1: [BTN.attack, at.yaw, at.pitch + off] }, 40); w.step({ 1: [0, at.yaw, at.pitch + off] }, 40);
+    const sp = w.ev.filter((e) => e[0] === 'splat');
+    ok('an arrow knocks it off its stump', sp.length === 1 && sp[0][1] === ITEMS.hive.id && sp[0][6] === 1 && sp[0][7] === 1, sp);
+    ok('it is gone from the stump until another is there', !((w.g.snapshot().pk >> i) & 1) && Math.abs(w.g.pk[i] - ITEMS.hive.back) < 3, w.g.pk[i]);
+    ok('the bees are out there, for the archer\'s side', w.g.swarms.length === 1 && w.g.swarms[0].team === 0 && Math.hypot(w.g.swarms[0].x - h.x, w.g.swarms[0].z - h.z) < 0.01, w.g.swarms);
+    w.step({}, Math.round(3 / SIM_DT));
+    const st = w.ev.filter((e) => e[0] === 'hit' && e[8] === 2);
+    ok('they sting the foe beside it and not the friend', st.length >= 4 && st.every((e) => e[2] === 2 && e[1] === 1), st.map((e) => e[2]));
+    ok('and the stings are counted for whoever shot it down', w.p(1).stats.sting === st.length, w.p(1).stats.sting);
+    // A second arrow finds nothing there.
+    const before = w.ev.length; w.step({ 1: [BTN.attack, at.yaw, at.pitch + off] }, 40); w.step({ 1: [0, at.yaw, at.pitch + off] }, 40);
+    ok('a second arrow finds no hive', w.ev.slice(before).filter((e) => e[0] === 'splat').length === 0);
+  }
+  { // A thrown pine cone.
+    const w = mk([[0, 'wolf']]), [, h] = hiveOf(w), at = stand(w, h, 5);
+    w.where = { 1: [at.x, at.z] }; w.step({}, 2); w.p(1).st.carry = ITEMS.cone.id;
+    const rise = h.y + HIVE.up - 0.8 - w.g.world.ground(at.x, at.z);
+    w.step({ 1: [BTN.attack, at.yaw, aim(ITEMS.cone, 5, rise)] }, 1); w.step({ 1: [0, at.yaw, 0] }, 50);
+    ok('a thrown pine cone knocks it off too', w.ev.some((e) => e[0] === 'splat' && e[1] === ITEMS.hive.id && e[6] === 1) && w.g.swarms.length === 1, w.ev.filter((e) => e[0] === 'splat'));
+  }
+  { // A keg's blast.
+    const w = mk([[1, 'mole']]), [i, h] = hiveOf(w);
+    w.g.explode({ x: h.x + 2, y: h.y + 0.5, z: h.z, team: 1, owner: 1 });
+    ok('a blast beside it knocks it off, for the side whose keg it was', w.g.pk[i] > 0 && w.g.swarms.length === 1 && w.g.swarms[0].team === 1, w.g.swarms);
+  }
+  { // Smoke.
+    const w = mk([[0, 'wolf'], [1, 'wolf']]);
+    w.where = { 1: [X + 20, Z], 2: [X, Z] }; w.step({}, 2);
+    const gy = w.g.world.ground(X, Z);
+    w.g.swarms.push({ x: X + 0.5, y: gy + 0.9, z: Z, t: 30, next: 0.5, team: 0, owner: 1 });
+    w.step({}, Math.round(2 / SIM_DT));
+    const a = w.ev.filter((e) => e[0] === 'hit' && e[8] === 2).length;
+    w.g.smokes.push({ x: X + 2, y: gy + 1, z: Z, r: 5.5, t: 4 });
+    w.step({}, 2); const n0 = w.ev.filter((e) => e[0] === 'hit' && e[8] === 2).length;
+    w.step({}, Math.round(3 / SIM_DT));
+    const b = w.ev.filter((e) => e[0] === 'hit' && e[8] === 2).length - n0, calm = w.g.snapshot().bz[0][5];
+    w.step({}, Math.round(3 / SIM_DT));
+    const c = w.ev.filter((e) => e[0] === 'hit' && e[8] === 2).length - n0 - b;
+    ok('bees sting until the smoke comes', a >= 3, a);
+    ok('in smoke they sting nobody, and are seen to have settled', b === 0 && calm === 1, [b, calm]);
+    ok('when it clears they are at it again', c >= 2 && w.g.snapshot().bz[0][5] === 0, c);
+  }
+}
+// ---- pumpkins where they lie: a golden one now and then, and a shot or a blast bursts any of them ----
+{
+  const { GOURD, GOLD } = await import(root + '/shared/pickups.js');
+  const gourds = (w) => w.g.map.pickups.map((p, i) => (p.kind === 'pumpkin' ? i : -1)).filter((i) => i >= 0);
+  { // How often, and what everyone is told.
+    const w = mk([[0, 'wolf']]), G = gourds(w), real = Math.random;
+    Math.random = () => 0; w.g.growGold(); const all = w.g.gold.size;
+    Math.random = () => 0.999; w.g.growGold(); const none = w.g.gold.size;
+    let sd = 4242; Math.random = () => { sd = (sd * 1664525 + 1013904223) >>> 0; return sd / 4294967296; };
+    let got = 0; const N = 4000; for (let k = 0; k < N; k++) { w.g.growGold(G[0]); if (w.g.gold.has(G[0])) got++; }
+    Math.random = real;
+    ok('every pumpkin can come up golden, and only pumpkins', all === G.length && all >= 4, [all, G.length]);
+    ok('or none of them', none === 0);
+    ok(`about one in ${Math.round(1 / GOLD.odds)} does`, Math.abs(got / N - GOLD.odds) < 0.02, got / N);
+    w.g.gold.clear(); w.g.gold.add(G[1]);
+    ok('the page is told which', w.g.snapshot().pg === 1 << G[1] && mk([[0, 'wolf']]).g.snapshot().pg === undefined, w.g.snapshot().pg);
+    // One taken and grown back is rolled afresh.
+    Math.random = () => 0; w.g.pk[G[2]] = 0.05; w.step({}, 4); Math.random = real;
+    ok('one that grows back may be golden', w.g.gold.has(G[2]) && w.g.pk[G[2]] === 0);
+    // A new round: all afresh.
+    Math.random = () => 0.999; w.g.startRound(1); Math.random = real;
+    ok('a new round grows them all afresh', w.g.gold.size === 0);
+  }
+  { // Found: taken up, carried, thrown, and worn.
+    const w = mk([[0, 'wolf'], [1, 'wolf']]), L = w.g.map.pickups, i = gourds(w)[0], s = L[i];
+    w.g.gold.add(i);
+    w.where = { 1: [s.x + 0.8, s.z] , 2: [X, Z] }; w.step({}, 2);
+    w.step({ 1: [BTN.build] }, 2);
+    const snap = w.g.snapshot();
+    ok('a golden pumpkin taken up is a golden pumpkin in paw', w.p(1).st.carry === ITEMS.gold.id && ((snap.p.find((r) => r[0] === 1)[7] >> 15) & 7) === ITEMS.gold.id, w.p(1).st.carry);
+    ok('everyone is told it was found, and it is counted', w.ev.some((e) => e[0] === 'grab' && e[1] === 1 && e[2] === i && e[3] === 1) && w.p(1).stats.gold === 1, w.ev.filter((e) => e[0] === 'grab'));
+    ok('the spot is no longer golden', !w.g.gold.has(i) && snap.pg === undefined);
+    // Thrown at a foe 6 m off, facing away.
+    w.where = { 1: [X, Z + 6], 2: [X, Z] }; w.step({ 2: [0, Math.PI, 0] }, 2);
+    const hp = w.p(2).hp;
+    w.step({ 1: [BTN.attack, 0, aim(ITEMS.gold, 6)], 2: [0, Math.PI, 0] }, 1); w.step({ 1: [0, 0, 0], 2: [0, Math.PI, 0] }, 40);
+    const sp = w.ev.filter((e) => e[0] === 'splat');
+    ok('thrown, it flies and hits like any pumpkin', sp.length === 1 && sp[0][1] === ITEMS.gold.id && sp[0][5] === 2 && sp[0][6] === 1 && hp - w.p(2).hp === ITEMS.pumpkin.dmg, [sp, hp - w.p(2).hp]);
+    ok('and counts as a throw on target', w.p(1).stats.toss === 1);
+  }
+  // Where to stand d metres from this pumpkin with a clear line to it, and the yaw and pitch that look at its middle.
+  const stand = (w, h, d) => {
+    for (let a = 0; a < 6.28; a += 0.35) {
+      const x = h.x + Math.sin(a) * d, z = h.z + Math.cos(a) * d, gy = w.g.world.ground(x, z), ey = gy + EYE_H, ty = h.y + GOURD.up;
+      const dx = h.x - x, dy = ty - ey, dz = h.z - z, len = Math.hypot(dx, dy, dz);
+      if (Math.abs(gy - h.y) > 0.5 || w.g.world.raycast(x, ey, z, dx / len, dy / len, dz / len, len - 0.4, { arrow: true })) continue;
+      return { x, z, yaw: Math.atan2(-dx, -dz), pitch: Math.asin(dy / len), a };
+    }
+    return null;
+  };
+  { // An arrow bursts one where it lies; a golden one is found by whoever shot it.
+    let done = false;
+    for (const i of gourds(mk([[0, 'fox']]))) {
+      const probe = mk([[0, 'fox']]), h = probe.g.map.pickups[i], at = stand(probe, h, 7);
+      if (!at) continue;
+      let off = null;
+      for (let lift = 0; lift < 0.1 && off === null; lift += 0.008) {
+        const t = mk([[0, 'fox']]); t.where = { 1: [at.x, at.z] }; t.step({}, 2);
+        t.step({ 1: [BTN.attack, at.yaw, at.pitch + lift] }, 40); t.step({ 1: [0, at.yaw, at.pitch + lift] }, 40);
+        if (t.ev.some((e) => e[0] === 'splat' && e[1] === ITEMS.pumpkin.id)) off = lift;
+      }
+      if (off === null) continue;
+      const w = mk([[0, 'fox']]); w.where = { 1: [at.x, at.z] }; w.step({}, 2);
+      w.step({ 1: [BTN.attack, at.yaw, at.pitch + off] }, 40); w.step({ 1: [0, at.yaw, at.pitch + off] }, 40);
+      const sp = w.ev.filter((e) => e[0] === 'splat');
+      ok('an arrow bursts a pumpkin where it lies', sp.length === 1 && sp[0][1] === ITEMS.pumpkin.id && sp[0][5] === 0 && sp[0][6] === 0 && sp[0][7] === 1, sp);
+      ok('it is gone until another grows', !((w.g.snapshot().pk >> i) & 1) && Math.abs(w.g.pk[i] - ITEMS.pumpkin.back) < 3, w.g.pk[i]);
+      ok('nobody is hurt, and no bees', w.g.swarms.length === 0 && !w.ev.some((e) => e[0] === 'hit'));
+      const g2 = mk([[0, 'fox']]); g2.g.gold.add(i); g2.where = { 1: [at.x, at.z] }; g2.step({}, 2);
+      g2.step({ 1: [BTN.attack, at.yaw, at.pitch + off] }, 40); g2.step({ 1: [0, at.yaw, at.pitch + off] }, 40);
+      const s2 = g2.ev.filter((e) => e[0] === 'splat');
+      ok('a golden one shot where it lies bursts as gold, found by the archer', s2.length === 1 && s2[0][1] === ITEMS.gold.id && s2[0][7] === 1 && g2.p(1).stats.gold === 1 && !g2.g.gold.has(i), s2);
+      done = true; break;
+    }
+    ok('some pumpkin on the map can be shot from 7 m', done);
+  }
+  { // A keg's blast.
+    const w = mk([[1, 'mole']]), i = gourds(w)[0], h = w.g.map.pickups[i];
+    w.g.explode({ x: h.x + 2, y: h.y + 0.5, z: h.z, team: 1, owner: 1 });
+    ok('a blast beside one bursts it', w.g.pk[i] > 0 && w.g.events.some((e) => e[0] === 'splat' && e[1] === ITEMS.pumpkin.id && e[7] === 1), w.g.events.filter((e) => e[0] === 'splat'));
+  }
+  { // A golden one is for a player to find: a bot's blast leaves it where it lies, a player's does not.
+    const w = mk([[1, 'mole'], [1, 'mole']]), i = gourds(w)[0], h = w.g.map.pickups[i];
+    w.p(2).bot = { onHurt() {}, onDown() {}, onUp() {} }; w.g.gold.add(i);
+    w.g.explode({ x: h.x + 2, y: h.y + 0.5, z: h.z, team: 1, owner: 2 });
+    ok('a bot\'s blast leaves a golden pumpkin be', w.g.pk[i] === 0 && w.g.gold.has(i) && !w.p(2).stats.gold);
+    ok('and a bot\'s shot passes it by', w.g.hiveOn(h.x + 3, h.y + GOURD.up, h.z, -1, 0, 0, 6, 0, 2) !== i && w.g.hiveOn(h.x + 3, h.y + GOURD.up, h.z, -1, 0, 0, 6, 0, 1) === i);
+    w.g.explode({ x: h.x + 2, y: h.y + 0.5, z: h.z, team: 1, owner: 1 });
+    ok('a player\'s blast bursts it, and they have found it', w.g.pk[i] > 0 && !w.g.gold.has(i) && w.p(1).stats.gold === 1);
+  }
 }
 // ---- bots ----
 { // They leave the things alone: holding the mend button beside one takes nothing.

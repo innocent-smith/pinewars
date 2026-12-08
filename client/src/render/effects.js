@@ -140,6 +140,7 @@ export class Effects {
       clang: wordTexture('Clang!', '#c9d3d8'), awoo: wordTexture('Awoooo!', '#cbd7ef'), thud: wordTexture('Thud', '#d8c29a'), oof: wordTexture('Oof!', '#f0b6a0'),
       splosh: wordTexture('Splosh!', '#bfe0ea'),
       riposte: wordTexture('Riposte!', '#f6d36b'), perfect: wordTexture('Perfect!', '#fff3b8'),
+      thanks: wordTexture('Thanks!', '#ffd9a0'), five: wordTexture('High five!', '#f6d36b'), slap: wordTexture('Slap!', '#bfe0ea'), gold: wordTexture('Gold!', '#ffd84a'),
     };
     // Comic stars for hits, sparks for parries.
     this.starTex = [['#f6d36b', '#2a1d15'], ['#ffffff', '#5f6b72']].map(([fill, ink]) => canvasTex(64, 64, (x) => {
@@ -386,9 +387,10 @@ export class Effects {
     f.s.position.set(x, y, z); f.s.visible = true;
   }
 
-  word(kind, x, y, z, scale = 1) {
+  // over: this one takes the place of any word showing there (a fish in the face says Slap!, not the Thwack! of the hit).
+  word(kind, x, y, z, scale = 1, over = false) {
     // Keep the comic words readable: small ones only close by, and never two on the same spot at once.
-    const range = { thwack: 15, clang: 18, perfect: 24, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30, splosh: 45 }[kind] ?? 40;
+    const range = { thwack: 15, clang: 18, perfect: 24, thud: 18, awoo: 32, krak: 48, boom: 90, oof: 30, splosh: 45, thanks: 16, five: 24, slap: 30, gold: 60 }[kind] ?? 40;
     const cp = this.camPos;
     const dist = cp ? Math.hypot(x - cp.x, y - cp.y, z - cp.z) : 0;
     if (dist > range) return;
@@ -402,6 +404,10 @@ export class Effects {
     // which keeps them up longer, can't let a pile build.)
     const now = (this.clock || 0) * 1000;
     this.recent = (this.recent || []).filter((r) => now - r.t < 900);
+    if (over) {
+      for (const w of this.wordPool) if (w.on && Math.hypot(w.x - x, w.y - y, w.z - z) < 3) { w.on = false; w.s.visible = false; }
+      this.recent = this.recent.filter((r) => Math.hypot(r.x - x, r.y - y, r.z - z) >= 3);
+    }
     const near = Math.max(2.5, dist * 0.12);
     if (this.recent.some((r) => Math.hypot(r.x - x, r.y - y, r.z - z) < near)) return;
     let nx = 0, ny = 0, hw = -1, hh = -1;

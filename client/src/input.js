@@ -13,7 +13,7 @@ export class Input {
     // for sticks and thumbs (0 off, 1 light, 1.6 strong).
     this.settings = { sensMouse: 1, sensPad: 1, sensTouch: 1, invertY: false, assist: 1 };
     this.mode = matchMedia('(pointer: coarse)').matches ? 'touch' : 'kbm';
-    this.onPause = null; this.onBoard = null; this.onSwitch = null;
+    this.onPause = null; this.onBoard = null; this.onSwitch = null; this.onCheer = null;
     this.padPrev = [];
     this.padLookX = 0; this.padLookY = 0;
     // Kid Gloves: one stick moves (either stick on a controller, anywhere on a touch screen), and every button attacks.
@@ -27,6 +27,8 @@ export class Input {
       // Each press of a skill key is a press of its own, even with the other skill key held or a tap quicker than one
       // step. (Q isn't one: it blocks, for anyone on a trackpad with no easy right click.)
       if (!e.repeat && !this.kid && (e.code === 'KeyE' || e.code === 'ShiftLeft')) this.abTaps = Math.min(3, (this.abTaps || 0) + 1);
+      // C cheers (or, knocked down, calls for help).
+      if (e.code === 'KeyC' && !e.repeat && this.onCheer) this.onCheer();
       if (e.code === 'Tab') { e.preventDefault(); this.onBoard && this.onBoard(true); }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
@@ -79,6 +81,7 @@ export class Input {
           if (k === 'board') { this.onBoard && this.onBoard('toggle'); continue; }
           if (k === 'pause') { this.onPause && this.onPause(); continue; }
           if (k === 'switch') { this.onSwitch && this.onSwitch(); continue; }
+          if (k === 'cheer') { this.onCheer && this.onCheer(); btn.classList.add('down'); setTimeout(() => btn.classList.remove('down'), 160); continue; }
           this.t.held[k] = true; btn.classList.add('down');
           if (k === 'attack') this.t.attack = { id: tc.identifier, x: tc.clientX, y: tc.clientY, el: btn };
           else (this.t.btns || (this.t.btns = new Map())).set(tc.identifier, { k, el: btn, x: tc.clientX, y: tc.clientY, far: 0 });
@@ -225,6 +228,7 @@ export class Input {
 
   // A shake you can feel: controller rumble, or a phone buzz on touch screens.
   rumble(strong = 0.5, weak = 0.5, ms = 80) {
+    if (this.settings.rumble === false) return;
     const p = this.pad();
     if (p && this.mode === 'pad' && p.vibrationActuator && p.vibrationActuator.playEffect) {
       try { p.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }); } catch {}
@@ -236,10 +240,12 @@ export class Input {
   // Controller buttons that matter outside the 3D view (scoreboard, pause).
   padMeta() {
     const p = this.pad();
-    if (!p) return { board: false, pause: false, switch: false };
+    if (!p) return { board: false, pause: false, switch: false, cheer: false };
     const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed);
+    // (D-pad down cheers: with Kid Gloves on too, where every other button attacks.)
+    const cheer = b(13) && !this.prevCheer; this.prevCheer = b(13);
     const pause = b(9) && !this.prevPause; this.prevPause = b(9);
     const sw = b(12) && !this.prevSwitch && !this.kid; this.prevSwitch = b(12);
-    return { board: b(8), pause, switch: sw };
+    return { board: b(8), pause, switch: sw, cheer };
   }
 }

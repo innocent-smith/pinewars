@@ -20,6 +20,7 @@ const T = [
   { name: 'pickup', file: 'tools/netsim/pickup-test.mjs', pass: allPass },
   { name: 'truce', file: 'tools/netsim/truce-test.mjs', pass: allPass },
   { name: 'down', file: 'tools/netsim/down-test.mjs', pass: allPass },
+  { name: 'cheer', file: 'tools/netsim/cheer-test.mjs', pass: allPass },
   { name: 'charge', file: 'tools/netsim/charge-test.mjs', pass: allPass },
   { name: 'sneak', file: 'tools/netsim/sneak-test.mjs', pass: allPass },
   { name: 'switch', file: 'tools/netsim/switch-test.mjs', pass: allPass },
@@ -33,6 +34,8 @@ const T = [
   { name: 'fuzz-conquest', file: 'tools/netsim/fuzz-mode.mjs', args: ['2'], env: { MODE: 'conquest' }, pass: /finished[\s\S]*books balance\s*$/ },
   // The Updates notes on the title screen are well formed.
   { name: 'updates', file: 'tools/test/updates-check.mjs', noRoot: true, pass: allPass },
+  // Everyone gets an honor at the end, and the right one.
+  { name: 'honors', file: 'tools/test/honors-check.mjs', noRoot: true, pass: allPass },
   // Siege's stages: the outposts, then the fort, with hand-placed creatures.
   { name: 'siege-stages', file: 'tools/test/siege-stages.mjs', noRoot: true, pass: allPass },
   { name: 'siege-ram', file: 'tools/test/siege-ram.mjs', noRoot: true, pass: allPass },
