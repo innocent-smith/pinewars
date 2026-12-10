@@ -1,5 +1,5 @@
 // Screens (title, lobby, results, menus) and the in-battle HUD.
-import { SPECIES, SPECIES_IDS, RESPAWN, KICK, RIPOSTE } from '../../shared/species.js';
+import { SPECIES, SPECIES_IDS, RESPAWN, KICK, RIPOSTE, LUNGE, CRUSH } from '../../shared/species.js';
 import { TEAMS } from './art/palette.js';
 import { Picker, TEAM_NAME } from './picker.js';
 import { Minimap } from './minimap.js';
@@ -612,7 +612,22 @@ export class UI {
   called() { const d = $('#down'); d.classList.remove('called'); void d.offsetWidth; d.classList.add('called'); }
 
   guardHit() { const g = $('#guard-aim'); g.classList.add('hit'); clearTimeout(this.ghT); this.ghT = setTimeout(() => g.classList.remove('hit'), 140); }
-  guardBroke() { this.echo('Block broken! It needs a moment to come back', 2600); }
+  guardBroke(smashed) {
+    if (smashed) this.teach('pw-smash', 'Smashed through! A blow drawn right back breaks a block. Hit them while they draw it back, or step away.', 4200);
+    else this.echo('Block broken! It needs a moment to come back', 2600);
+  }
+  // My swing (or draw) knocked away by a blow that landed first.
+  cutShort(sp) {
+    const m = this.mode, what = sp.weapon?.kind === 'bow' ? 'shot' : 'swing';
+    const next = sp.block ? `${m === 'touch' ? 'Hold Block' : m === 'pad' ? 'Hold LT' : 'Hold right click'} to stop the next blow.` : sp.kick ? 'Kick them back, or get clear.' : 'Get clear of them.';
+    this.teach('pw-cut', `They hit first: your ${what} is knocked away. ${next}`, 3800);
+  }
+  // A rule said in words: the first few times it comes up on this device, whoever is playing; after that, only to a
+  // newcomer.
+  teach(key, text, ms = 3200, times = 3) {
+    let n = times; try { n = +(localStorage.getItem(key) || 0); if (n < times) localStorage.setItem(key, String(n + 1)); } catch {}
+    if (n < times) this.toast(text, ms); else this.echo(text, ms);
+  }
   // Something picked up. The prompt says what throws it; the first hive gets a word on what it does.
   picked(name) {
     if (name !== 'beehive' || this.toldHive) return;
@@ -869,8 +884,15 @@ export class UI {
       // A guard just raised glints for as long as a blow met on it would be a perfect block.
       set('#guard-aim', 'gKeen', !!bl && !p.down && p.keen > 0, (e, v) => { e.classList.toggle('keen', v); });
       const w = SPECIES[p.species].weapon;
-      const draw = w.kind === 'bow' ? p.draw / w.draw : 0;
+      // The ring at the crosshair fills as a bow is drawn, or as a blade is drawn back for a lunge: gold once that blow
+      // will smash through a guard (CRUSH).
+      const back = w.kind === 'melee' && !p.down && p.lungeC >= 0;
+      const draw = w.kind === 'bow' ? p.draw / w.draw : back ? p.lungeC / LUNGE.full : 0;
       set('#draw-ring', 'draw', Math.round(draw * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(75.4 * (1 - v / 40))); });
+      set('#draw-ring', 'crush', back && p.lungeC >= CRUSH.charge * LUNGE.full - 1e-3, (e, v) => { e.classList.toggle('crush', v); });
+      // Reeling from a blow that landed first: no swing of mine will start till it passes. The crosshair is knocked
+      // askew for as long, and the attack button dims.
+      set('#crosshair', 'reel', !p.down && p.reelT > 0, (e, v) => { e.classList.toggle('reel', v); $('.tb.attack')?.classList.toggle('reel', v); });
       // The arrow on the string (or the bundle in the crossbow) is the "ready". This fills, by the crosshair, only
       // while the next one is fetched.
       const busy = (w.kind === 'bow' || w.kind === 'crossbow') && p.nockT > 0 && !p.down;

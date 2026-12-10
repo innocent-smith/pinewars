@@ -729,9 +729,11 @@ function buildIt(speciesId, teamId) {
     rig.add(SPH(N(12), N(8)), '#130c09', part(0, 0.09, 0.4, 0.74, 0.95, 0.22), 'eyes', true);
     rig.add(SPH(8, 6), '#fffaf0', part(-0.3, 0.5, 0.56, 0.3, 0.32, 0.12), 'eyes', true);
     rig.add(SPH(6, 4), '#bfae9c', part(0.36, -0.54, 0.5, 0.13, 0.13, 0.08), 'eyes', true);
-    // The brow: a thick dark bar lying on the skin above the eye, clear of it, its inner end lower.
+    // The brow: a slim tuft of darker fur lying on the skin above the eye, clear of it, its inner end only a touch the
+    // lower. (It was a thick, near-black bar tipped three times as far, and every creature scowled standing still. It
+    // still moves: down and in for a blow, up for a cheer or a hurt.)
     const eR = eyeR / hs;
-    rig.add(drape(ex + sg * 0.008, eyeV + eR * 1.86, eR * (L.id === 'mole' ? 2.3 : L.id === 'hare' ? 2.25 : 2.9), eR * (L.id === 'mole' ? 0.84 : L.id === 'wolf' ? 1.16 : 1.1), sg * 0.32, 0.014, 0.4), L.id === 'wolf' || L.id === 'badger' ? '#2a1d17' : '#3a2416', null, n, true);
+    rig.add(drape(ex + sg * 0.008, eyeV + eR * 1.74, eR * (L.id === 'mole' ? 1.6 : L.id === 'hare' ? 1.7 : 2.05), eR * (L.id === 'mole' ? 0.4 : 0.46), sg * 0.11, 0.009, 0.6), mixHex(L.fur, '#2a1d17', L.id === 'badger' ? 0.9 : 0.64), null, n, true);
   }
   // Ears on bones of their own, the hare's on three each so they bend.
   for (const [i, sg] of [[0, -1], [1, 1]]) {
@@ -1305,15 +1307,17 @@ export const easeOut = (x) => 1 - (1 - x) * (1 - x);
 // (rather than only halfway into the strike). For a creature seen from outside: its hit is drawn at that instant and
 // it's held there a beat, so that's the pose to be caught in, weapon across the one it hit.
 // How long the blow itself and its follow-through take to draw, in seconds, and how much of the blow is drawn before the
-// moment it lands: [strike, follow, lead]. A big blow's are longer, so the cut is seen to cross from one corner to the
-// other instead of flicking past, and more of it comes before the landing, so the blade is on its foe when the hit shows.
-export const swingTimes = (quick, heavy, big) => (big ? (quick ? (heavy ? [0.1, 0.13, 0.8] : [0.08, 0.1, 0.75]) : heavy ? [0.19, 0.24, 0.8] : [0.14, 0.17, 0.8]) : quick ? [0.07, 0.08, 0.5] : heavy ? [0.15, 0.18, 0.5] : [0.11, 0.13, 0.5]);
+// moment it lands: [strike, follow, lead]. A big blow is a long wind-up and then a quick cut: the wind-up (the rest of
+// the weapon's `windup`) is what's read, and the cut is over in a few frames, its path shown by the smear. Most of it
+// comes before the landing, so the blade is on its foe when the hit shows.
+export const swingTimes = (quick, heavy, big) => (big ? (quick ? (heavy ? [0.07, 0.11, 0.8] : [0.055, 0.085, 0.75]) : heavy ? [0.12, 0.2, 0.8] : [0.09, 0.14, 0.8]) : quick ? [0.07, 0.08, 0.5] : heavy ? [0.15, 0.18, 0.5] : [0.11, 0.13, 0.5]);
 export function swingPhase(t, windup, recover, quick = false, heavy = false, landed = false, big = false) {
   let [strikeT, followT, lead] = swingTimes(quick, heavy, big);
   let windEnd = Math.max(0.03, windup - strikeT * lead);
   if (landed) { const T = Math.max(0.05, windup - followT * 0.3); strikeT = Math.min(strikeT, T * (big ? 0.42 : 0.55)); windEnd = T - strikeT; }
-  // big: up into the wind-up fast and all but there by half way, so the drawn-back pose is held to be seen before it goes.
-  if (big && t < windEnd) { const u = 1 - t / windEnd; return ['rest', 'wind', 1 - u * u * u]; }
+  // big: drawn back quickly at first and easing into the top, there for the last third of it, so the drawn-back pose is
+  // held to be seen before it goes.
+  if (big && t < windEnd) { const u = 1 - t / windEnd; return ['rest', 'wind', 1 - u * u]; }
   if (t < windEnd) return ['rest', 'wind', easeInOut(t / windEnd)];
   t -= windEnd;
   if (t < strikeT) return ['wind', 'strike', easeIn(t / strikeT)];

@@ -45,6 +45,104 @@ next can be perfect), a kick is never met perfectly, and a bot's guard, which go
 counts as one a fifth of the time. Numbers: `PERFECT` in `shared/species.js`; the rule is `keen` in `shared/sim.js` and
 `damage` in `server/game.js`. Test: `node tools/netsim/perfect-test.mjs`.
 
+## A fight, not a pile-on
+
+Three rules to make a fight last long enough to be one.
+
+**Bots take turns.** Only one bot swings a blade at any one creature at a time. A bot asks before each swing it
+starts; a yes is good for one run of blows (a combo, or a lunge). If another bot was waiting when that run ends it
+stands aside: nobody starts a swing at that creature for 0.4 s, and it can't ask again for a second. Whoever has waited
+longest goes next. Those waiting circle just outside their own reach, behind their guard half the time, and when a bot
+picks who to go for, a foe one of its side is already at counts as 5 m farther off, so a crowd spreads out. With nobody
+waiting (one against one) nothing changes. Players swing when they like, bows and crossbows shoot when they like, a
+riposte is nobody's turn, and anyone may hit a creature on the ground. Numbers: `TURNS` in `shared/species.js`; the rule is `myTurn` in
+`server/game.js`, asked from `fight` in `server/bot.js`. Test: `node tools/netsim/turns-test.mjs`.
+
+**Health comes back.** A creature on its feet that nothing has landed on for 5 s (its guard counts) gets a tenth of
+its health back each second. On the ground nothing comes back; a friend has to get you up. Numbers: `REGEN`.
+
+**Heavy blows throw you back.** The third blow of a combo, a lunge and a leap throw whoever they catch about 0.7 m
+back and off their feet for a moment (5 m/s along the ground, 2 m/s up); a guard that stops the blow stops this too.
+Numbers: `SHOVE`. Test for both: `node tools/netsim/regen-test.mjs`.
+
+Two tools measure what a fight is, for comparing one build with another (reports, not tests).
+`node tools/netsim/fights.mjs . [conquest|siege] [size] [battles] [seed]` plays bot battles and reports how long a
+fight lasts from the first blow to the ground, how many foes were in it, how many fell without landing a blow, and how
+creatures went out. `node tools/netsim/outnumbered.mjs . [duels] [seed]` puts a scripted player (real inputs: one that
+mashes, one that guards, one that does nothing) against one, two and three bots. Measured 2026-12-09 against the build
+before, bots only, 16 a side on Brackenford: the middle fight went from 1.1 s to 1.7 s, fights over in under a second
+from 47% to 27%, fights begun at full health from 47% to 70%, and a wolf doing nothing against two wolves lasted 2.3 s
+where it had lasted 1.0 s (against three, 2.4 s for 0.5 s). Siege captures at 16 a side didn't move (32% and 28% of 60
+rounds). Small battles lean a little more to the side that's winning, because its creatures heal between fights: the
+winner of a 6-a-side Conquest kept 48% of its tickets where it had kept 40% (80 battles each).
+
+## Who wins the exchange
+
+Three more rules, so that a fight is a matter of what you do when and not of who clicks faster. Together they make a
+triangle: a quick blow beats a charged one, a charged one beats a guard, a guard beats a quick blow. They ship
+together or not at all: with the first rule alone, a creature that only ever guarded won 86% of its fights.
+
+**A blade that lands first knocks the other's blow away.** A clean hit from a blade on a creature that is winding up
+a swing, drawing back for a lunge or drawing a bow stops it, and for 0.5 s the creature reels: it can't start a blow
+or a draw (a press is kept, and the blow begins as the reeling ends). It can guard, and a blow held on the guard ends
+the reeling and opens the riposte as ever. With two wolves, the second blow of a combo lands 0.54 s after the first
+(and the third 0.83 s after that) and a fresh swing from the creature just struck would take 0.88 s, so being hit
+means guard, not swing back. Past
+stopping: a lunge or leap already let go, a riposte, and a blow that would have landed in the same instant (both
+land). Only a blade does it, not an arrow, a kick or a thrown thing. Numbers: `REEL`. The server tells the page with
+`['cut', victim, by]`.
+
+**A blow drawn well back smashes through a held guard.** A lunge or leap drawn back 60% of the way or more (0.71 s of
+holding the button) breaks a guard outright, whatever was left of it, and 60% of the blow's harm lands. A perfect
+block still stops it. Less than that and the guard holds it as before. Numbers: `CRUSH`. Told as `['gb', victim, by,
+1]`, after the blow.
+
+**A swing that hits nothing costs.** A blow that lands on no creature, no guard and no wood takes 1.4 times as long to
+recover from, and no combo follows it: the next blow starts the combo again once the recovery is over. Numbers:
+`MISS`.
+
+Bots play it (`WITS`): one struck from the front gets its guard up while it reels (a little over half the time) and
+holds it about a second; one that finds a foe sat behind a guard draws right back and smashes it (half the time, and
+thinks again every second or so); one that sees a foe drawing back either darts in with a quick blow or backs out of
+reach; and it doesn't swing straight into a guard that has only just gone up. Its riposte comes a little later than
+it did (0.26 to 0.5 s), so a player whose blow was stopped has time to guard. Kid Gloves does the first two for the
+child: guard when struck and hit straight back, and smash a guard that stays up.
+
+What the player sees: the ring at the crosshair fills as a blade is drawn back and turns gold when the blow will
+smash a guard (with a small bright ring to it); a foe's blade glints a second time, and creaks, when its draw-back
+at you passes the same mark; struck first, your weapon is knocked aside with a clatter and the crosshair goes askew
+and red for as long as you reel; "Stopped!" and "Smash!" hang over the creature it happened to. The first three
+times each happens to you, a line says what it was and what to do.
+
+Test: `node tools/netsim/reel-test.mjs` (50 checks). Measured 2026-12-09 against the round before, with the same two
+tools. A scripted wolf against one bot wolf (300 duels each): mashing won 43% where it had won 51%, only ever
+guarding 21% for 68%, guarding when struck and hitting back 62% for 49%, and a plan that also darts in on a
+draw-back and smashes a held guard 61%; those fights last 4 to 6 s. Sixteen a side on Brackenford, bots only: blows
+that are half of a trade (each lands on the other within 0.35 s) fell from 35% of clean blows to 7%, the middle fight
+went from 1.7 s to 2.0 s, and creatures that fell without landing a blow rose from 47% to 55%, since a struck bot that
+doesn't guard no longer gets its swing in. Outnumbered is about as it was: a wolf doing nothing against two lasts
+2.8 s (2.3 s), and nothing a lone wolf does beats two more than one time in ten. Balance didn't move beyond the
+noise: Siege captures at 16 a side 37% of 60 rounds (28%, and 32% before that), and the winner of a Conquest kept
+71%, 50% and 33% of its tickets at 2, 6 and 16 a side (70%, 48%, 35%). One block of sixteen 16-a-side battles went
+15 to 1 to Bluebell; eighty more split 43 to 37, so that was the seeds.
+
+**A longer wind-up, a quicker cut** (later the same day, after playing the above). Every blade's wind-up grew: wolf
+0.28 to 0.38 s, badger 0.36 to 0.44 s, mole 0.30 to 0.40 s, hare 0.12 to 0.16 s (`windup` in `SPECIES`). The cut
+itself is drawn in two thirds of the time it took (0.14 to 0.09 s; the heavy third blow 0.19 to 0.12 s; the hare 0.08
+to 0.055 s: `swingTimes` in `client/src/art/creature3d.js`), so a wolf's blade now rises for 0.31 s where it rose for
+0.17 s. A full wolf combo does 49 harm a second where it did 58 (badger 60 for 67, mole 35 for 40, hare 56 for 64).
+Three numbers had to move with it, and will again if wind-ups change: the riposte's share of the wind-up
+(`RIPOSTE.wind` 0.55 to 0.41), so hitting back off a block is as quick as it was; the reel (`REEL.time` 0.4 to
+0.5 s), or a wolf struck by the second blow of a combo could swing back and land before the third; and the full
+draw-back (`LUNGE.full` 0.6 to 0.75 s, with the bots' struck guard held 0.9 to 1.4 s), or a quick blow no longer
+lands in time to stop a charge it sees coming. Without the last two, mashing against a bot won 50% and the reading
+plan 43%. With them, the same 300 duels: mashing 40%, only guarding 17%, guarding when struck and hitting back 50%,
+the reading plan 61%; fights last 5 to 6 s. Sixteen a side: the middle fight 1.9 s, 38 knockdowns a minute
+(41), trades 9% of clean blows, 54% fall without landing a blow, and more swings hit nothing (43% for 38%). Siege
+captures 33% of 60 rounds; the Conquest winner kept 67%, 47% and 33% of its tickets at 2, 6 and 16 a side. The
+scripted fighter in `tools/netsim/outnumbered.mjs` now holds its guard for as long as a fresh blow of its foe's
+would take, where it held it a flat 0.8 s.
+
 ## Things to pick up and throw
 
 Both fields have things lying about that a player can take and throw: **pine cones** under the pines (12 harm, thrown
@@ -132,6 +230,8 @@ device) that makes the game playable by a small child with one stick, like the e
 - **Foes are fought for you.** One in front (or right beside you) is turned to and attacked: blows, arrows (and a kick
   for one too close), crossbow sprays, and the creature's skill when it fits. Attackers break through walls in the way.
 - **Standing still** next to a fallen friend gets them up; defending, by a broken wall, mends it.
+- **It guards when it's hit.** Struck by a blade, it puts its guard up for the blow that follows and hits straight back
+  off it; and when the one in front sits behind a guard, it draws back far enough to smash through.
 - Any button attacks too. Buttons mashed while knocked out change nothing; the knocked-out kid comes back as the same
   creature by themselves.
 
@@ -187,6 +287,17 @@ One-time setup, on a box that can reach pve: `deploy/install-auto-deploy.sh` (an
   `client/src/render/meadow.js` is what lives in it and what a battle does to it: dandelion clocks, bushes that shake,
   birds feeding on the ground, falling leaves, clippings off a blade's swing; `Renderer.ripple` flattens a ring of
   grass round a blast
+- The sky: `client/src/art/sky.js`. A dome whose shader does the wash of color, high streaks, stars and a gray day's
+  cloud deck; a ring of mountains and the clouds, both painted as shape (which way each point faces) and colored by
+  the shader from where the sun is; the sun, the moon, the birds. `look(k, weather, light, fog)` sets all of it for an
+  hour and a weather, from `Renderer.applyTimeOfDay`
+- The woods beyond the fighting ground: in `Renderer.buildWorld`, about 1,250 trees (520 on Fast) past `map.bounds`.
+  They are scenery only: the map the server knows has none of them, so they block nothing
+- The copses inside the fighting ground: `COPSES` at the top of `shared/map.js` and of `shared/brackenford.js`
+  (`[x, z, how far across, how many, kind]`), grown by `copse` and `margin` in `shared/map.js`. These are real trees:
+  the server knows them, they block bodies and arrows, and pine cones lie under the pines among them. They are
+  planted after every other tree and boulder, so the older ones keep their place in `map.trees` (a tree's kind, and
+  which pines have cones, go by that place)
 - What the world costs to draw, to compare two builds: `tools/scratch/world-bench.js` (it runs in the page; how is in
   its first lines)
 - Brackenford pictures from a local server: `node tools/scratch/cq-view.mjs <tag> [quality] [spots] [time of day]`

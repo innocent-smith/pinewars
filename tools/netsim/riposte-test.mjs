@@ -64,11 +64,11 @@ for (const held of [true, false]) {
   const b = mk('wolf', 'wolf'); raise(b); b.D.st.guard = 10; let foiled = null; for (let i = 0; i < 20; i++) { tick(b, i === 2 ? BTN.attack : 0, BTN.block); if (b.ev.some((x) => x[0] === 'gb') && foiled == null) foiled = b.A.st.foil; } ok('guard broken: no window, attacker not foiled', b.D.st.ripT === 0 && foiled === false, [b.D.st.ripT, foiled]);
 }
 { // Guarded by one, caught another: the blow did its work, so no foil.
-  const w = mk('badger', 'wolf', 'hare'); w.C.hp = 1e4; raise(w); for (let i = 0; i < 16; i++) tick(w, i === 2 ? BTN.attack : 0, BTN.block, 1.8, 0);
+  const w = mk('badger', 'wolf', 'hare'); w.C.hp = 1e4; raise(w); for (let i = 0; i < 24; i++) tick(w, i === 2 ? BTN.attack : 0, BTN.block, 1.8, 0);
   const g = hits(w.ev, 1, 2), c = hits(w.ev, 1, 3); ok('cleave: one guarded, one hit', g.length === 1 && g[0][4] === 1 && c.length === 1 && !c[0][4], [g, c]); ok('cleave: not foiled', !w.A.st.foil);
 }
 { // Knocked down or dropping everything clears the window.
-  const w = mk('wolf', 'wolf'); raise(w); for (let i = 0; i < 12; i++) tick(w, i === 2 ? BTN.attack : 0, BTN.block); ok('window open', w.D.st.ripT > 0); w.g.fell(w.D, w.A, 'wolf'); ok('down: window gone', w.D.st.ripT === 0 && !w.D.st.foil);
+  const w = mk('wolf', 'wolf'); raise(w); for (let i = 0; i < 18; i++) tick(w, i === 2 ? BTN.attack : 0, BTN.block); ok('window open', w.D.st.ripT > 0); w.g.fell(w.D, w.A, 'wolf'); ok('down: window gone', w.D.st.ripT === 0 && !w.D.st.foil);
 }
 // How long after the block the defender may press and still land it, the attacker guarding the moment it can.
 console.log('Sure riposte: latest press after the block (ms), attacker raising its guard as soon as its swing ends');

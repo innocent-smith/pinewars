@@ -16,6 +16,7 @@ export function newPlayerState(species, x, y, z, yaw) {
     onGround: false, jumps: 0, prevBtn: 0, deck: false, // deck: last stood on something built (a bridge), not the ground
     swing: -1, swingN: 0, draw: 0, nockT: 0, blocking: false, // nockT: seconds until the next arrow is on the string
     combo: 0, comboT: 0, queued: false, foil: false, ripT: 0, holdT: -1, // foil: this swing was guarded, no chaining on; ripT: seconds left to riposte
+    miss: false, reelT: 0, // miss: this swing landed on nothing (MISS); reelT: seconds left reeling from a blow, no attack begun (REEL)
     ownHold: false, lungeC: -1, lungeK: 0, lungeT: 0, lungeV: 0,
     cd: 0, uses: sp.ability.uses || 1, dashT: 0, // cd: seconds till the skill (or its next use) is back; uses: how many are ready
     chargeT: 0, stunT: 0, buffT: 0,
@@ -31,7 +32,7 @@ export function newPlayerState(species, x, y, z, yaw) {
 
 // Fields the server sends back for its own player so the client can rewind and replay.
 export const PREDICTED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'onGround', 'deck', 'jumps', 'prevBtn', 'swing', 'swingN', 'draw', 'nockT', 'blocking', 'cd', 'uses', 'dashT', 'chargeT', 'stunT', 'buffT', 'species',
-  'combo', 'comboT', 'queued', 'foil', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'keen', 'keenCd', 'carry', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
+  'combo', 'comboT', 'queued', 'foil', 'miss', 'reelT', 'ripT', 'holdT', 'ownHold', 'lungeC', 'lungeK', 'lungeT', 'lungeV', 'guard', 'guardT', 'guardOut', 'keen', 'keenCd', 'carry', 'kickT', 'kickCd', 'kickN', 'down', 'downA', 'quitT'];
 
 // The fallen friend someone standing here could help up: the nearest within reach that they're facing, with
 // nothing solid between. fallen: [{ id, x, y, z }]. 0 if there's nobody.
@@ -59,7 +60,7 @@ function cool(p, sp, dt) {
 
 // Everything a creature was in the middle of, dropped.
 export function dropAll(p) {
-  p.swing = -1; p.queued = false; p.foil = false; p.ripT = 0; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
+  p.swing = -1; p.queued = false; p.foil = false; p.miss = false; p.reelT = 0; p.ripT = 0; p.combo = 0; p.comboT = 0; p.holdT = -1; p.ownHold = false;
   p.lungeC = -1; p.lungeT = 0; p.draw = 0; p.nockT = 0; p.kickT = -1; p.dashT = 0; p.chargeT = 0; p.stunT = 0; p.blocking = false; p.keen = 0; p.build = -1; p.help = 0; p.carry = 0;
 }
 
@@ -85,8 +86,11 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
   let pressed = b & ~p.prevBtn;
   p.prevBtn = b;
   cool(p, sp, dt);
-  for (const k of ['dashT', 'chargeT', 'stunT', 'buffT', 'comboT', 'lungeT', 'ripT']) if (p[k] > 0) p[k] = tickDown(p[k], dt);
+  const reelWas = p.reelT > 0;
+  for (const k of ['dashT', 'chargeT', 'stunT', 'buffT', 'comboT', 'lungeT', 'ripT', 'reelT']) if (p[k] > 0) p[k] = tickDown(p[k], dt);
   const stunned = p.stunT > 0;
+  // Reeling from a blow (REEL): free to move and guard, but no attack begins until it's over.
+  const reeling = p.reelT > 0;
   // Something picked up is in paw (shared/pickups.js): the attack button throws it, and does nothing else until it has.
   if (p.carry) {
     if ((pressed & BTN.attack) && !stunned && p.chargeT <= 0 && p.swing < 0 && p.lungeC < 0) { ev.threw = p.carry; p.carry = 0; }
@@ -132,10 +136,13 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
     if (!held) { p.holdT = -1; p.ownHold = false; }
     const free = !p.blocking && !stunned && p.chargeT <= 0;
     // ownHold: the press that began this swing is still down (a press during a swing only queues the next).
-    const start = (step) => { p.combo = step; p.swing = 0; p.swingN = (p.swingN + 1) % 256; p.queued = false; p.foil = false; p.comboT = 0; p.ownHold = held; };
+    const start = (step) => { p.combo = step; p.swing = 0; p.swingN = (p.swingN + 1) % 256; p.queued = false; p.foil = false; p.miss = false; p.comboT = 0; p.ownHold = held; };
+    // A press while reeling is kept (and a button still held when it ends counts as one): the blow begins then.
+    if (reeling) { if ((pressed & BTN.attack) && p.ripT <= 0) p.queued = true; }
+    else if (reelWas && p.swing < 0 && p.lungeC < 0 && (p.queued || held)) { pressed |= BTN.attack; p.holdT = held ? 0 : -1; p.queued = false; }
     // Drawn back for a lunge: let go to throw yourself forward into a thrust.
     if (p.lungeC >= 0) {
-      if (!free) p.lungeC = -1;
+      if (!free || reeling) p.lungeC = -1;
       else if (held) { if (!idle) p.lungeC = Math.min(LUNGE.full, p.lungeC + dt); }
       else {
         p.lungeK = p.lungeC / LUNGE.full; p.lungeC = -1;
@@ -148,7 +155,7 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
       }
     }
     if (p.swing >= 0) {
-      const d = swingDef(w, p.combo);
+      const d = swingDef(w, p.combo, p.miss);
       const W = d.windup - EPS; // the moment the blow lands
       if (p.combo < 3 && p.swing < W && p.ownHold && p.holdT >= LUNGE.hold - EPS) {
         // Held rather than tapped: no strike; draw back for a lunge instead.
@@ -164,21 +171,22 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
           if (p.combo === 2) { p.lungeT = 0.14; p.lungeV = 5; }
         }
         p.swing = next;
-        // A press during a swing carries on into the next strike of the combo, unless a guard stopped this one.
+        // A press during a swing carries on into the next strike of the combo, unless a guard stopped this one or
+        // it landed on nothing.
         if (pressed & BTN.attack) p.queued = true;
-        const nx = p.foil ? -1 : nextStep(p.combo);
-        if (p.queued && nx >= 0 && p.swing >= d.chain - EPS && free) start(nx);
+        const nx = p.foil || p.miss ? -1 : nextStep(p.combo);
+        if (p.queued && nx >= 0 && p.swing >= d.chain - EPS && free && !reeling) start(nx);
         else if (p.swing >= d.windup + d.recover - EPS) {
           p.swing = -1;
-          if (p.queued && free) start(0);           // pressed during the heavy blow, the lunge or a guarded one: a fresh combo
-          else p.comboT = nx >= 0 ? 0.3 : 0;        // a moment longer to keep the combo going
+          if (p.queued && free && !reeling) start(0); // pressed during the heavy blow, the lunge, a guarded one or a miss: a fresh combo
+          else { p.comboT = nx >= 0 && !reeling ? 0.3 : 0; if (!reeling) p.queued = false; } // a moment longer to keep the combo going
         }
       }
     }
     if (p.swing < 0 && p.lungeC < 0 && (pressed & BTN.attack)) {
       // Just guarded a blow: hit straight back, guard up or not.
-      if (p.ripT > 0 && !stunned && p.chargeT <= 0) { p.blocking = false; p.ripT = 0; start(4); }
-      else if (free) start(p.comboT > 0 && nextStep(p.combo) >= 0 ? nextStep(p.combo) : 0);
+      if (p.ripT > 0 && !stunned && p.chargeT <= 0) { p.blocking = false; p.ripT = 0; p.reelT = 0; start(4); }
+      else if (free && !reeling) start(p.comboT > 0 && nextStep(p.combo) >= 0 ? nextStep(p.combo) : 0);
     }
   } else if (w.kind === 'bow') {
     // A kick lowers the bow without loosing; held on, the draw starts over once it's done.
@@ -190,9 +198,9 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
       p.draw = 0;
       p.nockT = tickDown(p.nockT, dt);
       if (p.nockT === 0) ev.nocked = true;
-    } else if (held && !stunned && !kicking) { if (!idle) p.draw = Math.min(w.draw, p.draw + dt); }
+    } else if (held && !stunned && !kicking && !reeling) { if (!idle) p.draw = Math.min(w.draw, p.draw + dt); }
     else if (p.draw > 0) {
-      if (!stunned) { ev.fire = Math.min(1, p.draw / w.draw); p.nockT = w.nock; p.swingN = (p.swingN + 1) % 256; }
+      if (!stunned && !reeling) { ev.fire = Math.min(1, p.draw / w.draw); p.nockT = w.nock; p.swingN = (p.swingN + 1) % 256; }
       p.draw = 0;
     }
   } else if (w.kind === 'crossbow') {
@@ -201,7 +209,7 @@ export function stepPlayer(p, cmd, world, dt = SIM_DT) {
     if (p.nockT > 0) {
       p.nockT = tickDown(p.nockT, dt);
       if (p.nockT === 0) ev.nocked = true;
-    } else if (held && !idle && !stunned && !p.blocking) { p.swingN = (p.swingN + 1) % 256; ev.shot = true; p.nockT = w.nock; }
+    } else if (held && !idle && !stunned && !p.blocking && !reeling) { p.swingN = (p.swingN + 1) % 256; ev.shot = true; p.nockT = w.nock; }
   }
 
   // ---- ability ----

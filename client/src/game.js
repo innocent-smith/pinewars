@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { World, rayCyl } from '../../shared/physics.js';
 import { MAP } from './map-instance.js';
 import { stepPlayer, newPlayerState, helpTarget, SIM_DT, PREDICTED, BTN } from '../../shared/sim.js';
-import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, CHEER, swingDef, sprayOf } from '../../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, DOWN, BAR, CHEER, LUNGE, CRUSH, swingDef, sprayOf } from '../../shared/species.js';
 import { play, setListener, voice, hush, setMuffle, setOccluder, setRush, stopMusic } from './audio.js';
 import { ITEMS, ITEM_IDS } from '../../shared/pickups.js';
 const STREAKS = { 3: 'Three', 5: 'Five', 8: 'Eight', 12: 'Twelve' }; // knockouts in a row worth a word
@@ -18,7 +18,7 @@ import { KidGloves } from './kidgloves.js';
 const STEP_LEN = { wolf: 1.85, badger: 1.6, hare: 2.4, fox: 1.95, mole: 1.35, beaver: 1.45 };
 // How far a big blow takes the view with it, in radians: [turn, roll, tip] as the weapon is drawn back, and as the blow
 // goes through. Scaled by the Motion setting like every other movement of the view.
-const SWING_VIEW = { light: { back: [0.012, 0.018, 0.008], thru: [0.028, 0.042, 0.016] }, heavy: { back: [0.026, 0.03, 0.012], thru: [0.05, 0.068, 0.03] }, by: { hare: 0.55, badger: 1.15 } };
+const SWING_VIEW = { light: { back: [0.02, 0.032, 0.012], thru: [0.045, 0.075, 0.028], fov: 2.4 }, heavy: { back: [0.036, 0.05, 0.022], thru: [0.06, 0.1, 0.062], fov: 3.8 }, by: { hare: 0.6, badger: 1.15 } };
 const BOB = { wolf: [0.024, 0.016, 0.0045], badger: [0.032, 0.03, 0.009], hare: [0.038, 0.008, 0.003], fox: [0.017, 0.012, 0.0035], mole: [0.02, 0.018, 0.006], beaver: [0.026, 0.026, 0.008] };
 import { LOOKS } from './art/palette.js';
 
@@ -213,7 +213,7 @@ export class ClientGame {
         if (!att || att === me || kicked === 2 || !(kicked === 1 || melee(att))) return false;
         pairs.add(att + '>' + tgt); return true;
       }
-      case 'gb': return pairs.has(e[2] + '>' + e[1]);
+      case 'gb': case 'cut': return pairs.has(e[2] + '>' + e[1]);
       case 'down': case 'die': return pairs.has(e[2] + '>' + e[1]);
       case 'up': return e[1] !== me && e[2] !== me;
     }
@@ -621,7 +621,7 @@ export class ClientGame {
           this.hud.hitmarker(!!head, !!blocked, hard && !blocked ? 1 : 0); play(head ? 'headshot' : 'hitmark', null, hard ? 0.9 : 0.7, head ? null : hard ? 0.88 : 1.06);
           this.r.showHealth(tgt);
           if (!blocked) this.input.rumble(hard ? 0.45 : 0.2, hard ? 0.8 : 0.5, hard ? 130 : 55);
-          if (!blocked && SPECIES[this.pred?.species || 'wolf'].weapon.kind === 'melee') { this.r.viewmodel.hitStop(this.r.t, hard ? 0.1 : 0.045); this.kickBy(0, 0, hard ? -4.5 : -2); fx.shake(hard ? 0.5 : 0.28); }
+          if (!blocked && SPECIES[this.pred?.species || 'wolf'].weapon.kind === 'melee') { this.r.viewmodel.hitStop(this.r.t, hard ? 0.12 : 0.055); this.kickBy(0, 0, hard ? -5.2 : -2.6); fx.shake(hard ? 0.58 : 0.34); }
         }
         if (tgt === me && !blocked) {
           const from = att ? this.posOf(att) : null;
@@ -721,11 +721,32 @@ export class ClientGame {
         break;
       }
       case 'crash': if (e[1] !== me) this.crashFeel(e[2] / 100, e[3] / 100 - 0.9, e[4] / 100, false); break;
-      case 'gb': { // a guard worn right down
-        const pos = this.posOf(e[1]);
-        play('guardBreak', e[1] === me ? null : pos, e[1] === me ? 0.9 : 1);
-        if (e[1] === me) { this.hud.guardBroke(); this.kickBy(0.04, 0.03, 3); fx.shake(0.5); this.input.rumble(0.9, 0.4, 220); }
-        else if (pos) { fx.word('krak', pos[0], pos[1] + 0.7, pos[2], 0.6); fx.starBurst(pos[0], pos[1] + 0.2, pos[2], 7, true, 4); if (e[2] === me) this.hud.echo(`You broke ${this.nameOf(e[1])}'s block`); }
+      case 'gb': { // a guard worn right down, or (e[3]) smashed through by a blow drawn well back
+        const pos = this.posOf(e[1]), smashed = !!e[3];
+        play('guardBreak', e[1] === me ? null : pos, e[1] === me ? 0.9 : 1, smashed ? 0.8 : null);
+        if (e[1] === me) { this.hud.guardBroke(smashed); this.kickBy(0.04, 0.03, 3); fx.shake(smashed ? 0.62 : 0.5); this.input.rumble(0.9, 0.4, 220); }
+        else if (pos) {
+          fx.word(smashed ? 'smash' : 'krak', pos[0], pos[1] + 0.7, pos[2], smashed ? 0.8 : 0.6); fx.starBurst(pos[0], pos[1] + 0.2, pos[2], smashed ? 11 : 7, true, 4);
+          if (e[2] === me) { this.hud.echo(smashed ? `You smashed through ${this.nameOf(e[1])}'s block` : `You broke ${this.nameOf(e[1])}'s block`); if (smashed) this.hud.coach.did('smash'); }
+        }
+        break;
+      }
+      case 'cut': { // a blow that landed first knocked away a wind-up, a draw-back or a bow's draw (REEL)
+        const [, victim, by] = e, pos = this.posOf(victim);
+        if (victim === me) {
+          // Mine: the weapon is knocked right aside with a clatter, and the first few times, a word on what happened.
+          this.r.viewmodel.flinch(this.r.t, 1.7, (this.cutSide = -(this.cutSide || 1)));
+          play('knock', null, 0.8, 1.5); play('ting', null, 0.45, 0.8);
+          this.input.rumble(0.6, 0.35, 120);
+          if (performance.now() - (this.cutToldAt || 0) > 12000) { this.cutToldAt = performance.now(); this.hud.cutShort(SPECIES[this.speciesOf(me)] || {}); }
+        } else {
+          this.r.cutAvatar(victim);
+          if (pos) {
+            play('knock', pos, 0.7, 1.5); play('ting', pos, 0.4, 0.8);
+            if (by === me || Math.random() < 0.35) fx.word('stopped', pos[0], pos[1] + 0.95, pos[2], by === me ? 0.7 : 0.55);
+          }
+          if (by === me) this.hud.echo(`You stopped ${this.nameOf(victim)}'s blow`);
+        }
         break;
       }
       case 'down': { // knocked to the ground, but not out of it
@@ -1223,6 +1244,8 @@ export class ClientGame {
         if (ev.strike === 4) { this.input.rumble(0.3, 0.4, 70); if (SPECIES[sp].weapon.leap) { this.leapSlam(); this.kickBy(0.035, 0, -3); } }
       }
       if (wasLunge < 0 && this.pred.lungeC >= 0) play('creak', null, 0.5, 1.6);
+      // Drawn back far enough to smash through a guard (CRUSH): a small bright ring, and a tick in the hand.
+      { const at = CRUSH.charge * LUNGE.full - 1e-3; if (wasLunge >= 0 && wasLunge < at && this.pred.lungeC >= at) { play('ting', null, 0.5, 1.9); this.input.rumble(0.25, 0.3, 50); } }
       if (ev.lunge != null) this.kickBy(-0.015, 0, 6 + ev.lunge * 4);
       if (ev.kicked) { this.hud.coach.did('kick'); play('swing', null, 0.45, 1.25); voice(sp, 'attack', null, this.me); this.input.rumble(0.15, 0.2, 50); }
       if (ev.kick) this.kickBy(-0.02, 0, 2.5);
@@ -1289,7 +1312,7 @@ export class ClientGame {
     this.placeCamera(dt);
     this.updateHud();
     const showVm = !!this.pred && !this.pred.down && this.tp < 0.25 && !this.endCam?.from && !this.introCam;
-    if (!this.pred || this.pred.down) this.r.viewmodel.trail.clear();
+    if (!this.pred || this.pred.down) { this.r.viewmodel.trail.clear(); this.r.viewmodel.trail2.clear(); }
     if (this.pred) {
       this.r.viewmodel.dip = this.dip.x; this.r.viewmodel.stride = this.stride; this.r.viewmodel.push = this.push;
       this.r.viewmodel.cheer = this.r.cheer ? (this.myTeam() === this.r.cheer.team ? 1 : -1) : this.r.t < (this.cheerUntil || 0) ? 1 : 0;
@@ -1402,8 +1425,8 @@ export class ClientGame {
       const strafe = this.lastMx || 0;
       this.roll = (this.roll || 0) + ((-strafe * 0.018) - (this.roll || 0)) * Math.min(1, dt * 6);
       let swingRoll = 0;
-      const w = SPECIES[p.species].weapon, big = BIG_SWING.has(p.species), sv = this.swingView || (this.swingView = { yaw: 0, roll: 0, pitch: 0 });
-      let bigYaw = 0, bigRoll = 0, bigPitch = 0;
+      const w = SPECIES[p.species].weapon, big = BIG_SWING.has(p.species), sv = this.swingView || (this.swingView = { yaw: 0, roll: 0, pitch: 0, fov: 0 });
+      let bigYaw = 0, bigRoll = 0, bigPitch = 0, bigFov = 0;
       if (w.kind === 'melee' && p.swing >= 0 && p.combo !== 3) {
         // The view rolls with the blow: one way for the forehand, the other for the backhand, and
         // further for the heavy sweep. (A riposte is a quick forehand.)
@@ -1414,12 +1437,14 @@ export class ClientGame {
           // back, +1 right through. (Where the blow is aimed doesn't move: this is the view only.)
           const [T, , lead] = swingTimes(p.species === 'hare', heavy, true), t0 = Math.max(0.03, wu - T * lead), t = p.swing;
           let u;
-          if (t < t0) { const a = 1 - t / t0; u = a * a * a - 1; }
+          if (t < t0) { const a = 1 - t / t0; u = a * a - 1; }
           else if (t < t0 + T) { const f = (t - t0) / T; u = 2 * f * f * (3 - 2 * f) - 1; }
           else { const a = Math.max(0, 1 - (t - t0 - T) / (sd.recover * 0.8)); u = a * a; }
           const V = SWING_VIEW[heavy ? 'heavy' : 'light'], A = u < 0 ? V.back : V.thru;
           const k = SWING_VIEW.by[p.species] || 1; // (less for a knife, more for a maul)
           bigYaw = dir * A[0] * u * k; bigRoll = dir * A[1] * u * k; bigPitch = -A[2] * u * k;
+          // And it opens a little as the blade comes through, which is what makes the cut feel thrown and not placed.
+          bigFov = V.fov * Math.max(0, u) * k;
         } else {
           const amt = heavy ? 0.05 : 0.022;
           const u = p.swing < wu ? -0.4 * (p.swing / wu) : Math.max(0, 1 - (p.swing - wu) / (heavy ? 0.4 : 0.25));
@@ -1427,7 +1452,7 @@ export class ClientGame {
         }
       }
       // (Eased, so one blow's turn runs on into the next's instead of jumping.)
-      { const e = Math.min(1, dt * 26); sv.yaw += (bigYaw - sv.yaw) * e; sv.roll += (bigRoll - sv.roll) * e; sv.pitch += (bigPitch - sv.pitch) * e; }
+      { const e = Math.min(1, dt * 26); sv.yaw += (bigYaw - sv.yaw) * e; sv.roll += (bigRoll - sv.roll) * e; sv.pitch += (bigPitch - sv.pitch) * e; sv.fov = (sv.fov || 0) + (bigFov - (sv.fov || 0)) * Math.min(1, dt * 40); }
       const walkRoll = -Math.sin(this.stride) * F[2] * this.moving * M;
       cam.rotation.set(viewPitch + (k.pitch + sv.pitch) * M + (dip * 0.22 - this.push.f * 0.006) * M + shP, this.yaw + (k.yaw + sv.yaw) * M + shY, (this.roll + k.roll + swingRoll + sv.roll) * M + walkRoll + shR, 'YXZ');
       // Fox zooms as the string comes back; a dash or charge widens the view.
@@ -1436,7 +1461,10 @@ export class ClientGame {
       let want = base - drawK * 20 * (base / set);
       if (p.dashT > 0) want += 10 * M;
       if (p.chargeT > 0) want += 7 * M;
+      // (The swing's own share is added after the easing, or a cut over in a tenth of a second would be eased away.)
+      cam.fov -= this.swingFov || 0;
       cam.fov += (want + k.fov * M - cam.fov) * Math.min(1, dt * 10);
+      cam.fov += this.swingFov = sv.fov * M;
       this.speedLines((p.dashT > 0 || p.chargeT > 0) && M > 0.5 ? 1 : 0);
       cam.updateProjectionMatrix();
       setListener(x, y + (p.down ? 0.5 : EYE_H), z, this.yaw);

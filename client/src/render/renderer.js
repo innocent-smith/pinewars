@@ -2,13 +2,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toonMaterial, outlined, outlinedInstanced, painted, trs, tickToon, initToon, shared, outlineMaterial } from '../art/toon.js';
-import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, buildSky, blobShadow, windTime, grassPush, grassRipple, turfMask, turfRing, plantLook } from '../art/world.js';
+import { buildTerrain, pineGeometry, birchGeometry, bushGeometry, rockGeometry, willowGeometry, oakGeometry, makeBanner, grassField, blobShadow, windTime, grassPush, grassRipple, turfMask, turfRing, plantLook } from '../art/world.js';
+import { buildSky } from '../art/sky.js';
 import { setCreatureDetail } from '../art/creature3d.js';
 import { makeCreature, animateCreature, setFine, creatureTemplate, strideRate, strideOff } from '../art/motion.js';
 import { Pen } from '../art/paint2d.js';
 import { TEAMS, MAT } from '../art/palette.js';
 import { groundHeight, FORT } from '../../../shared/terrain.js';
-import { SPECIES, SPECIES_IDS, EYE_H, SIGHT, COMBO, lungeFor, swingDef } from '../../../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, SIGHT, COMBO, LUNGE, CRUSH, lungeFor, swingDef } from '../../../shared/species.js';
 import { PieceRenderer } from './pieces.js';
 import { CampRibbons } from './ribbon.js';
 import { Effects } from './effects.js';
@@ -73,7 +74,7 @@ export class Renderer {
       scene.add(sun.target);
       this.shadows = true;
     }
-    this.sky = buildSky(scene);
+    this.sky = buildSky(scene, { fine: quality === 'high' });
     this.light = { sun, hemi };
     this.tod = 0; this.todTarget = 0;
 
@@ -124,7 +125,7 @@ export class Renderer {
     this.viewmodel = new Viewmodel(this.vmScene);
 
     // What casts and takes shadows: everything solid, but not its ink.
-    if (this.shadows) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
+    if (this.shadows) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants' && o.name !== 'woods') o.castShadow = true; } });
     this.avatars = new Map();
     this.t = 0;
     this.resize();
@@ -205,7 +206,7 @@ export class Renderer {
       birchGeometry(5, summer ? ['#8fae4f', '#a9c062', '#7a9a43'] : undefined, fine), birchGeometry(9, summer ? ['#c8a33e', '#9bb257', '#6c8a3c'] : ['#b9592c', '#d98537', '#c46a2a'], fine),
       ...(summer ? [willowGeometry(13, fine), oakGeometry(17, fine), willowGeometry(13, fine, 'body', 1), willowGeometry(13, fine, 'body', 2)] : [])];
     // (shared/pickups.js puts pine cones under the pines by this same rule: change the two together.)
-    const kindOf = map.trees.map((t, i) => { const h = ((i * 2654435761) >>> 0) / 4294967296; if (t.kind === 'willow') return h < 0.56 ? 4 : h < 0.78 ? 6 : 7; if (t.kind === 'oak') return 5; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
+    const kindOf = map.trees.map((t, i) => { const h = ((i * 2654435761) >>> 0) / 4294967296; if (t.kind === 'willow') return h < 0.56 ? 4 : h < 0.78 ? 6 : 7; if (t.kind === 'oak') return 5; if (t.kind === 'birch') return h < 0.5 ? 2 : 3; return h < 0.45 ? 0 : h < 0.8 ? 1 : h < 0.92 ? 2 : 3; });
     // Sink each trunk to the lowest ground around it so nothing floats on a slope.
     const low = (x, z, r) => Math.min(groundHeight(x - r, z - r), groundHeight(x + r, z - r), groundHeight(x - r, z + r), groundHeight(x + r, z + r), groundHeight(x, z));
     let tresses = null, tressMat = null;
@@ -230,6 +231,41 @@ export class Renderer {
         scene.add(hang);
       }
     });
+    // The woods beyond. Past where anyone can walk, the bowl round the valley is thick with trees right out to the end
+    // of the ground, thinner where they meet the fighting ground and closest at the back. They're only to be looked at:
+    // no one can reach them, so the map the server knows has none of them, and nothing needs to bump into them.
+    // (In eight wedges round the valley, so only the ones in view are drawn; and the back rows are plain pines with no
+    // ink line, which at that distance was never seen.)
+    const woods = [];
+    {
+      const WR = rng(map.mode === 'conquest' ? 613 : 211), rim = (map.bounds || 74) + 2.5, cells = new Map(), cell = (x, z) => Math.floor(x / 3) + ',' + Math.floor(z / 3);
+      const put = (t) => { const k = cell(t.x, t.z); (cells.get(k) || cells.set(k, []).get(k)).push(t); };
+      const taken = (x, z, gap) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const t of cells.get(cell(x + i * 3, z + j * 3)) || []) if (Math.hypot(t.x - x, t.z - z) < gap) return true; return false; };
+      map.trees.forEach(put);
+      for (let tries = 0, want = fine ? 1250 : 520; tries < 40000 && woods.length < want; tries++) {
+        const x = (WR() - 0.5) * 214, z = (WR() - 0.5) * 214, edge = Math.max(Math.abs(x), Math.abs(z)), back = edge > 92;
+        if (edge < rim || WR() > 0.3 + 0.7 * Math.min(1, (edge - rim) / 12)) continue;
+        if (taken(x, z, back ? 2.7 : 3.1) || road(x, z) > 0.05 || (map.water && groundHeight(x, z) < map.water.level + 0.6)) continue;
+        // (Here and there among the nearer ones a birch, for its color.)
+        const t = { x, z, back, s: back ? 1.05 + WR() * 0.95 : 0.9 + WR() * 0.8, kind: !back && WR() < 0.08 ? (WR() < 0.5 ? 2 : 3) : WR() < 0.55 ? 0 : 1, turn: WR() * 6.28, wedge: Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * 8) % 8 };
+        put(t); woods.push(t);
+      }
+      const plain = fine ? [pineGeometry(7, { fine: false }), pineGeometry(23, { fine: false, tiers: 5, wide: 1.6, tall: 0.92, dark: '#2c4f31', light: '#7ea04f' })] : kinds;
+      const stands = new Map(), c = new THREE.Color();
+      for (const t of woods) { const k = (t.back ? 'b' : 'n') + t.kind + t.wedge; (stands.get(k) || stands.set(k, []).get(k)).push(t); }
+      for (const [k, list] of stands) {
+        const back = k[0] === 'b', kind = +k[1];
+        const stand = back ? { mesh: new THREE.InstancedMesh(plain[kind], treeMat, list.length) } : outlinedInstanced(kinds[kind], treeMat, list.length, 0.0018, true);
+        list.forEach((t, j) => {
+          const n = Math.abs(Math.round(t.x * 37 + t.z * 91)), v = (back ? 0.8 : 0.86) + ((n * 31) % 19) / 80;
+          stand.mesh.setMatrixAt(j, trs(t.x, low(t.x, t.z, 0.35 * t.s) - 0.12, t.z, 0, t.turn, 0, t.s, t.s * (0.94 + ((n * 53) % 17) / 130), t.s));
+          stand.mesh.setColorAt(j, c.setRGB(v * (0.97 + ((n * 7) % 5) / 60), v, v * 0.96));
+        });
+        stand.mesh.instanceMatrix.needsUpdate = true;
+        if (back) stand.mesh.name = 'woods';
+        for (const o of [stand.mesh, stand.line]) if (o) { o.computeBoundingSphere(); o.boundingSphere.radius += 3; o.frustumCulled = true; scene.add(o); }
+      }
+    }
     const rocks = outlinedInstanced(rockGeometry(5, fine ? 2 : 1), worldMat, map.rocks.length, 0.0024);
     map.rocks.forEach((r, i) => rocks.mesh.setMatrixAt(i, trs(r.x, low(r.x, r.z, 0.6 * r.s) - 0.1, r.z, 0, i, 0, r.s, r.s * 1.2, r.s)));
     rocks.mesh.instanceMatrix.needsUpdate = true;
@@ -275,7 +311,7 @@ export class Renderer {
       g.addColorStop(0, 'rgba(40,30,35,0.42)'); g.addColorStop(0.6, 'rgba(40,30,35,0.18)'); g.addColorStop(1, 'rgba(40,30,35,0)');
       x.fillStyle = g; x.fillRect(0, 0, 64, 64);
       const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
-      const spots = [...map.trees.map((t) => [t.x, t.z, 3.2 * t.s]), ...map.rocks.map((r) => [r.x, r.z, 2.6 * r.s])];
+      const spots = [...map.trees.map((t) => [t.x, t.z, 3.2 * t.s]), ...woods.filter((t) => !t.back).map((t) => [t.x, t.z, 3.2 * t.s]), ...map.rocks.map((r) => [r.x, r.z, 2.6 * r.s])];
       const sh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }), spots.length);
       spots.forEach(([px, pz, size], i) => sh.setMatrixAt(i, trs(px, groundHeight(px, pz) + 0.04, pz, 0, 0, 0, size)));
       sh.instanceMatrix.needsUpdate = true; sh.computeBoundingSphere();
@@ -443,7 +479,7 @@ export class Renderer {
       this.ribbons = ribbonSet([new CampRibbons(scene, world.map.pen, worldMat)], false);
     }
     // (On a second build the shadow flags are set here; the first is done with everything else in the constructor.)
-    if (this.shadows && this.builtOnce) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants') o.castShadow = true; } });
+    if (this.shadows && this.builtOnce) scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshToonMaterial) { o.receiveShadow = true; if (o.name !== 'terrain' && o.name !== 'plants' && o.name !== 'woods') o.castShadow = true; } });
     this.builtOnce = true;
     if (this.shadows) this.renderer.shadowMap.needsUpdate = true;
   }
@@ -573,19 +609,11 @@ export class Renderer {
     if (wx === 'mist') { this.scene.fog.near = 4; this.scene.fog.far = 62; this.scene.fog.color.lerp(new THREE.Color('#e3e6df'), 0.75); sun.intensity *= 0.7; }
     else if (wx === 'drizzle') { this.scene.fog.near = 20; this.scene.fog.far = 110; this.scene.fog.color.lerp(new THREE.Color('#b9c0c2'), 0.6); sun.intensity *= 0.55; hemi.intensity *= 0.9; }
     else { this.scene.fog.near = 35; this.scene.fog.far = 150; }
-    const u = this.sky.sky.material.uniforms;
-    u.top.value.copy(L('#5f9fc4', '#3f4f86')); u.mid.value.copy(L('#dbe6da', '#eda777')); u.bot.value.copy(L('#efe0bf', '#d99a7a'));
-    u.glow.value.copy(L('#fff0c4', '#ffd08a')); u.sunAt.value.copy(this.sunDir).normalize(); u.haze.value = wx === 'fair' ? 1 : wx === 'mist' ? 0.5 : 0.25; u.stars.value = wx === 'drizzle' ? 0 : Math.max(0, (k - 0.45) / 0.55) * (wx === 'mist' ? 0.4 : 1);
-    if (wx !== 'fair') { const g = new THREE.Color(wx === 'mist' ? '#dfe3dc' : '#a9b1b5'); const amt = wx === 'mist' ? 0.55 : 0.6; u.top.value.lerp(g, amt); u.mid.value.lerp(this.scene.fog.color, wx === 'mist' ? 0.9 : 0.8); u.bot.value.lerp(g, amt); }
-    else u.mid.value.lerp(this.scene.fog.color, 0.35);
-    this.sky.sun.position.copy(this.sunDir).normalize().multiplyScalar(330);
+    this.sky.look(k, wx, this.sunDir, this.scene.fog.color);
     // Thin, hazy or gone, by the weather.
     sun.shadow.intensity = wx === 'mist' ? 0.4 : wx === 'drizzle' ? 0.3 : 1;
     shared.cloud.value = this.shadows && wx === 'fair' ? Math.max(0, 1 - k * 1.4) : 0;
     this.placeSun(true);
-    this.sky.sun.material.color.copy(L('#ffffff', '#ffb27a'));
-    for (const c of this.sky.clouds) { c.material.color.copy(L('#ffffff', '#f6c0a0')); const o = (c.userData.o ??= c.material.opacity) * (wx === 'mist' ? 0.4 : wx === 'drizzle' ? 0.7 : 1); c.material.opacity = o; if (c.material.premultipliedAlpha) c.material.color.multiplyScalar(o); }
-    this.sky.hills.material.color.copy(L('#ffffff', '#b89aa6')); this.sky.hills.material.opacity = wx === 'mist' ? 0.12 : wx === 'drizzle' ? 0.5 : 0.9;
     if (this.fx) this.fx.tint.copy(L('#ffffff', '#c79f90')).multiplyScalar(wx === 'drizzle' ? 0.86 : 1);
     for (const t of this.torches || []) t.visible = !!t.userData.always || k > 0.4;
     if (this.cq) this.cq.timeOfDay(k, wx);
@@ -715,6 +743,12 @@ export class Renderer {
     return b ? b.getWorldPosition(new THREE.Vector3()) : null;
   }
 
+  // A swing knocked away before it could land (the 'cut' event): it stops where it is.
+  cutAvatar(id) {
+    const a = this.avatars.get(id);
+    if (a) { a.swingAt = -1; a.earlyN = null; a.glintAt = 0; a.threatUntil = 0; }
+  }
+
   poseAvatar(a, s) {
     const dt = Math.min(0.1, this.t - a.lastT); a.lastT = this.t;
     // Struck: thrown into the recoil in a blink, held there for the beat of the blow (longer the harder it was),
@@ -791,6 +825,10 @@ export class Renderer {
     if (s.enemy && s.alive && !s.down && w.kind === 'melee') {
       const L = lungeFor(w), aimed = (s.lungeC && this.threatens(s, w.range + L.range + L.speed * (w.leap ? 0.42 : 0.2) + 0.6, 0.5)) || (s.charging && this.threatens(s, 9, 0.4));
       if (aimed) { if (!(a.threatUntil > this.t)) a.threatNew = true; a.threatUntil = this.t + 0.12; }
+      // Drawn back far enough to smash through my guard (CRUSH): a second glint, and a creak. Time to hit or move.
+      if (aimed && s.lungeC && a.lungeAt >= 0 && a.crushAt !== a.lungeAt && this.t - a.lungeAt >= CRUSH.charge * LUNGE.full) {
+        a.crushAt = a.lungeAt; a.glintAt = this.t; play('creak', [s.x, s.y + 1, s.z], 0.7, 1.15);
+      }
     }
     if (a.threatUntil > this.t && s.alive) this.threats.push(a);
     if (s.kicking) { if (!(a.kickAt >= 0)) { a.kickAt = this.t; if (this.camera.position.distanceTo(a.group.position) < 16) play('swing', [s.x, s.y + 0.5, s.z], 0.4, 1.25); } } else if (this.t - (a.kickAt ?? -9) > 0.5) a.kickAt = -1; // (with the whoosh of a kick, landing or not)
@@ -1280,7 +1318,7 @@ export class Renderer {
     if (Math.abs(this.todTarget - this.tod) > 0.001) { this.tod += Math.sign(this.todTarget - this.tod) * Math.min(Math.abs(this.todTarget - this.tod), dt * 0.25); this.applyTimeOfDay(); }
     for (const t of this.torches) if (t.visible) { const u = t.userData, f = 0.85 + Math.sin(this.t * 13 + u.ph) * 0.08 + Math.sin(this.t * 7.3 + u.ph * 2) * 0.07, fs = u.fs ?? 0.42; u.flame.scale.set(fs * f, fs * 1.2 * f, 1); u.glow.material.opacity = 0.75 * f; }
     if (this.lamps) this.lightLamps(dt);
-    this.sky.update(this.t);
+    this.sky.update(this.t, this.camera);
     // (By the river, whose battles all run late in the day, they're out through the golden afternoon too.)
     if (this.butterflies) this.butterflies.update(Math.min(dt, 0.05), this.t, this.camera.position, (this.weather || 'fair') === 'fair' && this.tod < (this.cq ? 0.55 : 0.35), this._pushC);
     // Motes drift and wrap around the camera so there are always some nearby.

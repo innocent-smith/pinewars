@@ -7,6 +7,7 @@
 // at (-x, -z) for the other. Russet (team 0) camp in the south (+z), Bluebell (team 1) in the north.
 import { rng, noise2 } from './rng.js';
 import { makeGrade } from './terrain.js';
+import { copse, margin } from './map.js';
 
 const N = noise2(57);
 export const WATER = -1.0;            // the river's surface
@@ -153,6 +154,12 @@ export const KINDS_EXTRA = {
   ruin: { hp: 380, mat: 'stone' },    // its fallen walls
   statue: { hp: 1e9, mat: 'stone' },  // a stone heron on the isle
 };
+
+// Where Brackenford's copses stand on the south bank: [x, z, how far across, how many trees, kind]. The north bank has
+// the same, turned about the middle.
+const COPSES = [
+  [-50, 34, 8, 8], [-58, 21, 7, 7, 'birch'], [-22, 52, 6, 5], [58, 37, 7, 6], [-16, 27, 5, 4], [13, 31, 4, 3],
+];
 
 export function buildBrackenford(KINDS) {
   const pieces = [], decor = [];
@@ -440,6 +447,15 @@ export function buildBrackenford(KINDS) {
       rocks.push({ x, z, s: sc, r: 0.95 * sc, h: 1.2 * sc, y: gy(x, z) });
     }
   });
+
+  // ---- copses ----
+  // Stands of trees on the valley sides, a clump or two by the ways down to the water, and the margin thickened to
+  // meet the woods beyond: each one on this bank has its twin on the other. Planted last, by a count of their own, so
+  // every tree and boulder that stood here before is where it was (and the kind it was: the page picks a tree's kind
+  // by its place in this list). Roads, banners, camps, caves and bridges are left open, as they are for every tree.
+  const CR = rng(57), openBoth = (x, z) => clear(x, z, 3) && clear(-x, -z, 3);
+  for (const site of COPSES) copse(CR, trees, rocks, gy, site, openBoth, (t) => sym(trees, t));
+  margin(CR, trees, rocks, gy, 16, openBoth, (t) => sym(trees, t), true);
 
   // ---- spawns ----
   // At camp, inside the ribbons; and round each banner, wherever there's room to stand.

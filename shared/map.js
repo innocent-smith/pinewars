@@ -30,6 +30,35 @@ export const FORT_HP = { log: 800, door: 1500 };
 // the palisade one opens a gap about a meter wide.
 export const FORT_KEG = { log: 2, door: 1.5 };
 
+// Where Pinehold's copses stand: [x, z, how far across, how many trees, kind]. The birches are a stand apiece on each
+// flank, bright enough in autumn to steer by.
+const COPSES = [
+  [-47, 31, 8, 9, 'birch'], [-51, 5, 8, 8], [-40, -22, 7, 6], [-34, 48, 6, 5],
+  [49, 28, 8, 9], [52, -3, 7, 7, 'birch'], [41, -25, 7, 6], [36, 50, 6, 5],
+  [-14, 35, 4, 3], [17, 31, 4, 3], [-30, -52, 7, 6], [28, -56, 7, 6],
+];
+
+// A copse: up to n trees in a clump `rad` across, each far enough from the next to walk between. `open(x, z)` says
+// where one may stand, `put` plants it. (Both maps grow theirs with this.)
+export function copse(R, trees, rocks, gy, [cx, cz, rad, n, kind], open, put) {
+  for (let got = 0, tries = 0; got < n && tries < n * 40; tries++) {
+    const a = R() * Math.PI * 2, d = Math.sqrt(R()) * rad, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+    if (!open(x, z) || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3) || rocks.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 1.4)) continue;
+    const s = 0.9 + R() * 0.7;
+    put(kind ? { x, z, s, r: 0.32 * s, y: gy(x, z), kind } : { x, z, s, r: 0.32 * s, y: gy(x, z) }); got++;
+  }
+}
+// The margin: n more trees scattered over the last stretch before the edge of the ground, thicker the farther out.
+export function margin(R, trees, rocks, gy, n, open, put, half = false) {
+  for (let got = 0, tries = 0; got < n && tries < n * 80; tries++) {
+    const x = (R() - 0.5) * 156, z = half ? R() * 78 : (R() - 0.5) * 156, edge = Math.max(Math.abs(x), Math.abs(z));
+    if (edge < 56 || R() > (edge - 52) / 22) continue;
+    if (!open(x, z) || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.2) || rocks.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 1.4)) continue;
+    const s = 0.85 + R() * 0.75;
+    put({ x, z, s, r: 0.32 * s, y: gy(x, z) }); got++;
+  }
+}
+
 export function buildMap() {
   const pieces = [];
   const decor = [];
@@ -213,6 +242,18 @@ export function buildMap() {
     const s = 0.6 + TR() * 1.1;
     rocks.push({ x, z, s, r: 0.95 * s, h: 1.2 * s, y: gy(x, z) });
   }
+
+  // ---- Copses ----
+  // Stands of trees on the flanks and behind the fort, a clump or two by the way up the field, and the margin
+  // thickened to meet the woods beyond. They're planted last, by a count of their own, so every tree and boulder that
+  // stood here before is where it was (and the kind it was: the page picks a tree's kind by its place in this list).
+  // Left open: the road and the camp, both outposts with the ground their sides come back on, the ram's road, the
+  // pumpkin patch.
+  const CR = rng(57);
+  const keep = [[-27.5, 14, 10], [28, 16, 10], [-30.5, 5.5, 8], [30.5, 6, 8.5], [-27.5, 28, 8], [28.5, 26, 8], [-6, 19, 11], [9, 36.5, 4.5]];
+  const open = (x, z) => clearOf(x, z, 4) && !keep.some(([kx, kz, kr]) => Math.hypot(x - kx, z - kz) < kr);
+  for (const site of COPSES) copse(CR, trees, rocks, gy, site, open, (t) => trees.push(t));
+  margin(CR, trees, rocks, gy, 44, open, (t) => trees.push(t));
 
   // ---- Spawns and the objective ----
   const spawns = {

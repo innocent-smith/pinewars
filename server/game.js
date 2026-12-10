@@ -2,7 +2,7 @@
 // for five banners, each side spending tickets as its creatures are knocked out and while it holds fewer banners.
 import { mapFor, MODE_MAP } from '../shared/maps.js';
 import { World, circleRect, rayCyl, barBox } from '../shared/physics.js';
-import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, PERFECT, CHEER, lungeFor, sprayOf, stickDmg } from '../shared/species.js';
+import { SPECIES, SPECIES_IDS, EYE_H, BODY_H, COMBO, MEND, RESPAWN, GUARD, KICK, CHARGE, DOWN, BAR, STEP, RIPOSTE, PERFECT, CHEER, TURNS, REGEN, SHOVE, REEL, CRUSH, lungeFor, swingDef, sprayOf, stickDmg } from '../shared/species.js';
 import { stepPlayer, newPlayerState, helpTarget, dropAll, SIM_DT, PREDICTED, BTN } from '../shared/sim.js';
 import { Nav } from './nav.js';
 import { Bot } from './bot.js';
@@ -47,6 +47,7 @@ export class Game {
     this.projectiles = [];
     this.smokes = [];
     this.swarms = [];                           // bees out of a broken hive
+    this.turns = new Map();                     // which bots are having their turn at whom (myTurn)
     this.hives = this.map.pickups.map((p, i) => (p.kind === 'hive' ? i : -1)).filter((i) => i >= 0);
     this.gourds = this.map.pickups.map((p, i) => (p.kind === 'pumpkin' ? i : -1)).filter((i) => i >= 0);
     this.targets = [...this.hives, ...this.gourds]; // what a shot can find lying there (hiveOn)
@@ -133,7 +134,7 @@ export class Game {
     P.alive = true;
     P.cmds.length = 0; P.hist.length = 0;
     P.lastCmd = null;
-    P.downT = P.downHp = P.revive = P.helper = 0; P.helpAt = -9;
+    P.downT = P.downHp = P.revive = P.helper = 0; P.helpAt = -9; P.hurtAt = -9;
     P.spawnN = (P.spawnN || 0) + 1; P.spawnedAt = this.time;
     if (P.bot) P.bot.onSpawn();
     this.events.push(['spawn', P.id]);
@@ -235,6 +236,8 @@ export class Game {
         }
       }
       if (P.alive && P.st.y < -20) this.kill(P, null, 'fall');
+      // Left alone a while, a creature on its feet gets its health back (REGEN).
+      if (P.alive && !P.st.down && P.hp > 0 && this.time - P.hurtAt >= REGEN.wait) { const max = SPECIES[P.st.species].hp; if (P.hp < max) P.hp = Math.min(max, P.hp + max * REGEN.rate * dt); }
       // In over your head out in the river: swept away. Whoever knocked you in gets the credit.
       if (P.alive && this.world.water && this.world.inRiver(P.st)) {
         const by = P.lastHitBy && this.time - (P.lastHitAt ?? -9) < 6 ? this.players.get(P.lastHitBy) : null;
@@ -327,6 +330,8 @@ export class Game {
     targets.sort((a, b) => a[1].st.down - b[1].st.down || a[0] - b[0]); // whoever's still standing first
     let landed = false, clean = false, guarded = false;
     const heavy = kind === 3 || kind === 4;
+    // A lunge or a leap drawn back far enough goes through a held guard (CRUSH).
+    const crush = kind === 4 && (st.lungeK || 0) >= CRUSH.charge - 1e-6;
     for (const [, Q, seen] of targets.slice(0, cleave)) {
       let dmg = w.dmg * c.dmg * (keenRip ? PERFECT.rip : 1);
       const q = Q.st;
@@ -335,9 +340,9 @@ export class Game {
       const ax = st.x - seen.x, az = st.z - seen.z, al = Math.hypot(ax, az) || 1;
       const facing = (tfx * ax + tfz * az) / al;
       if (w.backstab && facing < -0.3 && !q.down) dmg *= w.backstab;
-      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy, melee: true, rip: kind === 5 ? (keenRip ? 2 : 1) : 0, from: [st.x, st.z] });
-      // The heavy blow and the lunge shove whoever they catch back a little.
-      if (heavy && Q.alive && !stopped) { q.vx += hx * 3.5; q.vz += hz * 3.5; }
+      const stopped = this.damage(Q, P, dmg, st.species, { facing, heavy, melee: true, crush, rip: kind === 5 ? (keenRip ? 2 : 1) : 0, from: [st.x, st.z] });
+      // The heavy blow and the lunge throw whoever they catch back (SHOVE).
+      if (heavy && Q.alive && !stopped) { q.vx += hx * SHOVE.speed; q.vz += hz * SHOVE.speed; q.vy = Math.max(q.vy, SHOVE.up); q.onGround = false; }
       landed = true;
       // (A blow that wears a guard right through has done its job.)
       if (stopped && !q.guardOut) guarded = true; else clean = true;
@@ -347,9 +352,64 @@ export class Game {
     // Also strike whatever wood is in front of us: the attackers' ram, if it's the defenders swinging, or the fort.
     const hit = this.world.raycast(ex, ey, ez, f[0], f[1], f[2], range + 0.4, { noTrees: true });
     const rt = P.team !== this.attackers() ? this.rayRamT(ex, ey, ez, f[0], f[1], f[2], hit ? hit.t : range + 0.4) : null;
+    let wood = true;
     if (rt != null) this.damageRam(w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * rt, ey + f[1] * rt, ez + f[2] * rt);
     else if (hit && hit.kind === 'piece' && !this.world.pieces[hit.id].fixed && !this.ownBar(hit.id, P)) this.damagePiece(hit.id, w.dmg * c.dmg * w.structure * (st.buffT > 0 ? 1.25 : 1), P, ex + f[0] * hit.t, ey + f[1] * hit.t, ez + f[2] * hit.t);
-    else if (!landed && hit && (hit.kind === 'terrain' || hit.kind === 'piece')) this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]);
+    else { wood = false; if (!landed && hit && (hit.kind === 'terrain' || hit.kind === 'piece')) this.events.push(['thud', r2(ex + f[0] * hit.t), r2(ey + f[1] * hit.t), r2(ez + f[2] * hit.t)]); }
+    // Landed on nothing at all: a longer recovery, and nothing chains on from it (MISS).
+    if (!landed && !wood) { st.miss = true; st.queued = false; P.stats.miss = (P.stats.miss || 0) + 1; }
+  }
+
+  // Struck clean by a blade (REEL): the blow they were winding up is knocked away, a lunge being drawn back or a bow
+  // being drawn is spoiled, and for a moment they can't begin an attack. Returns whether something was knocked away.
+  reel(Q, P) {
+    const q = Q.st, w = SPECIES[q.species].weapon;
+    let cut = false;
+    if (w.kind === 'melee') {
+      // (A lunge or a leap let go, combo 3, is past stopping, and so is a riposte, combo 4: it's what a guard earns.
+      // So is a blow that lands this very step.)
+      if (q.lungeC >= 0) { q.lungeC = -1; cut = true; }
+      else if (q.swing >= 0 && q.combo < 3 && q.swing + SIM_DT < swingDef(w, q.combo).windup - 2e-3) { q.swing = -1; cut = true; }
+      if (cut) { q.combo = 0; q.comboT = 0; q.foil = false; q.miss = false; }
+      q.queued = false;
+    } else if (w.kind === 'bow' && q.draw > 0) { q.draw = 0; cut = true; }
+    q.reelT = REEL.time;
+    if (cut) { this.events.push(['cut', Q.id, P ? P.id : 0]); if (P) P.stats.cut = (P.stats.cut || 0) + 1; }
+    return cut;
+  }
+
+  // ---- bots take turns (TURNS in shared/species.js) ----
+  // May this bot start a swing at that foe now? Asked each step it would, and each step a swing of its own runs.
+  // A yes takes a place at that foe, or keeps the one it has. Of several waiting, whoever has waited longest goes next.
+  myTurn(P, T) {
+    const now = this.time, st = P.st;
+    let e = this.turns.get(T.id);
+    if (!e) this.turns.set(T.id, (e = { by: new Map(), free: 0, line: new Map(), rest: new Map() }));
+    for (const [id, h] of e.by) { const H = this.players.get(id); if (now > h.until || !H || !H.alive || H.st.down || H.team === T.team) e.by.delete(id); }
+    for (const [id, w] of e.line) if (now - w.last > 0.3) e.line.delete(id); // (no longer asking)
+    const busy = st.swing >= 0 || st.lungeC >= 0, h = e.by.get(P.id);
+    if (h) {
+      if (busy) h.swung = true;
+      // Its run of blows is over and another is waiting: stand aside, and leave a beat before the next one starts.
+      else if (h.swung && e.line.size) { e.by.delete(P.id); e.rest.set(P.id, now + TURNS.rest); e.free = now + TURNS.beat; return false; }
+      h.until = now + TURNS.keep;
+      return true;
+    }
+    // (A swing already on its way when the place went can't be called back; it just doesn't count as a turn.)
+    if (busy) { if (e.by.size < TURNS.cap) { e.by.set(P.id, { until: now + TURNS.keep, swung: true }); return true; } return false; }
+    const mine = e.line.get(P.id), since = mine ? mine.since : now;
+    e.line.set(P.id, { since, last: now });
+    if (e.by.size >= TURNS.cap || now < e.free || now < (e.rest.get(P.id) || 0)) return false;
+    for (const [id, w] of e.line) if (id !== P.id && w.since < since && now >= (e.rest.get(id) || 0)) return false; // someone's been waiting longer
+    e.line.delete(P.id);
+    e.by.set(P.id, { until: now + TURNS.keep, swung: false });
+    return true;
+  }
+  // Is one of P's own side (not P) having its turn at that foe?
+  turnTaken(id, P) {
+    const e = this.turns.get(id);
+    if (e) for (const [by, h] of e.by) if (by !== P.id && this.time <= h.until) return true;
+    return false;
   }
 
   // The archer's kick: whoever's nearest in front goes back, guard or no guard, with a little harm (a guard stops that).
@@ -391,6 +451,7 @@ export class Game {
   damage(Q, P, dmg, cause, o = {}) {
     if (!Q.alive) return false;
     if (this.truce && !o.dev) return true;
+    Q.hurtAt = this.time; // (on them or on their guard: either way they're in a fight)
     const q = Q.st, sp = SPECIES[q.species], boost = P && P.st && P.st.buffT > 0 ? 1.25 : 1;
     dmg = Math.round(dmg * boost);
     const hit = (n, guarded = 0, head = 0, worn = 0) => this.events.push(['hit', P ? P.id : 0, Q.id, n, guarded, head, o.heavy ? 1 : 0, worn, cause === 'kick' ? 1 : cause === 'bees' ? 2 : 0, o.rip | 0]);
@@ -404,6 +465,7 @@ export class Game {
     }
     if (P) { Q.lastHitBy = P.id; Q.lastHitAt = this.time; }
     // A guard facing the blow stops all of it, and wears down by as much.
+    let crushed = false;
     if (q.blocking && sp.block && o.facing != null && o.facing > GUARD.face) {
       // Raised just as it came in: a perfect block. It holds for whatever else lands in the same moment (a second
       // blade, the rest of a crossbow's bundle). A bot's guard goes up the instant it sees a swing, so its timing
@@ -420,25 +482,40 @@ export class Game {
           if (P && P.alive && !P.st.down) { P.st.stunT = Math.max(P.st.stunT, PERFECT.stagger); P.st.lungeT = 0; }
           if (sp.weapon.kind === 'melee') { q.ripT = RIPOSTE.window; Q.keenRip = this.time + RIPOSTE.window + 0.45; }
         }
+        if (o.melee) { q.reelT = 0; if (q.swing < 0) q.queued = false; } // (a blow held ends the reeling)
         if (Q.bot) Q.bot.onHurt(P, o, true);
         return true;
       }
-      const was = q.guard;
-      q.guard = Math.max(0, q.guard - Math.round((o.raw ?? dmg / boost) * boost * (cause === 'badger' ? GUARD.maul : cause === 'charge' ? GUARD.charge : 1)));
-      q.guardT = GUARD.wait;
-      hit(0, 1, 0, Math.round(was - q.guard));
-      if (q.guard <= 0) { q.guardOut = true; q.blocking = false; this.events.push(['gb', Q.id, P ? P.id : 0]); }
-      // A blow met and held: a moment to hit straight back.
-      else if (o.melee && sp.weapon.kind === 'melee') q.ripT = RIPOSTE.window; // (a crossbow can't answer)
-      if (Q.bot) Q.bot.onHurt(P, o, true);
-      return true;
+      if (o.crush) {
+        // A well-charged blow goes through a held guard: the guard breaks outright, and part of the harm lands (CRUSH).
+        q.guard = 0; q.guardT = GUARD.wait; q.guardOut = true; q.blocking = false; q.keen = 0;
+        crushed = true;
+        dmg = Math.round(dmg * CRUSH.dmg);
+        if (P) P.stats.crush = (P.stats.crush || 0) + 1;
+      } else {
+        const was = q.guard;
+        q.guard = Math.max(0, q.guard - Math.round((o.raw ?? dmg / boost) * boost * (cause === 'badger' ? GUARD.maul : cause === 'charge' ? GUARD.charge : 1)));
+        q.guardT = GUARD.wait;
+        hit(0, 1, 0, Math.round(was - q.guard));
+        if (q.guard <= 0) { q.guardOut = true; q.blocking = false; this.events.push(['gb', Q.id, P ? P.id : 0]); }
+        // A blow met and held: a moment to hit straight back.
+        else if (o.melee && sp.weapon.kind === 'melee') q.ripT = RIPOSTE.window; // (a crossbow can't answer)
+        if (o.melee) { q.reelT = 0; if (q.swing < 0) q.queued = false; } // (a blow held ends the reeling)
+        if (Q.bot) Q.bot.onHurt(P, o, true);
+        return true;
+      }
     }
     Q.stats.took = (Q.stats.took || 0) + Math.min(dmg, Math.max(0, Q.hp));
     if (P && P !== Q) this.tally(P, Q, cause, o);
     Q.hp -= dmg;
     hit(dmg, 0, o.head ? 1 : 0);
+    if (crushed) this.events.push(['gb', Q.id, P ? P.id : 0, 1]); // (the 1: smashed through, not worn down)
     if (Q.hp <= 0) { if (this.phase === 'live') this.fell(Q, P, cause); else this.kill(Q, P, cause); }
-    else if (Q.bot) Q.bot.onHurt(P, o, false);
+    else {
+      // A blade that lands clean wins the exchange: whatever they were about to do is knocked away (REEL).
+      if (o.melee) this.reel(Q, P);
+      if (Q.bot) Q.bot.onHurt(P, o, false);
+    }
     return false;
   }
 

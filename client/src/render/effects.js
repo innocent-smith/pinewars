@@ -139,7 +139,7 @@ export class Effects {
       krak: wordTexture('Krak!', '#e0a43c'), boom: wordTexture('BOOM!', '#e5602e'), thwack: wordTexture('Thwack!', '#f2d27a'),
       clang: wordTexture('Clang!', '#c9d3d8'), awoo: wordTexture('Awoooo!', '#cbd7ef'), thud: wordTexture('Thud', '#d8c29a'), oof: wordTexture('Oof!', '#f0b6a0'),
       splosh: wordTexture('Splosh!', '#bfe0ea'),
-      riposte: wordTexture('Riposte!', '#f6d36b'), perfect: wordTexture('Perfect!', '#fff3b8'),
+      riposte: wordTexture('Riposte!', '#f6d36b'), perfect: wordTexture('Perfect!', '#fff3b8'), stopped: wordTexture('Stopped!', '#bfe0ea'), smash: wordTexture('Smash!', '#e5602e'),
       thanks: wordTexture('Thanks!', '#ffd9a0'), five: wordTexture('High five!', '#f6d36b'), slap: wordTexture('Slap!', '#bfe0ea'), gold: wordTexture('Gold!', '#ffd84a'),
     };
     // Comic stars for hits, sparks for parries.
