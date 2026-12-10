@@ -1,5 +1,6 @@
 // A short motion smear behind a swinging weapon: a ribbon between the blade's tip and base over the
-// last few frames, fading out. Cheap: one small mesh, rewritten in place.
+// last few frames, fading out and narrowing to a point where it's oldest, so it reads as the crescent of a cut.
+// Cheap: one small mesh, rewritten in place.
 import * as THREE from 'three';
 
 export class SwingTrail {
@@ -28,7 +29,8 @@ export class SwingTrail {
     if (this.pts.length > this.n) this.pts.shift();
   }
 
-  update(now, life = 0.11) {
+  // peak: how solid it is at its newest, by the blade.
+  update(now, life = 0.11, peak = 0.8) {
     this.pts = this.pts.filter((p) => now - p.t < life);
     const m = this.pts.length;
     this.mesh.visible = m >= 2;
@@ -38,9 +40,9 @@ export class SwingTrail {
     for (let i = 0; i < this.n; i++) {
       const p = this.pts[Math.min(i, m - 1)];
       const age = 1 - (now - p.t) / life;
-      const a = i < m ? age * (0.15 + 0.85 * (i / (m - 1))) * 0.8 : 0;
+      const a = i < m ? age * (0.15 + 0.85 * (i / (m - 1))) * peak : 0, k = (1 - age) * 0.75;
       pos.setXYZ(i * 2, p.tip.x, p.tip.y, p.tip.z);
-      pos.setXYZ(i * 2 + 1, p.base.x, p.base.y, p.base.z);
+      pos.setXYZ(i * 2 + 1, p.base.x + (p.tip.x - p.base.x) * k, p.base.y + (p.tip.y - p.base.y) * k, p.base.z + (p.tip.z - p.base.z) * k);
       col.setXYZW(i * 2, c.r, c.g, c.b, a);
       col.setXYZW(i * 2 + 1, c.r, c.g, c.b, a * 0.05);
     }

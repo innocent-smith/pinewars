@@ -5,21 +5,21 @@ export const SPECIES = {
   wolf: {
     name: 'Wolf', role: 'Soldier', blurb: 'Sword and shield. Steady in any fight.',
     hp: 120, speed: 5.0, jump: 6.6, radius: 0.42,
-    weapon: { kind: 'melee', name: 'Sword', dmg: 30, range: 2.4, arc: 0.75, windup: 0.28, recover: 0.4, structure: 1.0, cleave: 1 },
+    weapon: { kind: 'melee', name: 'Sword', dmg: 30, range: 2.4, arc: 0.75, windup: 0.38, recover: 0.4, structure: 1.0, cleave: 1 },
     block: { guard: 200, slow: 0.55 },
     ability: { id: 'howl', name: 'Rally Howl', cd: 18, desc: 'You and allies nearby heal 25 and hit 25% harder for 6 seconds.' },
   },
   badger: {
     name: 'Badger', role: 'Warden', blurb: 'Slow and tough. The maul wrecks walls.',
     hp: 180, speed: 4.5, jump: 6.0, radius: 0.48,
-    weapon: { kind: 'melee', name: 'Maul', dmg: 46, range: 2.6, arc: 0.7, windup: 0.36, recover: 0.55, structure: 3.2, cleave: 2, leap: true },
+    weapon: { kind: 'melee', name: 'Maul', dmg: 46, range: 2.6, arc: 0.7, windup: 0.44, recover: 0.55, structure: 3.2, cleave: 2, leap: true },
     block: { guard: 130, slow: 0.45 },
     ability: { id: 'charge', name: 'Bulldoze', cd: 12, desc: 'Charge ahead, knocking foes flat. Walls take a battering, but stop you.' },
   },
   hare: {
     name: 'Hare', role: 'Skirmisher', blurb: 'Fastest, with a double jump. Knives hit hard from behind.',
     hp: 85, speed: 6.6, jump: 7.0, radius: 0.38, doubleJump: true,
-    weapon: { kind: 'melee', name: 'Twin knives', dmg: 17, range: 2.0, arc: 0.7, windup: 0.12, recover: 0.24, structure: 0.5, cleave: 1, backstab: 2.5 },
+    weapon: { kind: 'melee', name: 'Twin knives', dmg: 17, range: 2.0, arc: 0.7, windup: 0.16, recover: 0.24, structure: 0.5, cleave: 1, backstab: 2.5 },
     block: { guard: 75, slow: 0.7 },
     // uses: how many can be had one after another; each comes back on its own, one every `cd` seconds.
     ability: { id: 'dash', name: 'Bound', cd: 5, uses: 3, desc: 'A quick dash in the direction you are moving. Three in a row, then one back every 5 seconds.' },
@@ -34,7 +34,7 @@ export const SPECIES = {
   mole: {
     name: 'Mole', role: 'Sapper', blurb: 'Sturdy digger. Powder kegs blow holes in anything.',
     hp: 125, speed: 4.9, jump: 5.8, radius: 0.44,
-    weapon: { kind: 'melee', name: 'Pick', dmg: 24, range: 2.2, arc: 0.7, windup: 0.3, recover: 0.5, structure: 2.6, cleave: 1, leap: true },
+    weapon: { kind: 'melee', name: 'Pick', dmg: 24, range: 2.2, arc: 0.7, windup: 0.4, recover: 0.5, structure: 2.6, cleave: 1, leap: true },
     block: { guard: 105, slow: 0.5 },
     ability: { id: 'keg', name: 'Powder Keg', cd: 11, desc: 'Throw a lit keg. It blasts walls and anyone standing near.' },
   },
@@ -59,7 +59,7 @@ export const COMBO = [
 ];
 // Holding the attack button draws back for a lunge; letting go throws you forward into a thrust.
 // hold: how long a press must be held before it counts as a hold; full: seconds to a full charge.
-export const LUNGE = { hold: 0.26, full: 0.6, wind: 0.13, rec: 0.55, speed: 13, time: 0.2, dmgMin: 1.3, dmgMax: 1.9, range: 0.8, arc: 0.55 };
+export const LUNGE = { hold: 0.26, full: 0.75, wind: 0.13, rec: 0.55, speed: 13, time: 0.2, dmgMin: 1.3, dmgMax: 1.9, range: 0.8, arc: 0.55 };
 // Heavy two-fisted weapons (leap: true) don't thrust: they spring off the ground with the weapon
 // overhead and bring it down as they land. `vy` is the spring; the blow falls just before landing.
 export const LEAP = { wind: 0.42, rec: 0.6, vy: 5.4, speed: 8.5, dmgMin: 1.3, dmgMax: 1.9, range: 0.5, arc: 1.2, cleave: 1 };
@@ -68,7 +68,7 @@ export const lungeFor = (w) => (w.leap ? LEAP : LUNGE);
 // the one who swung sits out the rest of the swing. Whoever guarded it has `window` seconds in which a press of the
 // attack button, guard still up or not, answers with a riposte: the first blow of a combo, but quicker (`wind` x the
 // weapon's own wind-up). A combo goes on from it as from a first blow.
-export const RIPOSTE = { window: 0.6, wind: 0.55 };
+export const RIPOSTE = { window: 0.6, wind: 0.41 };
 // The perfect block: a guard that goes up, on a fresh press of the button, no more than `window` seconds before the
 // blow lands. It costs the guard nothing (and gives `back` of the whole of it back); whoever swung is thrown off
 // balance for `stagger` seconds, unable to move, strike or guard (a badger's charge stops dead, `charge` seconds); and
@@ -79,13 +79,45 @@ export const RIPOSTE = { window: 0.6, wind: 0.55 };
 export const PERFECT = { window: 0.3, again: 0.8, stagger: 0.5, charge: 0.8, rip: 1.3, back: 0.15, bot: 0.2 };
 // The combo step a press during this one carries on into, or -1 if it ends here. (4 is the riposte.)
 export const nextStep = (step) => (step === 4 ? 1 : step < 2 ? step + 1 : -1);
-// Wind-up, recovery and chain point for a combo step (0..2), the lunge (3) or a riposte (4).
-export function swingDef(w, step) {
-  if (step === 3) { const L = lungeFor(w); return { windup: L.wind, recover: L.rec, chain: 9 }; }
+// Wind-up, recovery and chain point for a combo step (0..2), the lunge (3) or a riposte (4). miss: the blow landed
+// on nothing, so its recovery is the longer one (MISS).
+export function swingDef(w, step, miss = false) {
+  const k = miss ? MISS.rec : 1;
+  if (step === 3) { const L = lungeFor(w); return { windup: L.wind, recover: L.rec * k, chain: 9 }; }
   const c = COMBO[step === 4 ? 0 : step] || COMBO[0];
-  const windup = w.windup * c.wind * (step === 4 ? RIPOSTE.wind : 1), recover = w.recover * c.rec;
+  const windup = w.windup * c.wind * (step === 4 ? RIPOSTE.wind : 1), recover = w.recover * c.rec * k;
   return { windup, recover, chain: windup + recover * c.chain };
 }
+
+// ---- who has the upper hand (round two of the fights) ----
+// The first blow wins the exchange. A blade landing clean (not on a guard) on a creature that's winding up a blow of
+// its own knocks that blow away, and so does one that catches a lunge being drawn back or a bow being drawn. (A lunge
+// or a leap already let go is past stopping; so is a riposte, which is what a guard earns; and so is a blow that
+// would have landed in the same instant: then both land.) Whoever is struck reels for `time` seconds: free to move and to guard, but not to begin an attack. A press
+// while reeling isn't lost; the blow starts the moment the reeling ends. A blow held on the guard ends it at once,
+// with the usual moment to hit back.
+// With two wolves, the second blow of a combo lands 0.54 s after the first and the third 0.83 s after the second, and
+// a fresh swing takes 0.38 s to land: so the one struck (0.88 s to its own blow) can't out-swing what's coming and has
+// to guard it (or get out of the way). These move with the weapons' wind-ups: change one and check the others, and
+// that a quick blow still lands well before a draw-back begun at the same moment can smash (CRUSH, below).
+export const REEL = { time: 0.5 };
+// A charged blow goes through a guard. A lunge or a leap drawn back at least `charge` of the way (0.71 s of holding
+// the button) that lands on a held guard breaks it outright, and `dmg` of its harm goes through. A perfect block
+// still stops all of it; so does stepping out of the way; and a quick blow that lands while it's being drawn back
+// knocks it away. So: a quick blow beats a charge, a charge beats a guard, and a guard beats a quick blow.
+export const CRUSH = { charge: 0.6, dmg: 0.6 };
+// A swing that lands on nothing (no creature, no guard, no wood) costs: its recovery takes `rec` times as long, and
+// no blow chains on from it.
+export const MISS = { rec: 1.4 };
+// How bots play it. struck: how often one hit by a blade from the front gets its guard up while it reels (for
+// `guardFor` seconds, from..to: long enough that a player who sees it go up can answer with a charged blow). crush: how often, finding a foe sat behind its guard for `sat` seconds, it draws
+// right back to smash through (and thinks again every `again` seconds while the guard stays up). cut, away: seeing its foe draw back for a lunge, how often it steps in with a quick
+// blow to knock it away, or backs off out of reach (the rest of the time it stands and takes it); `see` seconds
+// (from..to) before it does either. hitBack: how often it hits back off a blow its guard has held; rip: seconds
+// (from..to) before it does: late enough that a
+// player whose blow was stopped can get a guard up for it, once their own swing is done. press: how often it carries a
+// combo on from one blow to the next. read: how often it gets its guard up for a swing it sees coming.
+export const WITS = { struck: 0.55, guardFor: [0.9, 1.4], crush: 0.5, sat: 0.3, again: [0.9, 1.6], cut: 0.35, away: 0.25, see: [0.12, 0.3], hitBack: 0.45, rip: [0.26, 0.5], press: 0.5, read: 0.35 };
 
 // Defenders mending the palisade and the gate: seconds of work to raise a broken piece, how whole it is when
 // it goes back up, and how fast a damaged one is made good.
@@ -122,6 +154,23 @@ export const DOWN = { time: 12, hp: 40, speed: 1.35, fall: 0.8, grace: 0.7, quit
 // every `botGap` seconds at most): it brings no bot any sooner, it only tells the player where to go.
 // thanksT: how long after being got up a cheer says thanks to whoever did it.
 export const CHEER = { gap: 0.9, reach: 11, answers: 5, again: 4, clear: 14, heard: 6, call: 28, five: 2.4, fiveT: 1.2, botCall: 14, botGap: 5, thanksT: 4 };
+
+// Bots take turns. At most `cap` of them swing a blade at any one creature at a time: a bot asks before each swing it
+// starts at a foe on its feet, and keeps its place for one run of blows (a combo, or a lunge). If another was waiting
+// when that run ends it stands aside: nobody starts a swing at that foe for `beat` seconds, and it can't ask again
+// for `rest`. keep: how long a place lasts with no swing begun (a bot that's guarding or has backed off loses it).
+// Those waiting circle `ring` metres outside their own reach, behind their guard `guard` of the time, and in choosing
+// who to go for a foe one of their side is already at counts as `spread` metres farther off.
+// Players swing when they like, bows and crossbows shoot when they like, and a riposte is nobody's turn.
+export const TURNS = { cap: 1, keep: 0.7, beat: 0.4, rest: 1.0, ring: 0.9, guard: 0.5, spread: 5 };
+
+// Health comes back between fights: left alone for `wait` seconds (nothing landing on them or their guard), a creature
+// on its feet gets `rate` of its whole health back each second.
+export const REGEN = { wait: 5, rate: 0.1 };
+
+// The heavy blows (the third of a combo, a lunge, a leap) throw whoever they catch back: `speed` along the ground and
+// `up` off it, about 0.7 m in all. A guard that stops the blow stops this too.
+export const SHOVE = { speed: 5, up: 2 };
 
 // How a bot sees: within `half` radians of where it's facing, and nothing in between.
 export const SIGHT = { half: 1.05 };

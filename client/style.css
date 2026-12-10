@@ -269,6 +269,11 @@ button.big { transition: transform .12s, box-shadow .12s; }
 body.ko #view { filter: saturate(0.25) brightness(0.92); }
 
 #draw-ring.full { animation: drawfull .35s ease-out; }
+#draw-ring.crush { stroke: #f6d36b; stroke-width: 3.6; }
+#crosshair.reel { animation: reel .5s ease-out; }
+#crosshair.reel path:nth-of-type(2) { stroke: #e9835c; }
+@keyframes reel { 0% { transform: translate(-50%, -50%) rotate(-24deg) scale(1.35); } 100% { transform: translate(-50%, -50%); } }
+.tb.attack.reel { filter: saturate(.35) brightness(.8); }
 @keyframes drawfull { 0% { stroke: #f6d36b; stroke-width: 5; } 100% { stroke: #fbf1d8; stroke-width: 2.4; } }
 
 /* ---- Conquest ---- */

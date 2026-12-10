@@ -9,7 +9,7 @@
 //  - Standing still next to a fallen friend gets them up; defending, standing still by a broken wall mends it.
 //  - Any button attacks as well, for anyone who wants to press one.
 // All of it is done here, as input: to the server a Kid Gloves player is an ordinary one.
-import { SPECIES, EYE_H, DOWN, KICK } from '../../shared/species.js';
+import { SPECIES, EYE_H, DOWN, KICK, LUNGE, CRUSH } from '../../shared/species.js';
 import { Nav } from '../../server/nav.js';
 
 const TAU = Math.PI * 2;
@@ -38,7 +38,7 @@ export class KidGloves {
   // A fresh life: nothing carried over.
   reset() {
     this.turnV = 0; this.uturn = null; this.target = null; this.findT = 0; this.noLockT = 0;
-    this.pulseT = 0; this.stuckT = 0; this.jumpT = 0; this.kickT = 0; this.idleT = 0; this.skillAt = -9;
+    this.pulseT = 0; this.stuckT = 0; this.jumpT = 0; this.kickT = 0; this.idleT = 0; this.skillAt = -9; this.guardT = 0; this.satT = 0;
     this.path = null; this.pathI = 0; this.pathT = 0; this.goal = null; this.goalAt = -9; this.printT = 0; this.printS = 0; this.side = 1;
     this.mendT = 0; this.mendYaw = null; this.tv = null; this.piece = -1; this.hop = null; this.stopAt = null; this.ownWayT = 0;
   }
@@ -197,8 +197,23 @@ export class KidGloves {
     const err = Math.hypot(wrap(tgt.yawT - (G.yaw + out.dyaw)) * Math.cos(G.pitch), tgt.pitchT - (G.pitch + out.dpitch));
     const cone = Math.max(0.05, Math.atan(0.5 / Math.max(0.5, tgt.d)));
     if (w.kind === 'melee') {
+      const near = tgt.d < w.range + 0.35 && err < 0.45, a = G.r.avatars.get(tgt.id);
+      const tap = () => { this.pulseT += dt; out.attack = out.attack || this.pulseT % 0.18 < 0.09; };
+      // Struck, and reeling from it: no blow of its own can start, so up goes the guard, and it stays up a moment for
+      // the blow that follows. One held on it is answered straight away (the riposte).
+      if (p.reelT > 0) this.guardT = 0.5; else this.guardT = Math.max(0, this.guardT - dt);
+      // How long the one in front has sat behind its guard.
+      this.satT = a && a.wasBlocking && !tgt.down && near ? this.satT + dt : 0;
+      if (sp.block && !p.guardOut && this.guardT > 0 && p.lungeC < 0 && tgt.d < w.range + 2) {
+        out.block = true;
+        if (p.ripT > 0 && near) tap(); else this.pulseT = 0;
+      } else if (p.lungeC >= 0 || (this.satT > 0.35 && p.swing < 0)) {
+        // A guard in the way: draw back until the blow will smash through it (CRUSH), then let go.
+        out.attack = out.attack || p.lungeC < CRUSH.charge * LUNGE.full + 0.05;
+        this.pulseT = 0;
+      }
       // Quick taps chain the three blows (a press held past a quarter second would draw back for a lunge instead).
-      if (tgt.d < w.range + 0.35 && err < 0.45) { this.pulseT += dt; out.attack = out.attack || this.pulseT % 0.18 < 0.09; }
+      else if (near) tap();
       else this.pulseT = 0;
     } else if (w.kind === 'bow') {
       // Draw while they're there, and loose once drawn far enough and on them. (Holding through the reload is fine.)

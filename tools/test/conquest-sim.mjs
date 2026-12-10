@@ -40,7 +40,9 @@ for (let m = 0; m < N; m++) {
   ok(`#${seed} tickets never come back`, rising === 0, rising);
   ok(`#${seed} nobody leaves the world`, lost === 0, lost);
   ok(`#${seed} both sides take banners`, caps[0] > 0 && caps[1] > 0, caps);
-  ok(`#${seed} creatures get knocked out`, kos[0] > 0 && kos[1] > 0, kos);
+  // (Two a side, the better pair can go a whole battle without one of them going out, now that health comes back
+  // between fights: about 1 battle in 80. From three a side up, both sides always lose somebody.)
+  ok(`#${seed} creatures get knocked out`, SIZE <= 2 ? kos[0] + kos[1] > 0 : kos[0] > 0 && kos[1] > 0, kos);
   ok(`#${seed} tickets get spent`, g.results[0] < start || g.results[1] < start, g.results);
   wins[winner === -1 ? 2 : winner]++;
   console.log(`#${seed} ${SIZE}v${SIZE}: winner ${winner} after ${(secs / 60).toFixed(1)} min, tickets ${g.results.join('-')} of ${start}, banners taken ${caps.join('/')}, knock-outs ${kos.join('/')} (${wall.toFixed(1)} s to run)`);

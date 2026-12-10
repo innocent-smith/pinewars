@@ -3,7 +3,7 @@
 // way; defenders hold posts inside the fort and engage whoever comes near. They know only what they could:
 // foes in front of them with nothing in between (noticed after a moment), where they last saw one, and which
 // way a blow came from.
-import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, CHEER, swingDef } from '../shared/species.js';
+import { SPECIES, EYE_H, MEND, DOWN, SIGHT, KICK, BAR, RIPOSTE, CHEER, TURNS, GUARD, LUNGE, CRUSH, WITS, swingDef, lungeFor } from '../shared/species.js';
 import { BTN } from '../shared/sim.js';
 import { RAM, along, ends, fromRam } from '../shared/ram.js';
 import { SWARM } from '../shared/pickups.js';
@@ -178,7 +178,7 @@ export class Bot {
   // Who to go for, of those it has noticed.
   pickTarget(atk) {
     const g = this.game, P = this.P, st = P.st;
-    const o = g.cq ? g.map.objective : this.ring().o;
+    const o = g.cq ? g.map.objective : this.ring().o, melee = SPECIES[st.species].weapon.kind === 'melee';
     let best = null, bs = 1e9;
     for (const [id, K] of this.known) {
       const Q = g.players.get(id);
@@ -192,6 +192,7 @@ export class Bot {
       if (!atk && Math.hypot(K.x - o.x, K.z - o.z) < o.r + 2) score -= 12; // defenders mind the banner (or the outpost) first
       if (atk && (Q.st.build >= 0 || Q.st.help)) score -= 6; // whoever's putting the wall, or a friend, back up
       if (this.target === id) score -= 3; // stick with a target
+      if (melee && !Q.st.down && g.turnTaken(id, P)) score += TURNS.spread; // one of ours is at them already: look for another
       if (this.t - K.last > 0.5) score += 8; // someone in view comes before someone who isn't
       if (score < bs) { bs = score; best = id; }
     }
@@ -220,9 +221,12 @@ export class Bot {
     // A blow held on the guard: hit straight back, a beat later, more often than not; otherwise keep the guard up
     // a moment (a press while the chance to riposte lasts would riposte anyway).
     if (guarded && o.melee && SPECIES[st.species].weapon.kind === 'melee') {
-      if (Math.random() < 0.55) this.ripAt = this.t + rnd(0.14, 0.32);
+      if (Math.random() < WITS.hitBack) this.ripAt = this.t + rnd(...WITS.rip);
       else { this.ripAt = 0; this.blockUntil = Math.max(this.blockUntil, this.t + RIPOSTE.window + 0.05); }
     }
+    // Struck by a blade from in front, it reels (REEL) and can't swing back in time: most often the guard goes up to
+    // meet the next blow, and it may hit back off that.
+    if (!guarded && o.melee && o.facing > GUARD.face && SPECIES[st.species].block && !st.guardOut && Math.random() < WITS.struck) { this.blockUntil = Math.max(this.blockUntil, this.t + rnd(...WITS.guardFor)); this.lungeUntil = 0; }
     if (!o.from || (P && P.team === this.P.team)) return;
     const [x, z] = o.from;
     if (this.angleTo(x, z) < SIGHT.half * 0.8 && (guarded || this.seeing)) return; // it's looking that way already
@@ -689,9 +693,22 @@ export class Bot {
     // Read the other fighter's swing and block it sometimes.
     const tw = SPECIES[q.species].weapon;
     const tWind = tw.kind === 'melee' ? swingDef(tw, q.combo).windup : 0;
+    // (Not a lunge drawn right back: that goes through a guard. Better out of its way.)
+    const smash = tw.kind === 'melee' && q.swing >= 0 && q.combo === 3 && q.lungeK >= CRUSH.charge;
     if (sp.block && !st.guardOut && q.swing >= 0 && tw.kind === 'melee' && q.swing < tWind && d < tw.range + 1 && this.seenSwing !== q.swingN) {
       this.seenSwing = q.swingN;
-      if (Math.random() < 0.45) this.blockUntil = this.t + tWind + 0.12;
+      if (smash) { if (this.t < this.blockUntil && Math.random() < 0.5) this.blockUntil = 0; }
+      else if (Math.random() < WITS.read) this.blockUntil = this.t + tWind + 0.12;
+    }
+    // Its foe drawing back for a lunge: step in with a quick blow to knock it away, or get back out of reach, or
+    // (the rest of the time) stand there and take it. One choice per draw, made after a moment's look.
+    let cut = false;
+    if (tw.kind === 'melee' && q.lungeC >= 0 && d < tw.range + 3) {
+      if (this.backSeen !== q.swingN) { this.backSeen = q.swingN; const r = Math.random(); this.backPlan = r < WITS.cut ? 1 : r < WITS.cut + WITS.away ? 2 : 0; this.backAt = this.t + rnd(...WITS.see); }
+      if (this.t >= this.backAt && this.backPlan) {
+        if (this.backPlan === 1 && d < range + 0.4) { cut = true; this.blockUntil = 0; this.lungeUntil = 0; }
+        else { cmd.mz = -1; cmd.mx = this.strafe * 0.6; }
+      }
     }
     // A foe a few steps off: now and then hold the button to draw back, then lunge in.
     if (this.t >= this.lungeUntil && st.swing < 0 && st.lungeC < 0 && d > range + 0.6 && d < range + 2.6 && off < 0.2 && Math.random() < dt * 0.5) {
@@ -707,10 +724,34 @@ export class Bot {
       this.ripAt = 0;
       if (st.ripT > 0 && !(st.prevBtn & BTN.attack) && off < 0.6) { cmd.b |= BTN.attack | (st.guardOut ? 0 : BTN.block); this.blockUntil = 0; return; }
     }
+    // One blade at a time at any one foe (TURNS): it asks while a swing of its own runs, and when it's close enough
+    // to start one and not behind its guard. (Hitting back off the guard, above, is nobody's turn.)
+    const busy = st.swing >= 0 || st.lungeC >= 0, guarding = !!this.ripAt || this.t < this.blockUntil;
+    const mine = q.down || (busy || (!guarding && d < range + TURNS.ring + 0.6) ? g.myTurn(P, T) : !g.turnTaken(T.id, P));
+    if (!mine) { this.lungeUntil = 0; if (d < range + TURNS.ring + 2 && !cut) this.waitTurn(cmd, st, sp, d, range); }
+    // A foe sat behind its guard: draw right back and smash through it (CRUSH). A choice made when the guard has been
+    // up a moment, and again every second or so while it stays up.
+    if (!q.blocking) { this.satSince = -1; this.satNext = 0; } else if (!(this.satSince >= 0)) this.satSince = this.t;
+    if (mine && !guarding && q.blocking && this.t - this.satSince >= WITS.sat && this.t >= (this.satNext || 0) && this.t >= this.lungeUntil && st.swing < 0 && st.lungeC < 0 && st.reelT <= 0 && d < range + 1.5 && off < 0.3) {
+      this.satNext = this.t + rnd(...WITS.again);
+      if (Math.random() < WITS.crush) { this.lungeUntil = this.t + LUNGE.hold + CRUSH.charge * LUNGE.full + rnd(0.08, 0.3); this.crushing = true; }
+    }
+    if (this.t >= this.lungeUntil) this.crushing = false;
     if (this.ripAt && !st.guardOut) cmd.b |= BTN.block;
-    else if (this.t < this.lungeUntil) { cmd.b |= BTN.attack; cmd.mz = Math.max(cmd.mz, 0.6); }
+    // (Knocking a lunge away is nobody's turn either: it's that or be hit.)
+    else if (cut && st.swing < 0 && st.lungeC < 0) { if (!(st.prevBtn & BTN.attack) && off < 0.6) cmd.b |= BTN.attack; }
+    else if (this.t < this.lungeUntil) {
+      cmd.b |= BTN.attack;
+      if (!this.crushing) cmd.mz = Math.max(cmd.mz, 0.6);
+      else {
+        // Stand off as far as the blow will carry before it lands (a leap goes a good deal farther than a thrust).
+        const L = lungeFor(w), at = L.speed * (0.55 + 0.45 * 0.8) * L.wind + q.r + 0.5;
+        cmd.mz = d > at + 0.3 ? 0.6 : d < at - 0.2 ? -0.8 : 0; cmd.mx *= 0.4;
+      }
+    }
     else if (this.t < this.blockUntil && !st.guardOut) cmd.b |= BTN.block;
-    else if (d < range + 0.4 && off < 0.45) this.tap(cmd, st);
+    // (A guard just gone up in front of it: no fresh swing into that until it has sized it up, above.)
+    else if (mine && d < range + 0.4 && off < 0.45 && !(q.blocking && st.swing < 0 && this.t - this.satSince < WITS.sat)) this.tap(cmd, st);
 
     // Abilities.
     if (st.uses > 0) {
@@ -723,12 +764,21 @@ export class Bot {
     if (sp.doubleJump && st.onGround && d < 5 && Math.random() < 0.01) cmd.b |= BTN.jump;
   }
 
+  // Not its turn at this foe: circle just out of its own reach, behind the guard some of the time, and wait.
+  waitTurn(cmd, st, sp, d, range) {
+    const at = range + TURNS.ring;
+    cmd.mx = this.strafe * 0.8;
+    cmd.mz = d < at - 0.25 ? -0.6 : d > at + 0.35 ? 0.5 : 0;
+    if (this.t >= (this.waitRoll || 0)) { this.waitRoll = this.t + rnd(0.8, 1.6); this.waitGuard = Math.random() < TURNS.guard; }
+    if (this.waitGuard && sp.block && !st.guardOut && st.swing < 0) cmd.b |= BTN.block;
+  }
+
   // Melee bots tap the button (held, it would draw back for a lunge). Most of the time they keep a
   // combo going with a press during each swing; otherwise they let it lapse and start over.
   tap(cmd, st) {
     if (st.prevBtn & BTN.attack) return; // let go between presses
     if (st.swing >= 0) {
-      if (this.chainN !== st.swingN) { this.chainN = st.swingN; this.chainWant = Math.random() < 0.7; }
+      if (this.chainN !== st.swingN) { this.chainN = st.swingN; this.chainWant = Math.random() < WITS.press; }
       if (this.chainWant && !st.queued) cmd.b |= BTN.attack;
     } else if (st.lungeC < 0 && (this.chainWant || st.comboT <= 0)) cmd.b |= BTN.attack;
   }

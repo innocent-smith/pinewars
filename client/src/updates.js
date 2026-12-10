@@ -6,6 +6,25 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-09',
+    title: 'Fights that last, and that you can win by reading them',
+    items: [
+      '**One at a time:** bots no longer all swing at you at once. One comes at you while the others circle with their guards up and wait their turn, so being outnumbered is a fight and not a flash.',
+      '**Catch your breath:** stay out of trouble for 5 seconds and your health comes back, quickly. Knocked down, you still need a friend.',
+      '**Heavy blows send you flying:** the third blow of a combo, a lunge and a leap throw whoever they catch back off their feet. A guard stops it. Mind the riverbank.',
+      '**Hit first and their swing is gone:** a blade that lands knocks away the swing, lunge or bow shot the other was getting ready, and for a moment they can\'t start another. So when you\'re hit, block, then hit back off your block.',
+      '**Smash a block:** hold your attack until the ring at your crosshair turns gold, then let go. That lunge breaks right through a held block. Watch for a foe drawing back at you: hit them first or step away. A perfectly timed block still stops it.',
+      '**Don\'t swing at air:** a swing that hits nothing takes longer to recover from, and no combo follows it.',
+      '**A longer wind-up, a quicker cut:** every blade is drawn back for longer and then comes across fast. You have more time to see a blow coming and get your block up, and combos are a little slower for it. The hare is still the quickest paw in the valley.',
+      '**Swings that fill your view:** through your own eyes, a blade now comes in at one top corner and goes out at the far bottom one, with a bright streak along the whole cut. The view turns and opens with the blow, and a hit lands harder.',
+      '**A new sky:** snow peaks ring the valley, with one great one behind the fort. Clouds are heaped up and lit from wherever the sun is, the sun goes down between two mountains, and a full moon comes up across from it at dusk. Rain brings a proper gray sky.',
+      '**Deep woods all round:** past where you can walk, the hills are thick with pines right out into the haze, so the valley no longer ends in bare ground.',
+      '**Copses on the field:** both maps have new stands of trees on their flanks, a grove of birches on each side to steer by, and a clump or two on the way up the middle. They stop arrows and give you a way round. More pines, so more pine cones to throw.',
+      '**Kinder faces:** the heavy, scowling eyebrows are gone. Every creature has a slim tuft of its own fur there now, so nobody looks cross standing still.',
+      'Bots play by all of this: struck, they often block your next blow; turtle behind your block and they\'ll smash it; draw back in front of them and they may dart in. Kid Gloves blocks and hits back for little ones.',
+    ],
+  },
+  {
     date: '2026-12-08',
     title: 'Swings with the whole arm, cheers, a golden pumpkin and a livelier valley',
     items: [

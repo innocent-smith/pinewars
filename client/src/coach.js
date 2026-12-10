@@ -23,6 +23,7 @@ const MOVES = {
   lunge: { press: ['attack'], text: 'Hold, then let go' },
   block: { press: ['block'], text: 'Hold to block' },
   riposte: { press: ['block', 'attack'], text: 'Block, strike back' },
+  smash: { press: ['attack'], text: 'Hold longer: smash a block' },
   draw: { press: ['attack'], text: 'Hold, then let go' },
   kick: { press: ['kick'], text: 'Kick them back' },
   spray: { press: ['attack'], text: 'Shoot up close' },
@@ -43,7 +44,7 @@ export class Coach {
   start(sp, mode = this.mode, prep = false) {
     this.sp = sp; this.mode = mode;
     const s = SPECIES[sp], w = s.weapon.kind, skill = 'skill:' + sp;
-    const all = w === 'bow' ? ['draw', 'kick', skill] : w === 'crossbow' ? ['spray', skill, 'block'] : ['strike', 'lunge', 'block', 'riposte', skill];
+    const all = w === 'bow' ? ['draw', 'kick', skill] : w === 'crossbow' ? ['spray', skill, 'block'] : ['strike', 'lunge', 'block', 'riposte', 'smash', skill];
     this.queue = all.filter((id) => !this.done.has(id) && (id !== 'kick' || s.kick) && (id !== 'block' && id !== 'riposte' || s.block));
     if (!this.done.has('cheer')) { if (prep) this.queue.unshift('cheer'); else this.queue.push('cheer'); }
     this.cur = null; this.hide(); this.nextAt = performance.now() + FIRST;
