@@ -35,6 +35,8 @@ const server = http.createServer(async (req, res) => {
   let path = url.pathname;
   // Invite links look like /r/CODE; they load the same page.
   if (path === '/' || path.startsWith('/r/')) path = '/index.html';
+  // Couch play: up to four players on one screen (its panels are this same game page, at /?seat=N).
+  if (path === '/couch') path = '/couch.html';
   const file = normalize(join(ROOT, path));
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
   try {

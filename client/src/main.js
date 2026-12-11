@@ -1,4 +1,5 @@
 // Pine Wars client entry: boots the scene, runs menus and lobby, and hands off to the match.
+import { SEAT, couch } from './seat.js'; // (first: a couch panel sets itself up before anything else runs)
 import { World } from '../../shared/physics.js';
 import { MAP, setMap } from './map-instance.js';
 import { Renderer } from './render/renderer.js';
@@ -8,7 +9,7 @@ import { ClientGame } from './game.js';
 import { Merge } from './lines.js';
 import { renderPortraits } from './portraits.js';
 import { TitleCast, TITLE_TOD, LINES } from './titlecast.js';
-import { initAudio, makeSounds, made, renderLive, play, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
+import { initAudio, setQuiet, makeSounds, made, renderLive, play, setVolume, setMusicVolume, loadTheme, startMusic, stopMusic, startAmbience, stopAmbience, peak, SOUND_NAMES, voice, setRush, setOccluder } from './audio.js';
 import { paperCanvas } from './art/paint2d.js';
 import { useRecorded } from './sound-files.js';
 import { UPDATES } from './updates.js';
@@ -31,9 +32,10 @@ const canvas = $('#view');
 let renderer;
 try { renderer = new Renderer(canvas, world, settings.quality); }
 catch (e) { $('#loading p').textContent = "This browser can't draw the 3D forest (WebGL is off or unsupported)."; throw e; }
-renderer.capWide = coarse;
+renderer.capWide = coarse || !!SEAT; // (a couch panel can be much wider than it's tall: keep the sides of the view where they were)
 const ui = new UI();
 const input = new Input(canvas, $('#touch'));
+if (SEAT) { input.padFrom = () => couch.pad(SEAT); input.mode = 'pad'; setQuiet(true); }
 // One look speed became three (mouse, controller, touch): each starts from the old one.
 for (const k of ['sensMouse', 'sensPad', 'sensTouch']) if (settings[k] == null) settings[k] = settings.sens;
 Reflect.deleteProperty(settings, 'sens');
@@ -257,6 +259,7 @@ function handle(m) {
       }
       ui.show('title');
       $('#title-err').textContent = m.msg;
+      if (SEAT) couch.report(SEAT, { room: null, state: 'title', err: m.code });
       break;
     case 'room': {
       const first = !room;
@@ -278,6 +281,7 @@ function handle(m) {
       if (me && !game.active) { cast.setTeam(me.team); cast.choose(me.sp, false); }
       $('#btn-p-lobby').hidden = m.host !== m.you;
       if (!$('#switch').hidden) ui.drawSwitch(room, game);
+      if (SEAT) couch.report(SEAT, { room: m.code, state: m.state });
       break;
     }
     case 'init': {
@@ -364,6 +368,8 @@ function leaveRoom() {
   ui.show('title');
   history.replaceState(null, '', '/');
   $('#btn-join-invite').hidden = true; $('#btn-quick').classList.add('primary', 'xl'); $('.join-row').hidden = false;
+  // (On a couch, leaving is getting up: the panel goes, and the controller can join again with A.)
+  if (SEAT) couch.leave(SEAT);
 }
 
 // A player's first few battles: words ride along with the HUD's pictures.
@@ -534,6 +540,8 @@ function openUpdates() {
   $('#btn-updates-close').focus({ preventScroll: true });
 }
 click('#btn-updates', openUpdates);
+// Couch play: up to four players on this screen, a controller each (couch.html).
+click('#btn-couch', () => { location.href = '/couch'; });
 click('#btn-updates-close', () => ui.overlay('updates', false));
 click('#btn-reconnect', () => { clearTimeout(retryT); retry = 0; ui.overlay('lost', false); const code = room && room.code; room = null; if (code) connect({ mode: 'join', code }); else ui.show('title'); });
 click('#btn-lost-home', () => { ui.overlay('lost', false); leaveRoom(); });
@@ -717,6 +725,27 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && gam
 
 // Every twenty seconds of play, tell the server how it's running (see `stat` there).
 setInterval(() => { if (game.active) game.report(Math.max(0, ...(net.merge ? [...net.merge.lines.values()].map((L) => L.late) : [0]))); }, 20000);
+
+// ---------- couch play ----------
+// A panel on a shared screen (seat.js, couch.js). The couch page says which panel leads (it picks the battle: the
+// others follow it into its room), which one makes the sound, and where to go.
+if (SEAT) {
+  window.__seat = {
+    join(code) {
+      if (room && room.code === code) return;
+      if (room || net.merge) {
+        leaving = true; clearTimeout(retryT); retry = 0;
+        net.send({ t: 'quit' }); net.close(); room = null;
+        endMatchView();
+        ['results', 'pause', 'lost', 'switch'].forEach((id) => ui.overlay(id, false));
+        ui.show('title');
+      }
+      connect({ mode: 'join', code });
+    },
+    sound(on) { setQuiet(!on); if (!on) return; initAudio(); if (game.active) startAmbience(); else startMusic(); },
+    lead(on, who) { document.documentElement.classList.toggle('lead', on); $('#seat-wait b').textContent = 'Player ' + who; },
+  };
+}
 
 // Hooks for automated testing.
 window.__pw = { cast, game, renderer, input, ui, get world() { return world; }, net, get room() { return room; }, SPECIES, audio: { made, renderLive, initAudio, play, peak, SOUND_NAMES, startMusic, stopMusic, startAmbience, voice, setRush, setOccluder } };

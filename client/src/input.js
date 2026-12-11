@@ -19,6 +19,8 @@ export class Input {
     // Kid Gloves: one stick moves (either stick on a controller, anywhere on a touch screen), and every button attacks.
     // The steering, aiming and the rest are done in kidgloves.js.
     this.kid = false;
+    // Couch play (seat.js): a panel on a shared screen plays by the controller the couch page gives it, and nothing else.
+    this.padFrom = null;
 
     addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -60,7 +62,7 @@ export class Input {
   }
 
   lock() {
-    if (this.mode === 'touch') return;
+    if (this.mode === 'touch' || this.padFrom) return;
     try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => { try { this.canvas.requestPointerLock(); } catch {} }); } catch {}
   }
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); }
@@ -142,6 +144,7 @@ export class Input {
 
   // ---------- controllers ----------
   pad() {
+    if (this.padFrom) return this.padFrom();
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) if (p && p.connected) return p;
     return null;

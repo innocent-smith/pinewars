@@ -6,6 +6,16 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-11',
+    title: 'Couch play: up to four on one screen',
+    items: [
+      '**Couch play:** the new couch button on the title screen splits one screen for up to four players, each with their own controller. Press **A** on a controller to sit down. Two players get the top and bottom halves, three or four get a quarter each.',
+      '**Player 1 picks the battle** and everyone else on the couch follows them into it. More players can join any time with A, even in the middle of a battle.',
+      '**Everyone keeps their own:** name, creature, settings and Kid Gloves are kept for each seat, so a little one can have Kid Gloves on while a big one doesn\'t.',
+      'Leave, in a player\'s own menu, gets them up off the couch. Sound comes from the first player\'s view only, so nothing plays four times over.',
+    ],
+  },
+  {
     date: '2026-12-09',
     title: 'Fights that last, and that you can win by reading them',
     items: [

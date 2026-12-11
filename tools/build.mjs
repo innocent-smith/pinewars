@@ -15,6 +15,8 @@ const r = await build({
 });
 // The sounds are made by a worker of its own (client/src/synth-worker.js).
 await build({ entryPoints: [root + 'client/src/synth-worker.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/synth.js', legalComments: 'none', logLevel: 'warning' });
+// Couch play's page (couch.html): it only holds the panels, each of which is the game page itself.
+await build({ entryPoints: [root + 'client/src/couch.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/couch.js', legalComments: 'none', logLevel: 'warning' });
 const css = readFileSync(root + 'client/style.css');
 writeFileSync(root + 'dist/style.css', css);
 // The recorded sounds (client/sounds/, from tools/ship-sounds.mjs) in one file, with an index of where each take is.
@@ -33,13 +35,19 @@ if (existsSync(SND + 'sounds.json')) {
 const THEME = root + 'client/music/theme.mp3';
 const theme = existsSync(THEME) ? readFileSync(THEME) : Buffer.alloc(0);
 if (theme.length) writeFileSync(root + 'dist/theme.mp3', theme); else rmSync(root + 'dist/theme.mp3', { force: true });
-const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(css).update(pack).update(theme).digest('hex').slice(0, 10);
+const id = createHash('sha1').update(readFileSync(root + 'dist/game.js')).update(readFileSync(root + 'dist/synth.js')).update(readFileSync(root + 'dist/couch.js')).update(readFileSync(root + 'client/couch.html')).update(css).update(pack).update(theme).digest('hex').slice(0, 10);
 const html = readFileSync(root + 'client/index.html', 'utf8')
   .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pw-build" content="${id}">`)
   .replace('href="/style.css"', `href="/style.css?v=${id}"`)
   .replace('src="/game.js"', `src="/game.js?v=${id}"`);
 if (!html.includes(`game.js?v=${id}`) || !html.includes(`style.css?v=${id}`)) throw new Error('build: asset URLs not stamped');
 writeFileSync(root + 'dist/index.html', html);
+const couch = readFileSync(root + 'client/couch.html', 'utf8')
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="pw-build" content="${id}">`)
+  .replace('href="/style.css"', `href="/style.css?v=${id}"`)
+  .replace('src="/couch.js"', `src="/couch.js?v=${id}"`);
+if (!couch.includes(`couch.js?v=${id}`) || !couch.includes(`style.css?v=${id}`)) throw new Error('build: couch asset URLs not stamped');
+writeFileSync(root + 'dist/couch.html', couch);
 // The commit it's built from too, so anyone can see what's live at /build.json (tools/ship.sh --status). The server
 // deploying itself passes PW_COMMIT (it builds from an export, with no .git); "dirty" means changes not committed.
 let commit = process.env.PW_COMMIT || '', dirty = false;

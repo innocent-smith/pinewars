@@ -8,7 +8,15 @@ import { SR, LEVEL } from './sound-levels.js';
 let ctx = null, master = null, sfx = null, amb = null, bedBus = null, mus = null, verb = null, noiseBuf = null;
 const vol = { master: 0.7, music: 0.5 };
 
+// Couch play: only one panel on a shared screen makes sound (the others would play every noise again). A quiet one
+// makes none until it's told otherwise.
+let quiet = false;
+export function setQuiet(on) {
+  quiet = !!on;
+  if (quiet && ctx && ctx.state === 'running') ctx.suspend();
+}
 export function initAudio() {
+  if (quiet) return;
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;

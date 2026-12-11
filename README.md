@@ -238,6 +238,26 @@ device) that makes the game playable by a small child with one stick, like the e
 It's all done on the page as input (`client/src/kidgloves.js`), so to the server a Kid Gloves player is an ordinary one.
 Test: `node tools/scratch/kid-live.mjs` and `kid-live2.mjs` (a local `PW_DEV=1` server, a pretend controller).
 
+## Couch play
+
+Up to four players on one screen, a controller each: the couch button on the title screen (hidden on phones) opens
+`/couch`. A controller nobody is using presses **A** to sit down. One player fills the screen, two get the top and
+bottom halves, three or four get a quarter each (with three, the empty quarter says who can join).
+
+Each panel is the game page itself in a frame (`/?seat=N`), so it plays exactly as the game does alone and the server
+sees four ordinary players. `client/src/couch.js` (the couch page) seats players, hands each panel its own controller,
+lays them out and keeps them together: the lowest-numbered player leads (picks the battle on their own title screen)
+and the rest follow them into their room; the others' title screens just say who's picking. Leave, in a player's own
+menu, gets that player up (their panel goes); the last one up brings back the start screen. Only the leader's panel
+makes sound, or every noise would play four times.
+
+`client/src/seat.js` sets a panel up before anything else runs: controller only (no keys, mouse or touch), its own
+storage from player 2 on (name, creature, settings, Kid Gloves, tips seen: each stored under `seatN:`), and its own
+focus (a page has only one focused frame, so the button a controller is on is marked with a `vfocus` class and stands
+in for `document.activeElement`). Test: `node tools/scratch/couch-test.mjs` (a local `PW_DEV=1` server, four pretend
+controllers). Every panel runs its own copy of the game on one browser thread, so four take a good deal more
+computer than one.
+
 ## Running it yourself
 
 Needs Node 20 or newer.

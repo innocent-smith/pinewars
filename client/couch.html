@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2a1d15">
+<title>Pine Wars: couch play</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 12 34h10L8 52h48L42 34h10z' fill='%233f6b4a' stroke='%232a1d15' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='28' y='52' width='8' height='9' fill='%237a4f33' stroke='%232a1d15' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@600;800&family=Alegreya+Sans:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="couch">
+<!-- Up to four players on one screen: each panel is the game itself (/?seat=N), played with its own controller. -->
+<main id="couch"></main>
+<p id="couch-join" hidden>Another player? Press <span class="padglyph">A</span></p>
+<section id="couch-start" class="screen">
+  <h1 class="wordmark">Pine Wars</h1>
+  <div class="card">
+    <h2>Couch play</h2>
+    <p>Up to four players on this screen, a controller each.</p>
+    <p class="press">Press <span class="padglyph">A</span> on a controller to join</p>
+    <p class="note">Player 1 picks the battle and everyone else follows. More players can join any time with A. Leave, in a player's own menu, gets them up off the couch.</p>
+    <p class="note" id="couch-sound" hidden>The sound comes on after a click or a key press.</p>
+    <p class="note"><a href="/">Back to Pine Wars</a></p>
+  </div>
+</section>
+<script src="/couch.js"></script>
+</body>
+</html>
