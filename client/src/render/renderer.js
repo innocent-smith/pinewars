@@ -47,7 +47,7 @@ export class Renderer {
     // Phones smooth edges for next to nothing, so they do that too.
     const touch = matchMedia('(pointer: coarse)').matches, dpr = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : touch ? 1.75 : 1);
     this.sharps = [dpr, dpr * 0.8, dpr * 0.64, 1].map((q) => Math.max(1, q)).filter((q, i, l) => l.indexOf(q) === i);
-    this.sharpAt = 0; try { this.sharpAt = Math.min(this.sharps.length - 1, +sessionStorage.getItem('pw.sharp.' + quality) || 0); } catch {}
+    this.sharpAt = 0; try { this.sharpAt = Math.min(this.sharps.length - 1, +sessionStorage.getItem('pw.sharp.' + quality) || 0); this.sharpLock = sessionStorage.getItem('pw.sharpLock.' + quality) === '1'; } catch {}
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high' || touch, powerPreference: 'high-performance' });
     plantLook.soft = quality === 'high' || touch; // (the picture is smoothed, so plant cards can have feathered edges)
     this.renderer.setPixelRatio(this.sharps[this.sharpAt]);
@@ -567,6 +567,34 @@ export class Renderer {
     p.addScaledVector(rx, Math.round(a / step) * step - a).addScaledVector(up, Math.round(b / step) * step - b);
     sun.target.position.copy(p); sun.position.copy(p).addScaledVector(d, 95);
     sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+  }
+  // A step coarser each time it can't keep up (judged over a few seconds of real play), but only while that helps. A
+  // step that hasn't made frames at least a tenth quicker six seconds on is taken back, and no more are tried: the time
+  // is going on something other than the pixels (as on an iPad, where it went down to half its sharpness and was no
+  // quicker), and a soft picture for nothing looks foggy.
+  keepUp(dt) {
+    if (this.sharpLock || this.keepShadows) return;
+    const q = dt < 0.5 ? dt : 0.016, busy = this.avatars.size > 2;
+    // How long a frame takes in a fight, smoothed over a couple of seconds.
+    if (busy) this.frameS = this.frameS == null ? q : this.frameS + (q - this.frameS) * Math.min(1, q / 2);
+    const T = this.sharpTry;
+    if (T) {
+      if (busy) T.after += q;
+      if (T.after < 6) return;
+      this.sharpTry = null;
+      if (this.frameS > T.before * 0.9) this.setSharp(T.from, true); else this.setSharp(this.sharpAt);
+      return;
+    }
+    if (this.sharpAt >= this.sharps.length - 1) return;
+    this.dragFor = busy && q > 1 / 44 ? (this.dragFor || 0) + q : Math.max(0, (this.dragFor || 0) - q * 2);
+    if (this.dragFor > 4) { this.dragFor = 0; this.sharpTry = { from: this.sharpAt, before: this.frameS, after: 0 }; this.setSharp(this.sharpAt + 1, false, false); }
+  }
+  // Draw at sharpness step i (0 is the finest); `lock`: and stay there. Kept for the rest of the visit (`keep`; a step
+  // still on trial isn't).
+  setSharp(i, lock = false, keep = true) {
+    if (i !== this.sharpAt) { this.sharpAt = i; this.thinTurf(); this.renderer.setPixelRatio(this.sharps[i]); }
+    if (lock) this.sharpLock = true;
+    if (keep) try { sessionStorage.setItem('pw.sharp.' + this.quality, i); if (lock) sessionStorage.setItem('pw.sharpLock.' + this.quality, '1'); } catch {}
   }
   dropShadows() { this.shadows = false; this.light.sun.castShadow = false; this.renderer.shadowMap.enabled = false; this.thinTurf(); this.applyTimeOfDay(); }
   // A machine that can't keep up gets less turf as well: about half once it has given up its shadows, and less again
@@ -1392,11 +1420,7 @@ export class Renderer {
       if (this.slowFor > 5 && !this.keepShadows) this.dropShadows();
       else if (((this._sf2 = (this._sf2 || 0) + 1) & 1) || fast > 1 / 70) { this.placeSun(); r.shadowMap.needsUpdate = true; }
     }
-    else if (this.sharpAt < this.sharps.length - 1) {
-      const q = dt < 0.5 ? dt : 0.016;
-      this.dragFor = this.avatars.size > 2 && q > 1 / 44 ? (this.dragFor || 0) + q : Math.max(0, (this.dragFor || 0) - q * 2);
-      if (this.dragFor > 4 && !this.keepShadows) { this.dragFor = 0; this.sharpAt++; this.thinTurf(); this.renderer.setPixelRatio(this.sharps[this.sharpAt]); try { sessionStorage.setItem('pw.sharp.' + this.quality, this.sharpAt); } catch {} }
-    }
+    else this.keepUp(dt);
     // The turf is laid where the viewer is looking, as the last thing before the picture's drawn.
     if (this.turf) this.turf.userData.place(this.camera);
     r.clear();
