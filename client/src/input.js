@@ -16,9 +16,11 @@ export class Input {
     this.onPause = null; this.onBoard = null; this.onSwitch = null; this.onCheer = null;
     this.padPrev = [];
     this.padLookX = 0; this.padLookY = 0;
-    // Kid Gloves: one stick moves (either stick on a controller, anywhere on a touch screen), and every button attacks.
-    // The steering, aiming and the rest are done in kidgloves.js.
+    // Kid Gloves: one stick moves (either stick on a controller), and every button attacks. On a touch screen there's no
+    // stick: a finger on the picture marks where to go (kidTouch: where it is, whether it's still down, and a count of
+    // touches so a quick tap between two frames isn't missed). The steering, aiming and the rest are done in kidgloves.js.
     this.kid = false;
+    this.kidTouch = null;
     // Couch play (seat.js): a panel on a shared screen plays by the controller the couch page gives it, and nothing else.
     this.padFrom = null;
 
@@ -38,7 +40,7 @@ export class Input {
       this.keys[e.code] = false;
       if (e.code === 'Tab' && this.enabled) { e.preventDefault(); this.onBoard && this.onBoard(false); }
     });
-    addEventListener('blur', () => { this.keys = Object.create(null); this.mouseL = this.mouseR = false; this.abTaps = 0; });
+    addEventListener('blur', () => { this.keys = Object.create(null); this.mouseL = this.mouseR = false; this.abTaps = 0; if (this.kidTouch) this.kidTouch.down = false; });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.enabled) return;
       this.mode = 'kbm';
@@ -89,9 +91,12 @@ export class Input {
           else (this.t.btns || (this.t.btns = new Map())).set(tc.identifier, { k, el: btn, x: tc.clientX, y: tc.clientY, far: 0 });
           continue;
         }
-        // (Kid Gloves: a thumb anywhere moves, and a second one attacks.)
-        if (this.kid && this.t.move && !this.t.kidAtk) { this.t.kidAtk = tc.identifier; this.t.held.attack = true; continue; }
-        if ((this.kid || zoneOf(tc.clientX) === 'move') && !this.t.move) {
+        // (Kid Gloves: a finger on the picture is where to go. The newest finger is the one that counts.)
+        if (this.kid) {
+          this.kidTouch = { id: tc.identifier, x: tc.clientX, y: tc.clientY, ox: tc.clientX, oy: tc.clientY, at: performance.now(), down: true, seq: (this.kidTouch ? this.kidTouch.seq : 0) + 1 };
+          continue;
+        }
+        if (zoneOf(tc.clientX) === 'move' && !this.t.move) {
           this.t.move = { id: tc.identifier, ox: tc.clientX, oy: tc.clientY, x: tc.clientX, y: tc.clientY };
           stick.style.left = tc.clientX + 'px'; stick.style.top = tc.clientY + 'px'; stick.classList.add('on');
           knob.style.transform = 'translate(-50%, -50%)';
@@ -101,8 +106,9 @@ export class Input {
     }, { passive: false });
     root.addEventListener('touchmove', (e) => {
       for (const tc of e.changedTouches) {
-        const m = this.t.move, l = this.t.look, a = this.t.attack;
-        if (m && tc.identifier === m.id) {
+        const m = this.t.move, l = this.t.look, a = this.t.attack, kt = this.kidTouch;
+        if (kt && kt.down && tc.identifier === kt.id) { kt.x = tc.clientX; kt.y = tc.clientY; }
+        else if (m && tc.identifier === m.id) {
           m.x = tc.clientX; m.y = tc.clientY;
           let dx = m.x - m.ox, dy = m.y - m.oy; const d = Math.hypot(dx, dy), max = 56;
           // Past the rim the stick comes along with the thumb, so turning back takes hold at once.
@@ -132,7 +138,7 @@ export class Input {
       for (const tc of e.changedTouches) {
         if (this.t.move && tc.identifier === this.t.move.id) { this.t.move = null; stick.classList.remove('on'); }
         if (this.t.look && tc.identifier === this.t.look.id) this.t.look = null;
-        if (this.t.kidAtk === tc.identifier) { this.t.kidAtk = null; this.t.held.attack = false; }
+        if (this.kidTouch && this.kidTouch.id === tc.identifier) this.kidTouch.down = false;
         if (this.t.attack && tc.identifier === this.t.attack.id) { this.t.held.attack = false; this.t.attack.el.classList.remove('down'); this.t.attack = null; }
         const b = this.t.btns && this.t.btns.get(tc.identifier);
         if (b) { this.t.held[b.k] = false; b.el.classList.remove('down'); this.t.btns.delete(tc.identifier); }

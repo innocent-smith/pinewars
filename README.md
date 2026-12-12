@@ -222,8 +222,11 @@ A setting for one player (its switch is on the choosing screen, in the lobby and
 device) that makes the game playable by a small child with one stick, like the easy steering in a kart game:
 
 - **Push the stick to go.** Up runs ahead, a lean curves that way, hard to the side turns on the spot, and pulling back
-  walks backwards. Let go and you stop. Either stick on a controller, a thumb anywhere on a
-  phone, or the arrow keys.
+  walks backwards. Let go and you stop. Either stick on a controller, or the arrow keys.
+- **On a touch screen, tap where to go.** There's no stick: the creature walks to the spot that was tapped (by the same
+  way-finding, round trees and walls and over the bridges), with a golden ring on it, and stops there. Tap a foe and it
+  goes after them; tap a crate, or a wall you're storming, and it breaks it. Keep a finger down and it keeps heading for
+  whatever is under the finger, so sliding the finger steers and holding it out to one side turns round that way.
 - **The way is followed for you** while the stick is up: to the outpost, banner or fort being fought over, by its
   bridges, round trees and walls, over little ledges with a hop, and never off the edge of a bridge. Golden paw prints
   lead the way.
@@ -236,7 +239,8 @@ device) that makes the game playable by a small child with one stick, like the e
   creature by themselves.
 
 It's all done on the page as input (`client/src/kidgloves.js`), so to the server a Kid Gloves player is an ordinary one.
-Test: `node tools/scratch/kid-live.mjs` and `kid-live2.mjs` (a local `PW_DEV=1` server, a pretend controller).
+Test: `node tools/scratch/kid-live.mjs` and `kid-live2.mjs` (a local `PW_DEV=1` server, a pretend controller), and
+`kid-tap.mjs` (the same with a pretend iPad's touches).
 
 ## Couch play
 

@@ -7,8 +7,9 @@
 export const UPDATES = [
   {
     date: '2026-12-12',
-    title: 'Couch play: pick your side',
+    title: 'Pick your side on the couch, and tap to go with Kid Gloves',
     items: [
+      '**Kid Gloves on a tablet or phone: tap where you want to go.** No more pretend stick. Tap a spot and your creature walks there by itself, round trees and walls and over the bridges, and stops. A golden ring marks the spot. Tap a foe to go after them. Keep your finger down and it keeps going toward your finger: slide it to steer, or hold it at the side of the screen to turn round.',
       '**Pick your side on the couch:** before joining Player 1\'s battle, each player chooses their side and creature. Each side says who on the couch is there already, so you can team up or take each other on.',
     ],
   },

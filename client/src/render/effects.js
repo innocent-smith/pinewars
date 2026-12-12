@@ -227,6 +227,26 @@ export class Effects {
       this.gpI = 0;
       scene.add(this.guides);
     }
+    // Kid Gloves on a touch screen: a golden ring on the spot that was tapped (or under the foe that was), where the
+    // creature is off to. Seen through anything in between, so it's never lost behind a tree.
+    {
+      const tex = canvasTex(128, 128, (x) => {
+        x.lineCap = 'round';
+        x.beginPath(); x.arc(64, 64, 50, 0, 7); x.lineWidth = 17; x.strokeStyle = '#2a1d15'; x.stroke();
+        x.lineWidth = 9; x.strokeStyle = '#ffd86b'; x.stroke();
+        // Four ticks pointing in, like a target's.
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+          x.beginPath(); x.moveTo(64 + c * 40, 64 + s * 40); x.lineTo(64 + c * 26, 64 + s * 26);
+          x.lineWidth = 14; x.strokeStyle = '#2a1d15'; x.stroke(); x.lineWidth = 6; x.strokeStyle = '#ffd86b'; x.stroke();
+        }
+      });
+      const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
+      this.spot = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, fog: false, opacity: 0 }));
+      this.spot.renderOrder = 7; this.spot.visible = false; this.spot.frustumCulled = false;
+      scene.add(this.spot);
+      this.spotK = 0; this.spotOn = false; this.spotPop = 0;
+    }
     // Embers from the camp fire: tiny bright sparks that drift up and wink out.
     this.embers = [];
     for (let i = 0; i < 18; i++) {
@@ -486,6 +506,14 @@ export class Effects {
     m.compose((this._gv || (this._gv = new THREE.Vector3())).set(px, groundHeight(px, pz) + 0.05, pz), q, (this._gs || (this._gs = new THREE.Vector3())).set(size * 0.85, 1, size));
     this.guides.setMatrixAt(i, m); this.guides.instanceMatrix.needsUpdate = true;
     Object.assign(this.guideList[i], { on: true, t: 0, life });
+  }
+
+  // The ring where a Kid Gloves player is going: at (x, y, z), springing up if `pop` (a new tap). tapSpot(null) fades it.
+  tapSpot(x, y, z, pop = false) {
+    if (!this.spot) return;
+    if (x == null) { this.spotOn = false; return; }
+    this.spotOn = true; this.spot.position.set(x, y + 0.08, z);
+    if (pop) this.spotPop = 1;
   }
 
   // side: -1 left foot, 1 right foot. yaw is the creature's facing (forward is -sin, -cos).
@@ -807,6 +835,19 @@ export class Effects {
         this.guideFade.setX(i, a);
       });
       if (any) this.guideFade.needsUpdate = true;
+    }
+    if (this.spot) {
+      const k = this.spotK += ((this.spotOn ? 1 : 0) - this.spotK) * Math.min(1, dt * (this.spotOn ? 14 : 6));
+      this.spotPop = Math.max(0, this.spotPop - dt * 3.5);
+      this.spot.visible = k > 0.02;
+      if (this.spot.visible) {
+        // A gentle breathing, and a bigger ring that shrinks in when it's just been tapped. (Further off it grows, so it
+        // stays a good size to see.)
+        const far = Math.max(1, this.spot.position.distanceTo(camera.position) / 6);
+        const s = 1.15 * far * (1 + Math.sin(this.clock * 5) * 0.06 + this.spotPop * this.spotPop * 0.9);
+        this.spot.scale.set(s, 1, s); this.spot.rotation.y = this.clock * 0.8;
+        this.spot.material.opacity = 0.95 * k;
+      }
     }
     for (const e of this.embers) {
       if (!e.on) continue;

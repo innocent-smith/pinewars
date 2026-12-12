@@ -28,7 +28,7 @@ await p.goto(`http://localhost:${PORT}/`, { waitUntil: 'commit' });
 await p.waitForFunction(() => document.querySelector('#loading').classList.contains('gone'), null, { timeout: 120000 });
 await p.click('#btn-create');
 await p.waitForSelector('#lobby:not([hidden])');
-await p.click('#seg-size button[data-size="2"]');
+await p.evaluate(() => window.__pw.net.send({ t: 'settings', size: 2 })); // (the room settings sit behind a gear now)
 if (process.env.MODE === 'conquest') await p.click('#seg-mode button[data-mode="conquest"]');
 await p.waitForTimeout(300);
 await p.click('#btn-start');

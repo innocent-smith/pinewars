@@ -453,8 +453,11 @@ export class UI {
   kidTip(now) {
     if (this.kidTold && !now) return;
     this.kidTold = true;
-    const how = this.mode === 'touch' ? 'Put a thumb anywhere and slide it' : this.mode === 'pad' ? 'Push the stick' : 'Push the stick (or the arrow keys)';
-    clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(`Kid Gloves: ${how} to go. Your creature finds the way, turns to foes and fights by itself. Follow the paw prints!`, 6000), now ? 200 : 1500);
+    const how = this.mode === 'pad' ? 'Push the stick to go' : 'Push the stick (or the arrow keys) to go';
+    const say = this.mode === 'touch'
+      ? 'Kid Gloves: Tap where you want to go, or tap a foe to go after them. Your creature finds the way and fights by itself. Follow the paw prints!'
+      : `Kid Gloves: ${how}. Your creature finds the way, turns to foes and fights by itself. Follow the paw prints!`;
+    clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(say, 6000), now ? 200 : 1500);
   }
 
   setInputMode(mode) {
