@@ -247,9 +247,11 @@ bottom halves, three or four get a quarter each (with three, the empty quarter s
 Each panel is the game page itself in a frame (`/?seat=N`), so it plays exactly as the game does alone and the server
 sees four ordinary players. `client/src/couch.js` (the couch page) seats players, hands each panel its own controller,
 lays them out and keeps them together: the lowest-numbered player leads (picks the battle on their own title screen)
-and the rest follow them into their room; the others' title screens just say who's picking. Leave, in a player's own
-menu, gets that player up (their panel goes); the last one up brings back the start screen. Only the leader's panel
-makes sound, or every noise would play four times.
+and the rest follow them into their room; the others' title screens just say who's picking. Before joining, a
+follower chooses a side and creature on the game's own pick screen (each side says which couch players are on it
+already); the join asks the server for that side (`team` in the hello), which it gives if there's room on it.
+Leave, in a player's own menu, gets that player up (their panel goes); the last one up brings back the start screen.
+Only the leader's panel makes sound, or every noise would play four times.
 
 `client/src/seat.js` sets a panel up before anything else runs: controller only (no keys, mouse or touch), its own
 storage from player 2 on (name, creature, settings, Kid Gloves, tips seen: each stored under `seatN:`), and its own

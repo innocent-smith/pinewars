@@ -44,15 +44,17 @@ export class Room {
 
   humans(team) { let n = 0; for (const c of this.clients.values()) if (team == null || c.team === team) n++; return n; }
 
-  // want: the side they'd like, if any.
+  // want: the side they'd like, if any. (Only asked for when it was chosen, so it wins over the side a player had
+  // before they dropped out; coming back from a drop, nothing is asked and they go back to their old side.)
   join(c, want) {
     // The same page coming back before its old socket was noticed to be dead: let the old one go.
     if (c.sid) for (const o of [...this.clients.values()]) if (o !== c && o.sid === c.sid) { o.room = null; this.leave(o); o.drop(); }
     clearTimeout(this.emptyT); this.emptyT = null;
     c.room = this;
     const past = c.sid && this.past.get(c.sid);
-    c.team = past && this.humans(past.team) < this.settings.size ? past.team
-      : this.roomOn(want) ? want : this.humans(0) <= this.humans(1) ? 0 : 1;
+    c.team = this.roomOn(want) ? want
+      : past && this.humans(past.team) < this.settings.size ? past.team
+      : this.humans(0) <= this.humans(1) ? 0 : 1;
     if (!SPECIES_IDS.includes(c.species)) c.species = 'wolf';
     this.clients.set(c.id, c);
     if (this.host == null) this.host = c.id;

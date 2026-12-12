@@ -143,7 +143,7 @@ function onText(ws, data) {
           const room = rooms.get(code);
           if (!room) { tell({ t: 'err', code: 'noroom', msg: `There's no room with the code ${code || '(blank)'}. Check the code, or start your own.` }); return; }
           if (room.clients.size >= 2 * Math.max(...SIZES)) { tell({ t: 'err', code: 'full', msg: 'That room is full.' }); return; }
-          room.join(c);
+          room.join(c, m.team);
         } else {
           // Full up: a room being held open for nobody makes way.
           if (rooms.size >= MAX_ROOMS) for (const e of rooms.values()) if (!e.clients.size) { e.close(); rooms.delete(e.code); break; }

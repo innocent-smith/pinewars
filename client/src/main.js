@@ -5,6 +5,7 @@ import { MAP, setMap } from './map-instance.js';
 import { Renderer } from './render/renderer.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
+import { TEAM_NAME } from './picker.js';
 import { ClientGame } from './game.js';
 import { Merge } from './lines.js';
 import { renderPortraits } from './portraits.js';
@@ -281,7 +282,7 @@ function handle(m) {
       if (me && !game.active) { cast.setTeam(me.team); cast.choose(me.sp, false); }
       $('#btn-p-lobby').hidden = m.host !== m.you;
       if (!$('#switch').hidden) ui.drawSwitch(room, game);
-      if (SEAT) couch.report(SEAT, { room: m.code, state: m.state });
+      if (SEAT) couch.report(SEAT, { room: m.code, state: m.state, team: me ? me.team : null });
       break;
     }
     case 'init': {
@@ -406,15 +407,30 @@ addEventListener('pointerdown', (e) => campPoint(e, true));
 // (Each button's click is pitched a little differently, so the menus don't tick like a clock.)
 const pitchOf = (sel) => 0.9 + ([...sel].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 9) * 0.028;
 const click = (sel, fn) => { const pitch = pitchOf(sel); $(sel).addEventListener('click', (e) => { play('ui', null, 1, pitch); fn(e); }); };
-click('#btn-quick', () => { $('#title-err').textContent = ''; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf', store.get('battle', 'siege') === 'conquest' ? 'conquest' : 'siege'); cast.setTeam(ui.muster.team); cast.choose(ui.muster.sp, false); input.padPressed(); });
+click('#btn-quick', () => { $('#title-err').textContent = ''; ui.musterGoWord = 'To battle'; ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf', store.get('battle', 'siege') === 'conquest' ? 'conquest' : 'siege'); cast.setTeam(ui.muster.team); cast.choose(ui.muster.sp, false); input.padPressed(); });
+// Couch play: a player following the leader picks their side (and creature) on this same screen before they join the
+// leader's room. seatCode: that room; seatMates: which couch players are on each side of it already.
+let seatCode = null, seatMates = [[], []], seatLeadNo = 1;
+const mateWords = (on) => !on.length ? '' : on.length === 1 ? `Player ${on[0]}` : `Players ${on.slice(0, -1).join(', ')} and ${on[on.length - 1]}`;
+const seatWords = (role, t) => ({ title: TEAM_NAME[t], text: mateWords(seatMates[t] || []), icon: 'banner' });
+function seatMuster() {
+  $('#title-err').textContent = '';
+  ui.musterGoWord = `Join Player ${seatLeadNo}`;
+  ui.openMuster(store.get('side', 0) === 1 ? 1 : 0, SPECIES_IDS.includes(store.get('species')) ? store.get('species') : 'wolf');
+  ui.muster.show({ attackers: 0, words: seatWords });
+  cast.setTeam(ui.muster.team); cast.choose(ui.muster.sp, false); input.padPressed();
+}
 const musterGo = () => {
   if ($('#btn-mu-go').disabled) return;
   store.set('side', ui.muster.team); store.set('species', ui.muster.sp);
   ui.musterBusy('Connecting…');
+  if (seatCode) { connect({ mode: 'join', code: seatCode, team: ui.muster.team }); return; }
   store.set('battle', ui.muster.mode);
   connect({ mode: 'quick', team: ui.muster.team, battle: ui.muster.mode });
 };
-const musterBack = () => { if (net.merge) { leaving = true; net.close(); } $('#title-err').textContent = ''; cast.choose(null); ui.show('title'); };
+const musterClose = () => { if (net.merge) { leaving = true; net.close(); } $('#title-err').textContent = ''; cast.choose(null); ui.show('title'); };
+// (A couch player choosing a side to join the leader has nowhere to go back to.)
+const musterBack = () => { if (!seatCode) musterClose(); };
 click('#btn-mu-go', musterGo);
 click('#btn-mu-back', musterBack);
 click('#btn-name-roll', () => { const now = $('#name').value, rest = WOOD_NAMES.filter((n) => n !== now); $('#name').value = rest[Math.floor(Math.random() * rest.length)]; });
@@ -730,9 +746,14 @@ setInterval(() => { if (game.active) game.report(Math.max(0, ...(net.merge ? [..
 // A panel on a shared screen (seat.js, couch.js). The couch page says which panel leads (it picks the battle: the
 // others follow it into its room), which one makes the sound, and where to go.
 if (SEAT) {
+  // Done choosing a side for the leader's room (it's gone, or this player leads now): back to the title, unless already in.
+  const seatOff = () => { seatCode = null; if (!room && !$('#muster').hidden) musterClose(); };
   window.__seat = {
+    // The leader's room: choose a side for it, then join. (null: the leader has none now.)
     join(code) {
+      if (!code) { seatOff(); return; }
       if (room && room.code === code) return;
+      if (seatCode === code && !room && !$('#muster').hidden) return; // choosing (or joining) now
       if (room || net.merge) {
         leaving = true; clearTimeout(retryT); retry = 0;
         net.send({ t: 'quit' }); net.close(); room = null;
@@ -740,10 +761,22 @@ if (SEAT) {
         ['results', 'pause', 'lost', 'switch'].forEach((id) => ui.overlay(id, false));
         ui.show('title');
       }
-      connect({ mode: 'join', code });
+      seatCode = code;
+      seatMuster();
+    },
+    // Which couch players are on each side of the leader's room: [[1], [3, 4]].
+    mates(on) {
+      seatMates = on;
+      if (seatCode && ui.muster && !$('#muster').hidden) ui.muster.show({ words: seatWords });
     },
     sound(on) { setQuiet(!on); if (!on) return; initAudio(); if (game.active) startAmbience(); else startMusic(); },
-    lead(on, who) { document.documentElement.classList.toggle('lead', on); $('#seat-wait b').textContent = 'Player ' + who; },
+    lead(on, who) {
+      document.documentElement.classList.toggle('lead', on); $('#seat-wait b').textContent = 'Player ' + who;
+      seatLeadNo = who;
+      if (on) { seatOff(); return; }
+      // (Choosing a side to join them: the button names who's leading now.)
+      if (seatCode) { ui.musterGoWord = `Join Player ${who}`; if (!$('#muster').hidden && !$('#btn-mu-go').disabled) ui.musterBusy(''); }
+    },
   };
 }
 

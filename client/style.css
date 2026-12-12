@@ -832,6 +832,10 @@ button.vfocus, input.vfocus { outline: 3px solid var(--gold); outline-offset: 2p
 html.seat:not(.lead) #seat-wait { display: block; }
 html.seat:not(.lead) #title .signpost > :not(.nametag):not(#seat-wait):not(#title-err) { display: none !important; }
 html.seat .join-row, html.seat #btn-couch { display: none !important; }
+/* A follower's side picker joins the leader's battle: no kind of battle to pick, nowhere to go back to. */
+html.seat:not(.lead) #mu-mode, html.seat:not(.lead) #btn-mu-back { display: none !important; }
+/* ...and under each side, which couch players are on it already ("Player 1"), on a tag that reads from the couch. */
+html.seat:not(.lead) #mu-pick .side small:not(:empty) { display: block; margin-top: 2px; padding: 4px 10px; border-radius: 999px; background: var(--paper); color: var(--ink); text-shadow: none; font: 800 15px/1.1 var(--ui); white-space: nowrap; box-shadow: 0 2px 0 rgba(42,29,21,.35); }
 @media (pointer: coarse) { #btn-couch { display: none; } }
 
 body.couch { background: var(--ink); }

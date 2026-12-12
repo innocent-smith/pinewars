@@ -1,7 +1,8 @@
 // Couch play (Jake 2026-12-11: "add couch play, but for 2-4 players"). Runs a local server from this copy's dist/
 // (npm run build first) and drives /couch with four pretend controllers:
 // seats by A, layouts for 1-4, menus steered by each panel's own controller (four highlighted buttons at once),
-// followers going into the leader's room, a battle where each panel moves only by its own stick, a fourth player
+// followers choosing a side (each side says which couch players are on it) and going into the leader's room on it,
+// a battle where each panel moves only by its own stick, a fourth player
 // dropping in mid-battle, Leave, sitting back down, the lead (and the sound) passing on, and no page errors.
 // Pictures in tools/scratch/out/couch-*.png.   node tools/scratch/couch-test.mjs
 import { chromium } from '/home/jake/bin/portal-edits/node_modules/playwright-core/index.mjs'; import { spawn } from 'node:child_process';
@@ -11,7 +12,18 @@ const PORT = +(process.env.PORT || 3074); const srv = spawn('node', ['server/ind
 await new Promise((r) => srv.stdout.on('data', (d) => /listening/.test(d) && r()));
 let fails = 0; const ok = (w, v, x = '') => { if (!v) fails++; console.log(v ? 'ok  ' : 'FAIL', w, v ? '' : JSON.stringify(x)); };
 const end = async (code) => { try { await b.close(); } catch {} srv.kill('SIGTERM'); process.exit(code); };
-process.on('uncaughtException', (e) => { console.log('TEST ERROR', e.message); end(1); });
+process.on('uncaughtException', async (e) => {
+  console.log('TEST ERROR', e.message);
+  // What each panel was showing, to see why.
+  try {
+    for (const n of [1, 2, 3, 4]) {
+      const f = await frame(n);
+      if (f) console.log(`seat ${n}:`, JSON.stringify(await f.evaluate(() => { const a = document.activeElement, r = window.__pw.room; return { screen: document.body.dataset.screen, muster: !document.querySelector('#muster').hidden, on: a && (a.id || a.className), go: document.querySelector('#btn-mu-go').textContent.trim(), err: document.querySelector('#title-err').textContent, note: document.querySelector('#mu-note').textContent, room: r && r.code, team: r && r.roster.find((q) => q.id === r.you)?.team, active: window.__pw.game.active, overlays: ['results', 'switch', 'pause', 'settings', 'howto', 'updates', 'lost'].filter((id) => !document.querySelector('#' + id).hidden) }; })));
+    }
+    console.log('errors:', JSON.stringify(await p.evaluate(() => window.__allErrs || [])));
+  } catch (x) { console.log('(no dump:', x.message, ')'); }
+  end(1);
+});
 const b = await chromium.launch({ executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const c = await b.newContext({ viewport: { width: 800, height: 450 } }); const p = await c.newPage();
 const errs = []; p.on('pageerror', (e) => errs.push(e.message));
@@ -31,7 +43,7 @@ await c.addInitScript(() => {
 });
 await p.goto(`http://localhost:${PORT}/couch`);
 // (A headless page here draws about a frame a second: hold each press long enough for a frame to see it.)
-const press = async (pad, i, ms = 1300) => { await p.evaluate(([pad, i]) => { window.__pads[pad].buttons[i] = { pressed: true, value: 1 }; }, [pad, i]); await p.waitForTimeout(ms); await p.evaluate(([pad, i]) => { window.__pads[pad].buttons[i] = { pressed: false, value: 0 }; }, [pad, i]); await p.waitForTimeout(ms); };
+const press = async (pad, i, ms = 2000) => { await p.evaluate(([pad, i]) => { window.__pads[pad].buttons[i] = { pressed: true, value: 1 }; }, [pad, i]); await p.waitForTimeout(ms); await p.evaluate(([pad, i]) => { window.__pads[pad].buttons[i] = { pressed: false, value: 0 }; }, [pad, i]); await p.waitForTimeout(ms); };
 const stick = (pad, x, y) => p.evaluate(([pad, x, y]) => { window.__pads[pad].axes[0] = x; window.__pads[pad].axes[1] = y; }, [pad, x, y]);
 const seat = (n) => p.frameLocator(`.cell[data-seat="${n}"] iframe`);
 const frame = async (n) => (await p.$(`.cell[data-seat="${n}"] iframe`))?.contentFrame();
@@ -40,6 +52,12 @@ const loaded = (n) => p.waitForFunction((n) => { const w = document.querySelecto
 const box = (n) => p.evaluate((n) => { const r = document.querySelector(`.cell[data-seat="${n}"]`)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height].map(Math.round); }, n);
 const near = (a, e) => a && e.every((v, i) => Math.abs(a[i] - v) <= 2);
 const shot = (name) => p.screenshot({ path: OUT + `couch-${name}.png` });
+// A follower's side picker: up, and what each side says ([[team, who's there], ...]).
+const picking = async (n) => (await frame(n)).waitForFunction(() => !document.querySelector('#muster').hidden, null, { timeout: 60000, polling: 200 });
+const sides = (n) => inSeat(n, () => [...document.querySelectorAll('#mu-pick .side')].map((b) => [+b.dataset.team, b.querySelector('small').textContent]));
+const sidesSay = async (n, want) => { try { await (await frame(n)).waitForFunction((w) => JSON.stringify([...document.querySelectorAll('#mu-pick .side')].map((b) => [+b.dataset.team, b.querySelector('small').textContent])) === w, JSON.stringify(want), { timeout: 15000, polling: 200 }); return true; } catch { return false; } };
+const teamOf = (n) => inSeat(n, () => { const r = window.__pw.room; return r ? r.roster.find((q) => q.id === r.you)?.team : null; });
+const onNow = (n) => inSeat(n, () => document.activeElement?.id || document.activeElement?.dataset?.team || '');
 
 ok('start screen shows with nobody seated', await p.isVisible('#couch-start'));
 // --- seat 1 ---
@@ -65,16 +83,32 @@ await shot('2-title');
 await press(0, 13);
 ok('P1 is on Make a room', (await inSeat(1, () => document.activeElement.id)) === 'btn-create');
 await press(0, 0);
+// P2 picks a side first: up past Kid Gloves to Bluebell, A, back down to the button, A.
+await picking(2);
+ok("player 2 picks a side first (no kind of battle, no Back, the button joins player 1)", await inSeat(2, () => !document.querySelector('#mu-mode').offsetParent && !document.querySelector('#btn-mu-back').offsetParent && document.querySelector('#btn-mu-go').textContent.trim() === 'Join Player 1'));
+ok("the sides say where player 1 is", await sidesSay(2, [[0, 'Player 1'], [1, '']]), await sides(2));
+await press(1, 12); await press(1, 12);
+ok('up twice: on Bluebell', (await onNow(2)) === '1', await onNow(2));
+await press(1, 0); await press(1, 13); await press(1, 13);
+ok('down twice: back on the button', (await onNow(2)) === 'btn-mu-go', await onNow(2));
+await press(1, 0);
 await p.waitForFunction(() => { const w = (n) => document.querySelector(`.cell[data-seat="${n}"] iframe`).contentWindow.__pw.room; return w(1) && w(2) && w(1).code === w(2).code; }, null, { timeout: 30000, polling: 200 });
 ok('player 2 follows player 1 into the room', true);
+ok('on the side player 2 picked (Bluebell; player 1 Russet)', (await teamOf(2)) === 1 && (await teamOf(1)) === 0, [await teamOf(1), await teamOf(2)]);
 ok('player 2 keeps its own name (and the rest) apart from player 1', await p.evaluate(() => !!localStorage.getItem('pw.name') && !!localStorage.getItem('seat2:pw.name')), await p.evaluate(() => Object.keys(localStorage)));
 // --- seat 3 ---
 await press(2, 0);
 await loaded(3);
 ok('three players: quarters, player 3 bottom left', near(await box(1), [0, 0, 399, 224]) && near(await box(2), [401, 0, 399, 224]) && near(await box(3), [0, 226, 399, 224]), [await box(1), await box(2), await box(3)]);
 ok('the empty quarter asks for player 4', /Player 4\?/.test(await p.textContent('.cell.empty')));
+await picking(3);
+ok("player 3's sides say who's on each", await sidesSay(3, [[0, 'Player 1'], [1, 'Player 2']]), await sides(3));
+ok('and it shows (not just in the page)', await inSeat(3, () => [...document.querySelectorAll('#mu-pick .side small')].filter((s) => s.textContent).every((s) => getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().height > 8)));
+await shot('3-pick-side');
+await press(2, 0);
 await p.waitForFunction(() => { const w = (n) => document.querySelector(`.cell[data-seat="${n}"] iframe`).contentWindow.__pw.room; return w(3) && w(3).code === w(1).code; }, null, { timeout: 30000, polling: 200 });
 ok('player 3 follows into the room', true);
+ok('A straight away: player 3 on the side shown first (Russet)', (await teamOf(3)) === 0, await teamOf(3));
 await shot('3-lobby');
 // A small battle (two a side), started by the host.
 await inSeat(1, () => { window.__pw.net.send({ t: 'settings', size: 2 }); });
@@ -94,6 +128,9 @@ ok('every panel shows controller buttons', (await Promise.all([1, 2, 3].map((n) 
 // --- seat 4, mid-battle ---
 await press(3, 0);
 await loaded(4);
+await picking(4);
+ok("mid-battle, player 4's sides say who's on each", await sidesSay(4, [[0, 'Players 1 and 3'], [1, 'Player 2']]), await sides(4));
+await press(3, 0);
 await p.waitForFunction(() => { const g = document.querySelector(`.cell[data-seat="4"] iframe`).contentWindow.__pw.game; return g.active; }, null, { timeout: 90000, polling: 250 });
 ok('player 4 drops into the battle under way', true);
 ok('four quarters, no empty one', near(await box(4), [401, 226, 399, 224]) && !(await p.$('.cell.empty')), await box(4));
@@ -103,20 +140,28 @@ await p.setViewportSize({ width: 1920, height: 1080 }); await p.waitForTimeout(1
 await p.setViewportSize({ width: 800, height: 450 }); await p.waitForTimeout(4000);
 const acs = await Promise.all([1, 2, 3, 4].map((n) => inSeat(n, () => window.__acs)));
 ok("only the leader's panel makes sound", acs[0] >= 1 && acs.slice(1).every((x) => x === 0), acs);
-// Each player's pause menu is their own.
-await press(2, 9);
+// Each player's pause menu is their own. (Four panels in a battle draw slower still here: hold presses longer.)
+const HOLD = 3500;
+await press(2, 9, HOLD);
 ok("P3's Start opens P3's pause menu only", await inSeat(3, () => !document.querySelector('#pause').hidden) && await inSeat(1, () => document.querySelector('#pause').hidden));
-await press(2, 9);
+await press(2, 9, HOLD);
 // --- P2 gets up ---
 await inSeat(2, () => document.querySelector('#btn-p-leave').click());
 await p.waitForTimeout(600);
 ok('Leave takes player 2 off the couch', !(await p.$('.cell[data-seat="2"]')));
 ok('their quarter waits for a player 2', /Player 2\?/.test(await p.textContent('.cell.empty')) && near(await p.evaluate(() => { const r = document.querySelector('.cell.empty').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }), [401, 0, 399, 224]));
 // The A that pressed Leave is still down at first: only a fresh press sits back down.
+// Room for more on each side, so player 2 can come back on the other side from the one they left.
+await inSeat(1, () => { window.__pw.net.send({ t: 'settings', size: 4 }); });
 await press(1, 0);
 await loaded(2);
+await picking(2);
+ok('player 2 comes back to the side they had (remembered)', (await inSeat(2, () => window.__pw.ui.muster.team)) === 1);
+await inSeat(2, () => document.querySelector('#mu-pick .side[data-team="0"]').click());
+await press(1, 0, HOLD);
 await p.waitForFunction(() => { const g = document.querySelector(`.cell[data-seat="2"] iframe`).contentWindow.__pw.game; return g.active; }, null, { timeout: 90000, polling: 250 });
 ok('A again: back on the couch and into the battle', true);
+ok('on the side picked now (Russet), not the one they left', (await teamOf(2)) === 0, await teamOf(2));
 // --- the leader gets up: player 2 leads now, and has the sound ---
 await inSeat(1, () => document.querySelector('#btn-p-leave').click());
 await p.waitForTimeout(1200);

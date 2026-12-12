@@ -30,6 +30,7 @@ export class UI {
     this.hmT = 0; this.toastT = 0; this.bannerT = 0; this.hurtT = 0;
     this.lastHud = {};
     this.mode = 'kbm';
+    this.musterGoWord = 'To battle'; // (couch play: 'Join Player 1')
     this.coach = new Coach();
   }
 
@@ -75,7 +76,7 @@ export class UI {
   }
   musterBusy(text, err = false) {
     $('#btn-mu-go').disabled = !!text && !err;
-    $('#btn-mu-go span').textContent = text && !err ? text : 'To battle';
+    $('#btn-mu-go span').textContent = text && !err ? text : this.musterGoWord;
     $('#mu-note').textContent = err ? text : '';
     $('#mu-note').classList.toggle('err', err);
   }

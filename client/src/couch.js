@@ -6,7 +6,7 @@
 //   follow them into their room;
 // - gives the sound to the leader's panel only (four panels would play every noise four times).
 const $ = (s) => document.querySelector(s);
-const seats = new Map(); // seat number -> { n, pad, cell, frame, tag, api, room, lead, leadNo, sound, tried }
+const seats = new Map(); // seat number -> { n, pad, cell, frame, tag, api, room, team, lead, leadNo, sound, tried, mates }
 const wasA = new Map(); // controller index -> was A down at the last look
 const GAP = 2; // px of ink between panels
 
@@ -16,7 +16,7 @@ const padOf = (s) => { const p = s.pad == null ? null : pads()[s.pad]; return p 
 // What the panels call (they're on this site, so they can reach this page directly).
 window.__couch = {
   pad(n) { const s = seats.get(n); return s ? padOf(s) : null; },
-  report(n, r) { const s = seats.get(n); if (s) s.room = r.room || null; },
+  report(n, r) { const s = seats.get(n); if (s) { s.room = r.room || null; s.team = s.room && (r.team === 0 || r.team === 1) ? r.team : null; } },
   leave(n) { setTimeout(() => drop(n), 0); },
 };
 
@@ -96,7 +96,7 @@ function sync() {
     // (A panel that reloads, as it does for a new version of the game, comes back with a new self, at its title.)
     let api = null;
     try { api = s.frame.contentWindow && s.frame.contentWindow.__seat; } catch {}
-    if (api !== s.api) { s.api = api; s.room = null; s.lead = s.leadNo = s.sound = s.tried = null; }
+    if (api !== s.api) { s.api = api; s.room = s.team = null; s.lead = s.leadNo = s.sound = s.tried = s.mates = null; }
     const has = !!padOf(s), label = has ? `P${s.n}` : `P${s.n} · press A on a controller`;
     if (s.tag.textContent !== label) { s.tag.textContent = label; s.tag.classList.toggle('lost', !has); }
     if (!api) continue;
@@ -108,11 +108,23 @@ function tell(s, api, lead) {
   const leads = s === lead;
   if (s.lead !== leads || s.leadNo !== lead.n) { s.lead = leads; s.leadNo = lead.n; api.lead(leads, lead.n); }
   if (s.sound !== leads) { s.sound = leads; api.sound(leads); }
-  // Everyone else goes where the leader is. (A try that didn't take, say the room was full, is tried again now and then.)
+  // Everyone else goes where the leader is, choosing their side first. (A try that didn't take, say the room was full,
+  // is tried again now and then.)
   const code = lead.room, now = performance.now();
-  if (!leads && code && s.room !== code && (!s.tried || s.tried.code !== code || now - s.tried.at > 10000)) {
+  if (leads) return;
+  if (code && s.room !== code && (!s.tried || s.tried.code !== code || now - s.tried.at > 10000)) {
     s.tried = { code, at: now };
     api.join(code);
+  }
+  // The leader has no room now: anyone still choosing a side for the last one stops.
+  if (!code && s.tried) { s.tried = null; api.join(null); }
+  // While they choose: who on the couch is on which side there already.
+  if (code) {
+    const on = [[], []];
+    for (const t of seats.values()) if (t !== s && t.room === code && t.team != null) on[t.team].push(t.n);
+    on.forEach((a) => a.sort((x, y) => x - y));
+    const k = JSON.stringify(on);
+    if (s.mates !== k) { s.mates = k; if (api.mates) api.mates(on); }
   }
 }
 requestAnimationFrame(tick);

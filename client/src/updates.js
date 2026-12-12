@@ -6,6 +6,13 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-12',
+    title: 'Couch play: pick your side',
+    items: [
+      '**Pick your side on the couch:** before joining Player 1\'s battle, each player chooses their side and creature. Each side says who on the couch is there already, so you can team up or take each other on.',
+    ],
+  },
+  {
     date: '2026-12-11',
     title: 'Couch play: up to four on one screen',
     items: [
