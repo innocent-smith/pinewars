@@ -5,9 +5,14 @@ import { blobShadow } from './art/world.js';
 import { groundHeight } from '../../shared/terrain.js';
 import { SHOW } from './preview.js';
 
-export const TITLE_TOD = 0.62; // how far on the evening is
-// [who, x, z, which way they face]
-const PLACES = [['wolf', 1.1, 59.9, 0.35], ['badger', 3.05, 58.6, -0.2], ['hare', -0.75, 60.0, 0.75], ['fox', 0.8, 57.5, 0.15], ['mole', -1.95, 58.6, 0.7], ['beaver', 0.0, 59.25, 0.3]];
+export const TITLE_TOD = 0.73;
+// Leave a sightline to the fire between the two rows of three. The front pair stand closer together
+// in world space because they're closer to the camera, too.
+const PLACES = [
+  ['wolf', 0.76, 60.45, -0.3], ['badger', 3.35, 59, -0.59], ['hare', -1.86, 59.9, 0.44],
+  ['fox', -0.76, 60.45, 0.23], ['mole', -3.14, 59, 0.58], ['beaver', 1.97, 59.9, -0.4],
+];
+const SPOT = [1.45, 60.4]; // where a creature stands for its close-up
 
 // What each says when it's pointed at or picked.
 export const LINES = { wolf: 'With me!', badger: 'Hold the line.', hare: 'Catch me!', fox: 'Steady… loose!', mole: 'Mind the keg.', beaver: 'Timber!' };
@@ -23,11 +28,13 @@ export class TitleCast {
     this.list = (won ? won.who.slice(0, 5).map((p, i) => [p.sp, ...WINNERS[i], p.name]) : PLACES).map(([sp, x, z, yaw, name], i) => {
       const c = makeCreature(sp, won ? won.team : this.team), group = new THREE.Group();
       if (name) { const tag = this.r.nameTag(name, won.team); tag.position.y = c.height + 0.45; group.add(tag); }
-      group.add(c.root, blobShadow(this.r.shadows ? 0.42 : 0.6));
+      const shadow = blobShadow(this.r.shadows ? 0.58 : 0.73);
+      shadow.position.y = 0.024;
+      group.add(c.root, shadow);
       if (this.r.shadows) for (const me of c.meshes) { me.castShadow = me === c.meshes[0]; me.receiveShadow = me === c.meshes[0]; }
       group.position.set(x, groundHeight(x, z), z);
       this.r.scene.add(group);
-      return { sp, c, group, yaw, i, at: 0, dur: 1.5 + i * 1.1, act: null, seed: i * 1.7, look: 0, lookTo: 0 };
+      return { sp, c, group, shadow, x, z, yaw, i, at: 0, dur: 1.5 + i * 1.1, act: null, seed: i * 1.7, look: 0, lookTo: 0 };
     });
     // A gold ring on the ground under the one that's been chosen.
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 40), new THREE.MeshBasicMaterial({ color: 0xd9a23f, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
@@ -56,7 +63,7 @@ export class TitleCast {
   // Where one of them is on screen: its head (for a speech bubble) and its feet.
   spot(sp, cam) {
     const a = this.list && this.list.find((o) => o.sp === sp);
-    if (!a) return null;
+    if (!a?.group.visible) return null;
     const v = this._v || (this._v = new THREE.Vector3()), g = a.group.position;
     v.set(g.x, g.y + a.c.height + 0.3, g.z).project(cam);
     const top = { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
@@ -80,12 +87,14 @@ export class TitleCast {
   close() {
     if (!this.list) return;
     for (const a of this.list) {
-      this.r.scene.remove(a.group); a.c.skeleton.dispose();
+      this.r.scene.remove(a.group); a.c.skeleton.dispose(); a.shadow.material.dispose();
       // (The bodies share their kind's model; bows, mallets and shadows are each one's own.)
       const shared = new Set(a.c.meshes);
       a.group.traverse((o) => { if (o.isSprite) { o.material.map?.dispose(); o.material.dispose(); } else if (o.isMesh && !shared.has(o) && o.geometry) o.geometry.dispose(); });
     }
     this.list = null;
+    this.focus = undefined;
+    this.r.camera.clearViewOffset();
     if (this.ring) { this.r.scene.remove(this.ring); this.ring.geometry.dispose(); this.ring.material.dispose(); this.ring = null; }
   }
 
@@ -93,27 +102,62 @@ export class TitleCast {
   celebrate(team, who) { this.close(); this.won = { team, who, at: this.t }; }
   rest() { if (this.won) { this.close(); this.won = null; } }
 
-  // The view: low by the fire, drifting a little. It eases between screens rather than cutting.
-  // (aside: 1 where a menu holds the left of the screen, a fraction for less of it, 2 nearly half of it, -1 the right.
-  // near: 1 pushes in toward the fire, as on the pick screen.)
-  view(cam, aside, near = 0) {
-    const t = this.t, tall = cam.aspect < 1, k = Math.min(1, (this.dt || 0.016) * 3.2);
-    const turn = aside > 1 ? 0.36 : aside > 0 ? 0.17 * aside : aside < 0 ? -0.3 : 0;
-    this.turn = this.turn == null ? turn : this.turn + (turn - this.turn) * k;
-    this.push = this.push == null ? near : this.push + (near - this.push) * k;
-    // (On the pick screen it drifts less and keeps to the side from which each of them stands clear of the others. On a
-    // squarer screen, a tablet's, it stands further back so the whole camp is still in view.)
-    const square = tall ? 0 : Math.max(0, 1.6 - cam.aspect) * 4;
-    const x = -0.6 + Math.sin(t * 0.11) * 0.55 * (1 - this.push * 0.7) + this.push * 0.35, z = (tall ? 67.5 : 64.5) + square - this.push * 1.1 + Math.sin(t * 0.07) * 0.5;
-    cam.position.set(x, groundHeight(x, z) + 1.6 - this.push * 0.12 + Math.sin(t * 0.13) * 0.12, z);
-    cam.lookAt(0.6, groundHeight(0, 56) + (tall ? 2.4 : 1.8), 50);
-    if (this.turn) cam.rotateY(this.turn);
+  // On the choosing screen the creature steps out alone. Keep its real pose, lighting and shadow.
+  frameCast(focus) {
+    if (focus === this.focus) return;
+    this.focus = focus;
+    for (const a of this.list) {
+      a.group.visible = !focus || a.sp === focus;
+      const [x, z] = focus && a.group.visible ? SPOT : [a.x, a.z];
+      a.group.position.set(x, groundHeight(x, z), z);
+      a.c.m = null; // replant both feet at the new spot, even for a move shorter than one stride
+    }
+    this.mark();
+  }
+
+  view(cam, aside, picking, dt) {
+    this.frameCast(picking && !this.won ? this.chosen : null);
+    const t = this.t, k = Math.min(1, dt * 5);
+    const portrait = innerHeight > 520 && (innerWidth <= 760 || innerWidth <= innerHeight);
+    const stage = picking?.stage;
+    const ease = (v, goal) => v == null || Math.abs(goal - v) < 0.0001 ? goal : THREE.MathUtils.lerp(v, goal, k);
+    this.push = ease(this.push, picking ? 1 : 0);
+    const mix = (a, b) => THREE.MathUtils.lerp(a, b, this.push);
+    // Move the frame sideways to make room for the signs. Turning the camera instead stretches
+    // the animals at the far end of the line. A small landscape phone needs a little more room.
+    const signs = THREE.MathUtils.clamp(128 / innerWidth, 0.145, 0.23);
+    const shift = portrait ? 0 : picking ? 0.1 : aside > 1 ? 0.22 : aside * signs;
+    this.shift = ease(this.shift, shift);
+
+    // Height (metres) that fits the group or the individual. Keep the whole 8 m line in the
+    // unobstructed part of the screen. Leave space in the close-up for ears and a speech bubble.
+    const group = 4.06 / (cam.aspect * (0.47 - this.shift));
+    const solo = stage ? Math.max(2.8 * innerHeight / stage.height, 2.75 / cam.aspect) : 3.38;
+    // Beyond these distances the camera runs into the trees. Widen the lens there instead.
+    const angle = (height, distance) => THREE.MathUtils.radToDeg(2 * Math.atan(0.5 * height / distance));
+    const fov = this.r.viewFov(60);
+    cam.fov = mix(Math.max(fov, angle(group, portrait ? 7.6 : 8.6)), Math.max(fov, angle(solo, 6.5)));
+    const focal = 0.5 / Math.tan(THREE.MathUtils.degToRad(cam.fov * 0.5));
+    const back = this.won ? 5.7 : Math.max(5.65, group * focal);
+    const close = solo * focal;
+    const at = mix(0, SPOT[0]), depth = mix(59, SPOT[1]);
+    const z = depth + mix(back, close) + 0.1 * Math.sin(t * 0.12);
+    const x = at + 0.17 * Math.sin(t * 0.18);
+    const floor = groundHeight(at, depth);
+    const y = Math.max(groundHeight(x, z) + 0.65, floor + mix(1.74, 1.08)) + 0.045 * Math.sin(t * 0.24);
+    cam.position.set(x, y, z);
+    cam.lookAt(at, floor + mix(1.74, 0.86), depth);
+    const center = stage ? (stage.top + 0.53 * stage.height) / innerHeight : 0.5;
+    const rise = portrait ? mix(innerHeight < 700 ? 0.15 : 0.07, 0.5 - center) : 0;
+    cam.setViewOffset(innerWidth, innerHeight, -this.shift * innerWidth, rise * innerHeight, innerWidth, innerHeight);
+    cam.updateMatrixWorld();
   }
 
   update(dt) {
-    this.t += dt; this.dt = dt;
+    this.t += dt;
     if (!this.list) return;
     for (const a of this.list) {
+      if (!a.group.visible) continue;
       a.at += dt;
       if (a.at > a.dur) {
         // Mostly standing about; now and then a move they're fond of.
@@ -126,7 +170,7 @@ export class TitleCast {
       if (this.eye && this.t < this.eye.until && !this.won) { const sp = this.spot(a.sp, this.eye.cam); if (sp) a.lookTo = Math.max(-0.8, Math.min(0.8, (this.eye.px - sp.x) / (innerWidth * 0.3))); }
       a.look += (a.lookTo - a.look) * Math.min(1, dt * (this.eye && this.t < this.eye.until ? 4 : 1.5));
       const s = this.won ? { cheer: 1, cheerT: Math.max(0, this.t - this.won.at - a.i * 0.17) } : a.act && !a.calm ? a.act[1](a.at) : {};
-      a.c.root.rotation.y = a.yaw;
+      a.c.root.rotation.y = this.focus ? (a.sp === 'fox' ? -0.73 : -0.32) : a.yaw;
       animateCreature(a.c, { t: this.t + a.i * 3.1, phase: 0, speed: 0, vf: 0, vs: 0, vy: 0, wx: a.group.position.x, wz: a.group.position.z, wy: s.y || 0, look: a.look, swingT: -1, swingN: 0, windup: 0.2, recover: 0.4, draw: 0, relT: -1, downT: -1, upT: 9, deadT: -1, pitch: 0, landT: 9, hurtT: 9, dt, ...s });
       a.c.root.position.y += s.y || 0;
     }

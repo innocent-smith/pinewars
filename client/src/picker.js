@@ -23,6 +23,14 @@ export class Picker {
     this.team = 0; this.sp = 'wolf'; this.attackers = 0; this.shut = [false, false];
     el.classList.add('picker');
     el.innerHTML = '<div class="faces card" role="group" aria-label="Creature"></div><div class="plate card"></div><div class="sides" role="group" aria-label="Side"></div>';
+    // The clear row between the faces and the field guide on upright screens. Measure when its
+    // size changes, so different lengths of text leave the model in the middle of the space.
+    const stage = document.createElement('div');
+    stage.className = 'pick-stage';
+    el.appendChild(stage);
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => { this.stage = stage.offsetHeight ? stage.getBoundingClientRect() : null; }).observe(stage);
+    }
     this.sideBtns = ['attack', 'defend'].map((role) => {
       const b = document.createElement('button');
       b.className = 'side'; b.dataset.role = role;
@@ -33,7 +41,8 @@ export class Picker {
     });
     this.spBtns = SPECIES_IDS.map((id, i) => {
       const b = document.createElement('button');
-      b.className = 'face pick'; b.dataset.sp = id; // ("pick" has no style: it's the name the scripts in tools/scratch find these by) b.setAttribute('aria-label', `${SPECIES[id].name}, ${SPECIES[id].role}`);
+      b.className = 'face pick'; b.dataset.sp = id;
+      b.setAttribute('aria-label', `${SPECIES[id].name}, ${SPECIES[id].role}`);
       b.innerHTML = `<span class="tok"><img alt=""></span><b>${SPECIES[id].name}</b><kbd>${i + 1}</kbd>`;
       b.addEventListener('click', () => this.setSpecies(id));
       el.querySelector('.faces').appendChild(b);
@@ -77,7 +86,7 @@ export class Picker {
       this.shown = this.sp;
       const s = SPECIES[this.sp];
       this.plate.innerHTML = `<h3>${s.name}<small>${s.role}</small></h3><p class="p-blurb">${s.blurb}</p>`
-        + `<div class="p-stat" title="Health">${ic('heart')}${dots(rank(s.hp, HP))}</div><div class="p-stat" title="Speed">${ic('ff')}${dots(rank(s.speed, SPD))}</div>`
+        + `<div class="p-stat" title="Health">${ic('heart')}<span>Health</span>${dots(rank(s.hp, HP))}</div><div class="p-stat" title="Speed">${ic('ff')}<span>Speed</span>${dots(rank(s.speed, SPD))}</div>`
         + `<div class="p-abl">${ic(SKILL_IC[this.sp] || 'star')}<b>${s.ability.name}</b></div><p class="p-desc">${s.ability.desc}</p>`
         + (s.kick ? `<div class="p-abl kick">${ic('boot')}<b>Kick</b></div><p class="p-desc">In place of a block. Shoves back whoever is in front.</p>` : '');
     }

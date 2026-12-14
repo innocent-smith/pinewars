@@ -7,9 +7,6 @@
 <meta name="description" content="Pine Wars: a woodland siege. Storm the fort or hold it, with friends or bots, right in your browser.">
 <title>Pine Wars</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 12 34h10L8 52h48L42 34h10z' fill='%233f6b4a' stroke='%232a1d15' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='28' y='52' width='8' height='9' fill='%237a4f33' stroke='%232a1d15' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@600;800&family=Alegreya+Sans:wght@500;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body data-screen="title">
@@ -20,12 +17,12 @@
 
 <!-- ================= Title ================= -->
 <section id="title" class="screen">
-  <h1 class="wordmark">Pine Wars</h1>
+  <h1 class="wordmark">Pine <span>Wars</span></h1>
   <div class="signpost">
-    <div class="nametag card"><input id="name" maxlength="16" autocomplete="nickname" spellcheck="false" aria-label="Your name"><button type="button" id="btn-name-roll" class="rb s" aria-label="Roll another name"><svg class="ic"><use href="#i-dice"/></svg></button></div>
-    <button id="btn-join-invite" class="plank primary xl" hidden><span>Join room <b id="invite-code"></b></span></button>
-    <button id="btn-quick" class="plank primary xl"><span>Quick battle</span></button>
-    <button id="btn-create" class="plank"><span>Make a room</span></button>
+    <div class="nametag card"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg><input id="name" maxlength="16" autocomplete="nickname" spellcheck="false" aria-label="Your name"><button type="button" id="btn-name-roll" class="rb s" aria-label="Roll another name"><svg class="ic"><use href="#i-dice"/></svg></button></div>
+    <button id="btn-join-invite" class="plank primary xl" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-door"/></svg>Join room <b id="invite-code"></b></span></button>
+    <button id="btn-quick" class="plank primary xl"><span><svg class="ic" aria-hidden="true"><use href="#i-swords"/></svg>Quick battle</span></button>
+    <button id="btn-create" class="plank"><span><svg class="ic" aria-hidden="true"><use href="#i-tent"/></svg>Make a room</span></button>
     <div class="plank join-row"><span><button id="btn-join">Join</button><input id="code" maxlength="5" placeholder="ROOM CODE" autocomplete="off" spellcheck="false" aria-label="Room code"></span></div>
     <p id="title-err" class="err" role="alert"></p>
     <p id="seat-wait" class="card"><b>Player 1</b> is picking the battle…</p>

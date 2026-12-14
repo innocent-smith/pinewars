@@ -6,6 +6,15 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-14',
+    title: 'A closer look around the campfire',
+    items: [
+      '**Meet the whole band** under the pines at sunset. Pick a creature to see it step up and show off, with its health and speed marked in the field guide.',
+      '**On a phone**, the signs and portraits leave more room for the creatures. Pick your side, then turn your phone sideways to play.',
+      'Look for wildflowers in the meadow, brighter edges on fur and clearer scores and place names in battle.',
+    ],
+  },
+  {
     date: '2026-12-12',
     title: 'Pick your side on the couch, and tap to go with Kid Gloves',
     items: [

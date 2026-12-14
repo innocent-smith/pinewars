@@ -365,8 +365,15 @@ const RIM_FRAG = `
   {
     vec3 rv = normalize( vViewPosition );
     float rk = 1.0 - max( dot( normalize( normal ), rv ), 0.0 );
-    float up = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ).y * 0.5 + 0.5;
-    outgoingLight += ( diffuseColor.rgb * 0.75 + vec3( 0.10, 0.11, 0.13 ) ) * smoothstep( 0.62, 0.78, rk ) * ( 0.06 + 0.2 * up );
+    float up = ( vec4( normal, 0.0 ) * viewMatrix ).y * 0.5 + 0.5;
+    // Reflected sky in the shade. Preserve dark ink and the local colors of the two teams.
+    outgoingLight += diffuseColor.rgb * vec3(0.09, 0.12, 0.17) * up;
+    vec3 edge = vec3(0.14, 0.18, 0.24) + diffuseColor.rgb * 0.6;
+    #if NUM_DIR_LIGHTS > 0
+      float sun = smoothstep(0.0, 0.75, dot(normal, directionalLights[0].direction));
+      edge += directionalLights[0].color * vec3(0.48, 0.40, 0.27) * sun;
+    #endif
+    outgoingLight += edge * smoothstep(0.54, 0.78, rk) * (0.08 + 0.31 * up);
   }
 `;
 

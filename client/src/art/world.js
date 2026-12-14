@@ -884,7 +884,7 @@ function turfLevel(ground, mask, { tile, per, reach, full, blades, tris, spread,
     },
   };
 }
-export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [], turf = false } = {}) {
+export function grassField(scene, count, area, avoid = () => false, seed = 5, { rich = true, trees = [], rocks = [], turf = false, camp = false } = {}) {
   const r = rng(seed);
   const patch = (n, fit, size) => { const out = []; for (let i = 0; i < n * 5 && out.length < n; i++) { const x = (r() - 0.5) * area, z = (r() - 0.5) * area; if (!fit(x, z) || avoid(x, z)) continue; out.push([x, z, size()]); } return out; };
   // Tall clumps, thicker in some places than others.
@@ -892,9 +892,14 @@ export function grassField(scene, count, area, avoid = () => false, seed = 5, { 
   plantField(scene, plantTexture(128, 96, (x, pen) => {
     for (let i = 0; i < 13; i++) { const bx = 14 + i * 8 + pen.rand(-3, 3), lean = pen.rand(-20, 20), h = 44 + pen.rand(0, 44); blade(x, bx, 96, bx + lean, 96 - h, 4.1, '#46602a'); blade(x, bx, 96, bx + lean * 0.96, 98 - h, 3.1, ['#7d9845', '#9fb35a', '#6d8a3c', '#b4bd66'][i % 4]); }
   }), tall, { lit: rich });
-  if (!rich) return {};
+  // A few low clumps along the edges of the camp, leaving the central path and the fire clear.
+  const verge = camp ? [
+    [-3.6, 60.6, 0.87], [-3.3, 60.9, 0.59], [-2.05, 61.3, 0.75], [-1.78, 61.46, 0.55],
+    [-1.48, 58.24, 0.9], [0.44, 61.48, 0.53], [2.54, 61.28, 0.8], [2.87, 61.1, 0.66],
+    [3.55, 60.27, 0.65], [3.86, 60.18, 0.91], [3.35, 58, 0.94], [-2.65, 57.3, 0.92],
+  ] : [];
   // Short, soft turf between, with no ink to it (where the turf that goes with the viewer isn't doing that job).
-  if (!turf) plantField(scene, plantTexture(128, 64, (x, pen) => { for (let i = 0; i < 26; i++) { const bx = 4 + i * 4.7 + pen.rand(-2, 2), h = 22 + pen.rand(0, 30); blade(x, bx, 64, bx + pen.rand(-12, 12), 64 - h, 2.6, ['#93a653', '#a9b562', '#83994a', '#bcc06d'][i % 4]); } }),
+  if (rich && !turf) plantField(scene, plantTexture(128, 64, (x, pen) => { for (let i = 0; i < 26; i++) { const bx = 4 + i * 4.7 + pen.rand(-2, 2), h = 22 + pen.rand(0, 30); blade(x, bx, 64, bx + pen.rand(-12, 12), 64 - h, 2.6, ['#93a653', '#a9b562', '#83994a', '#bcc06d'][i % 4]); } }),
     patch(Math.round(count * 2.6), (x, z) => N(x * 0.05 + 3, z * 0.05 + 50) + r() * 0.5 > 0.45, () => 0.55 + r() * 0.5), { w: 0.95, h: 0.36, sway: 0.8 });
   // Wild flowers, each kind in its own drifts.
   const flower = (petal, heart, n, big) => plantTexture(96, 96, (x, pen) => {
@@ -907,11 +912,19 @@ export function grassField(scene, count, area, avoid = () => false, seed = 5, { 
       x.beginPath(); x.arc(fx, fy, R * 0.36, 0, 7); x.fillStyle = heart; x.fill(); x.stroke();
     }
   });
+  // Low uses just one batch of daisies. A smaller grass tuft under each keeps them grounded
+  // even without the moving carpet of blades on High.
+  if (!rich) {
+    const spots = patch(190, (x, z) => N(x * 0.09, z * 0.09) > 0.58, () => 0.48 + r() * 0.28);
+    plantField(scene, flower('#fff4ce', '#e8b43b', 8, true), spots.concat(verge), { w: 0.6, h: 0.55, lit: false, color: '#dfd4ba' });
+    return {};
+  }
   const spike = plantTexture(96, 96, (x) => { for (let i = 0; i < 5; i++) { const fx = 14 + i * 17, top = 16 + (i % 3) * 13; stemLine(x, fx, 96, fx + (i - 2) * 3, top, 2.2, '#66803c'); for (let k = 0; k < 9; k++) { x.fillStyle = k % 2 ? '#8a6bb5' : '#a68acb'; x.beginPath(); x.ellipse(fx + (i - 2) * 3 * (1 - k / 12) + (k % 2 ? 3.4 : -3.4), top + k * 5, 4, 2.9, 0, 0, 7); x.fill(); } } });
   // (Where each one is, and its colour, is kept: running through them knocks petals loose.)
   const blooms = [];
   for (const [i, tex] of [flower('#fffaf0', '#e6b23c', 9, true), flower('#f3cb45', '#c98a1e', 6, false), flower('#d2563f', '#4a2418', 5, true), spike].entries()) {
     const spots = patch([150, 170, 90, 120][i], (x, z) => N(x * 0.09 + 17 * i, z * 0.09 + 31 * i) > 0.66, () => 0.55 + r() * 0.3);
+    spots.push(...verge.filter((_, j) => j % 4 === i));
     plantField(scene, tex, spots, { w: 0.6, h: 0.6, sway: 0.9 });
     for (const [x, z] of spots) blooms.push([x, z, ['#fffaf0', '#f3cb45', '#d2563f', '#a68acb'][i]]);
   }

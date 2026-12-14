@@ -17,8 +17,16 @@ const r = await build({
 await build({ entryPoints: [root + 'client/src/synth-worker.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/synth.js', legalComments: 'none', logLevel: 'warning' });
 // Couch play's page (couch.html): it only holds the panels, each of which is the game page itself.
 await build({ entryPoints: [root + 'client/src/couch.js'], bundle: true, minify: process.env.DEV !== '1', format: 'iife', target: 'es2020', outfile: root + 'dist/couch.js', legalComments: 'none', logLevel: 'warning' });
-const css = readFileSync(root + 'client/style.css');
-writeFileSync(root + 'dist/style.css', css);
+// Keep the lettering available on networks that block third-party fonts. The asset hashes in the
+// bundled CSS also update the build id whenever a font or illustration changes.
+await build({
+  entryPoints: [root + 'client/style.css'], outfile: root + 'dist/style.css', bundle: true,
+  loader: { '.woff2': 'file', '.woff': 'file', '.svg': 'file' }, assetNames: 'art/[name]-[hash]',
+});
+for (const pkg of ['@fontsource/alegreya-sans', '@fontsource-variable/grenze-gotisch']) {
+  writeFileSync(root + 'dist/art/' + pkg.split('/')[1] + '-LICENSE.txt', readFileSync(root + 'node_modules/' + pkg + '/LICENSE'));
+}
+const css = readFileSync(root + 'dist/style.css');
 // The recorded sounds (client/sounds/, from tools/ship-sounds.mjs) in one file, with an index of where each take is.
 const SND = root + 'client/sounds/';
 let pack = Buffer.alloc(0);

@@ -361,7 +361,7 @@ export class Renderer {
       this.turfIn = mask.at;
       scene.add(this.turf);
     }
-    const grown = grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks, turf: !!this.turf });
+    const grown = grassField(scene, quality === 'high' ? 2900 : 600, 150, blocked, 6, { rich: quality === 'high', trees: map.trees, rocks: map.rocks, turf: !!this.turf, camp: !!map.fort });
     // What lives in the meadow, and what the battle does to it (clocks blown, bushes shaken, birds put up).
     this.life = new Meadow(this, scene, {
       bushes: { mesh: bm.mesh, spots: this.bushSpots }, clocks: grown.clocks || null, blooms: grown.blooms || [], fine: quality === 'high',

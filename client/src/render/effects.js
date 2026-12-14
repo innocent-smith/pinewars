@@ -82,7 +82,7 @@ function flashTexture(core, edge, seed) {
 
 function wordTexture(text, fill) {
   return canvasTex(320, 128, (x) => {
-    const font = (px) => { x.font = `900 ${px}px "Grenze Gotisch", Georgia, serif`; };
+    const font = (px) => { x.font = `900 ${px}px "Grenze Gotisch Variable", Georgia, serif`; };
     // As big as fits, letters, outline and tilt and all.
     let px = 74; font(px);
     while (px > 30 && x.measureText(text).width > 264) font(--px);

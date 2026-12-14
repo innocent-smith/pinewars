@@ -722,15 +722,26 @@ function frame(now) {
     // Menus: the camp at sundown. (With the title card on the left of a wide screen, the view is nudged to its right.)
     const cam = renderer.camera;
     if ($('#results').hidden) cast.rest();
-    cast.open(); cast.update(dt);
-    const wide = innerWidth >= 900 || (innerHeight <= 520 && innerWidth >= 640), picking = !$('#muster').hidden || (!$('#switch').hidden && ui.swLobby);
-    cast.view(cam, !$('#results').hidden ? (innerWidth >= 1100 && innerHeight >= 600 ? 2 : wide ? 1 : 0) : !$('#lobby').hidden && !picking ? 0 : picking ? 0.35 : wide ? 1 : 0, picking ? 1 : 0);
+    cast.open();
+    if (renderer.sizeStale) renderer.resize();
+    const picking = !$('#muster').hidden ? ui.muster : !$('#switch').hidden && ui.swLobby ? ui.swap : null;
+    const results = !$('#results').hidden;
+    const aside = results && innerWidth >= 1100 && innerHeight >= 600 ? 2 : results || $('#lobby').hidden ? 1 : 0;
+    cast.view(cam, aside, picking, dt);
+    cast.update(dt);
     // What one of them is saying, over its head.
     const bubble = $('#say'), sp = saying && now < saying.until && !cast.won ? cast.spot(saying.sp, cam) : null;
-    if (sp) { bubble.hidden = false; if (bubble.textContent !== LINES[saying.sp]) bubble.textContent = LINES[saying.sp]; bubble.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y)}px) translate(-50%, -100%)`; }
+    if (sp) {
+      bubble.hidden = false;
+      if (bubble.textContent !== LINES[saying.sp]) bubble.textContent = LINES[saying.sp];
+      // Beside a close-up on wide screens, clear of the row of faces. Keep the line on screen at either end of camp.
+      const beside = picking && !picking.stage;
+      bubble.classList.toggle('beside', !!beside);
+      const x = sp.x + (beside ? 0.38 * (sp.foot - sp.y) + 54 : 0);
+      const y = beside ? sp.y + (sp.foot - sp.y) * 0.4 : picking?.stage ? Math.max(sp.y, picking.stage.top + 52) : sp.y;
+      bubble.style.transform = `translate(${Math.round(Math.max(74, Math.min(innerWidth - 74, x)))}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+    }
     else if (!bubble.hidden) bubble.hidden = true;
-    const fov = renderer.viewFov(60);
-    if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
     renderer.render(dt, false);
     padMenus();
   }
