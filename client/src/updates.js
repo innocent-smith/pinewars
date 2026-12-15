@@ -9,6 +9,7 @@ export const UPDATES = [
     date: '2026-12-15',
     title: 'A spring in their step',
     items: [
+      'Look for a laughing face on the **Cheer** button.',
       'Look for brighter eyes, patterned capes and a better fit for the beaver’s tail.',
       'Creatures shift their weight at rest, roll through each step and bend their knees on landing. Watch the hare bound along!',
       'The sun no longer peeks out below the hill on the loading screen and main menu.',
