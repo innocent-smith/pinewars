@@ -114,15 +114,16 @@ function footAt(p, d, S, L, lift) {
   if (p < d) {
     const u = p / d;
     _g[0] = S * (0.5 - u); _g[1] = 0; _g[3] = true;
-    _g[2] = u < 0.18 ? -0.4 * (1 - u / 0.18) : u > 0.6 ? 0.75 * ((u - 0.6) / 0.4) ** 1.5 : 0;
+    _g[2] = -0.32 * (1 - ramp(0, 0.24, u)) + 0.68 * ramp(0.57, 1, u);
   } else {
     _g[3] = false;
     const u = (p - d) / (1 - d), m = -L * (1 - d) * 0.85, u2 = u * u, u3 = u2 * u;
     // Leaves and meets the ground at the ground's own speed.
     _g[0] = (2 * u3 - 3 * u2 + 1) * -S / 2 + (u3 - 2 * u2 + u) * m + (-2 * u3 + 3 * u2) * S / 2 + (u3 - u2) * m;
     _g[0] = clamp(_g[0], -S * 0.95, S * 0.8);
-    _g[1] = lift * Math.sin(Math.PI * Math.pow(u, 0.72));
-    _g[2] = u < 0.55 ? lerp(0.75, 1.0, Math.sin(Math.min(1, u / 0.35) * Math.PI / 2)) * (1 - ramp(0.2, 0.75, u) * 0.8) : lerp(0.2, -0.4, ramp(0.55, 1, u));
+    // Lift the heel first, then unfold the leg to meet the next step without snapping the ankle.
+    _g[1] = lift * Math.sin(Math.PI * (u + 0.105 * Math.sin(Math.PI * u)));
+    _g[2] = 0.68 + 0.23 * ramp(0, 0.24, u) - 1.23 * ramp(0.24, 0.95, u);
   }
   return _g;
 }
@@ -170,6 +171,7 @@ export function animateCreature(c, s) {
   const busyFight = s.swingT >= 0 || s.lungeC || s.blocking || (s.draw > 0) || s.charging;
   // (wf: how much the feet are striding; w: the same for the body, which lets up in the air.)
   m.w = fresh ? (speed > 0.5 && !lying ? 1 : 0) : follow(m.w, !lying ? ramp(0.2, 0.9, speed) : 0, speed > 0.5 ? 13 : 9, dt);
+  m.air = fresh ? Number(air) : follow(m.air, air ? 1 : 0, air ? 14 : 22, dt);
   const wf = m.w, w = wf * (1 - m.air), k01 = clamp(speed / run, 0, 1.2);
   let twist = 0, lean = 0, roll = 0, low = 0, headDown = 0, headUp = 0, hop = 0, reachR = 0.9, reachL = 0.9, stance = busyFight || s.cheer ? STANCE.stand : STANCE.stand;
   let face = FACE.calm;
@@ -392,10 +394,15 @@ export function animateCreature(c, s) {
   const L = Math.max(0.3, cycleOf(c.sp, speed)), S = Math.min(G.reach * (s.charging ? 1.1 : 1), L * 0.64), d = S / L;
   const offs = [0, G.off];
   // Lowest with the weight on a foot, highest between.
-  const mid = G.off < 0.3 ? Math.cos(TAU * (pu - d / 2 - G.off / 2)) : Math.cos(TAU * 2 * (pu - d / 2));
+  const mid = G.off < 0.3 ? Math.cos(TAU * (pu - d / 2 + G.off / 2)) : Math.cos(TAU * 2 * (pu - d / 2));
   const bob = -G.bob * mid * w * Math.min(1, 0.35 + k01 * 0.75) + Math.sin(s.t * 2.1) * 0.005 * (1 - w);
   const side = Math.cos(TAU * (pu - d / 2)); // +1 over the right foot
-  const swayX = -side * G.sway * w, rollW = side * G.roll * w * Math.min(1, k01 + 0.3), stepTwist = Math.cos(TAU * pu) * G.twist * w * Math.min(1, k01 + 0.2) * (G.off < 0.3 ? 0.4 : 1) * (m.back ? -1 : 1);
+  // Settle onto one leg while looking around. Keep the feet planted and counterbalance at the shoulders.
+  const settle = still && !air && !s.stunned ? 0.34 * Math.sin(s.t * 1.55 + sc * 4) + (fid?.shift || 0) : 0;
+  m.shift = fresh ? settle : follow(m.shift, settle, 8, dt);
+  const swayX = -side * G.sway * w + m.shift * F.hipX * 0.36;
+  const rollW = side * G.roll * w * Math.min(1, k01 + 0.3) - m.shift * 0.075;
+  const stepTwist = Math.cos(TAU * pu) * G.twist * w * Math.min(1, k01 + 0.2) * (G.off < 0.3 ? 0.4 : 1) * (m.back ? -1 : 1);
   if (w > 0.01 && !busyFight) lean += G.lean * (vf / run) * w;
   else if (w > 0.01) lean += G.lean * 0.45 * (vf / run) * w;
   lean += pushF; roll += pushS + clamp(vs / run, -1, 1) * 0.1 * w - (s.bank || 0) * 1.2;
@@ -416,13 +423,12 @@ export function animateCreature(c, s) {
   m.wasAir = air; m.lastVy = s.vy ?? m.lastVy;
   const lowAll = (m.st.low + low + (w > 0.3 && !busyFight ? 0.012 * k01 : 0)) * sc;
   const py = fresh ? (m.py.x = -lowAll) : spring(m.py, -lowAll, 240, 22, dt);
-  if (dt > 0) m.air = fresh ? (air ? 1 : 0) : follow(m.air, air ? 1 : 0, air ? 14 : 22, dt);
 
   // ---------------- hips, chest, head ----------------
   const liePose = downT >= 0 ? 1 : 0;
   const hips = B.hips, chest = B.chest, head = B.head;
   const backK = Math.sin(lean) * 0.1 * sc; // the hips go back a little as the chest comes forward
-  hips.position.set(swayX + (hPR * 0.0), F.hipY + py + bob + 0.02 * m.air * 0, -backK + (m.st.r + m.st.l) * 0.5 * (1 - w));
+  hips.position.set(swayX, F.hipY + py + bob, -backK + (m.st.r + m.st.l) * 0.5 * (1 - w));
   hips.quaternion.setFromEuler(_e.set(lean * 0.35 + hurt * 0.12 * hPF, m.hy * 0.75 + stepTwist + twist * 0.3, rollW * 0.9 + roll * 0.35 - hurt * 0.1 * hPR));
   chest.position.set(0, F.chestY - F.hipY, 0).applyQuaternion(hips.quaternion).add(hips.position);
   const breath = Math.sin(s.t * (2.1 + 2 * Math.min(1, k01)) + c.F.s) * (0.5 + 0.5 * (1 - w));
@@ -594,7 +600,7 @@ export function animateCreature(c, s) {
       const vy = s.vy ?? 0, rise = ramp(0.5, 5, vy), fall = ramp(-1, -7, vy), tuck = 1 - Math.max(rise, fall);
       const hopper = c.sp === 'hare' ? 1 : 0, lead = hopper ? 0 : (i ? 1 : -1);
       const ay = (0.02 * rise + (0.13 + 0.035 * lead) * tuck + 0.03 * fall) * sc, az = (-0.1 * rise + lead * 0.07 + (0.05 + 0.06 * hopper) * tuck + 0.07 * fall) * sc, ap = 0.9 * rise + 0.35 * tuck - 0.25 * fall;
-      fx = lerp(fx, baseX, m.air); fy = lerp(fy, ay, m.air); fz = lerp(fz, az + vf * 0.0, m.air); fyaw = lerp(fyaw, sg * 0.1, m.air); fpitch = lerp(fpitch, ap, m.air);
+      fx = lerp(fx, baseX, m.air); fy = lerp(fy, ay, m.air); fz = lerp(fz, az, m.air); fyaw = lerp(fyaw, sg * 0.1, m.air); fpitch = lerp(fpitch, ap, m.air);
     }
     // A bound: stretched out, legs trailing. A lunge: the front foot thrown ahead, the back one driving.
     if (m.dk > 0.01) { fx = lerp(fx, baseX * 0.8, m.dk); fy = lerp(fy, (0.12 + (i ? 0.035 : 0)) * sc, m.dk); fz = lerp(fz, (-0.3 - (i ? 0.06 : 0)) * sc, m.dk); fyaw = lerp(fyaw, 0, m.dk); fpitch = lerp(fpitch, 1.25, m.dk); }
@@ -607,7 +613,7 @@ export function animateCreature(c, s) {
       fx = lerp(fx, sg * (F.hipX * 1.35 + 0.1 * up + 0.03), k); fy = lerp(fy, (0.02 + 0.15 * up + (i ? 0.03 : 0)) * sc, k); fz = lerp(fz, (downT >= 0 ? 0.0 - 0.03 * crawlK : 0.06) * sc, k); fpitch = lerp(fpitch, 0.7, k); fyaw = lerp(fyaw, sg * 0.5, k);
     }
     // From the sole to the ankle: the heel comes up over the ball of the foot.
-    const foot = B['foot' + n], ball = 0.1 * sc, cp = Math.cos(fpitch), sp1 = Math.sin(fpitch);
+    const foot = B['foot' + n], ball = 0.15 * F.L.foot[0] * sc, cp = Math.cos(fpitch), sp1 = Math.sin(fpitch);
     const back = fpitch > 0 ? ball * (1 - cp) : 0, upA = fpitch > 0 ? ball * sp1 : -sp1 * 0.03 * sc;
     foot.position.set(fx + Math.sin(fyaw) * back, fy + F.footH + upA, fz + Math.cos(fyaw) * back);
     foot.quaternion.setFromEuler(_e.set(fpitch, fyaw, 0));
@@ -703,8 +709,14 @@ export function animateCreature(c, s) {
   c.root.rotation.x = c.root.rotation.z = 0; c.root.rotation.y = yaw;
   c.root.position.set(0, hop, 0);
   c.root.scale.set(1, 1, 1);
-  if (s.landT >= 0 && s.landT < 0.2 && !lying) { const k = Math.cos((s.landT / 0.2) * Math.PI * 0.5) ** 2; c.root.scale.set(1 + 0.07 * k, 1 - 0.09 * k, 1 + 0.07 * k); }
-  else if (air) { const k = clamp(Math.abs(s.vy ?? 0) * 0.011, 0, 0.07) * m.air; c.root.scale.set(1 - 0.5 * k, 1 + k, 1 - 0.5 * k); }
+  // Let the knees absorb the impact. Ease out of the stretch before contact, then compress and recover.
+  if (air) {
+    const k = (0.045 * ramp(0, 6, s.vy ?? 0) + 0.025 * ramp(0, -4, s.vy ?? 0) * ramp(-8, -4, s.vy ?? 0)) * m.air;
+    c.root.scale.set(1 - 0.5 * k, 1 + k, 1 - 0.5 * k);
+  } else if (s.landT >= 0 && s.landT < 0.24 && !lying) {
+    const k = 0.035 * ramp(0, 0.06, s.landT) * ramp(0.24, 0.06, s.landT);
+    c.root.scale.set(1 + k * 0.5, 1 - k, 1 + k * 0.5);
+  }
   if (s.dashing) c.root.scale.multiply(_s.set(0.94, 0.95, 1.12));
   if (hurt > 0 && !lying) c.root.scale.multiply(_s.set(1 + 0.05 * hurt, 1 - 0.07 * hurt, 1 + 0.05 * hurt));
   if (kickOut > 0) { c.root.rotation.x = -0.16 * kickOut; c.root.position.z = cyaw * 0.06 * kickOut; c.root.position.x = syaw * 0.06 * kickOut; }

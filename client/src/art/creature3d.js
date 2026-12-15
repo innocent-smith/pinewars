@@ -443,18 +443,32 @@ function buildIt(speciesId, teamId) {
   worn.add(onCape);
   if (L.id !== 'mole') {
     const cm = trs(0, top - capeLen / 2 + 0.02 * s, -0.015, 0, 0, 0, 1, 1, (bd / bw) * 1.12);
+    // Weave a pointed border into the cloth itself so it follows every fold, even at a distance.
+    const rows = DETAIL ? [0, 0.14, 0.28, 0.42, 0.56, 0.67, 0.74, 0.76, 0.8, 0.82, 0.9, 0.92, 0.96, 1]
+      : [0, 0.25, 0.5, 0.69, 0.75, 0.81, 0.88, 1];
     const sheet = (k) => {
-      const g = new THREE.CylinderGeometry(bw * 0.84 * k, bw * 1.5 * k, capeLen, N(18), DETAIL ? 9 : 5, true, Math.PI - 1.42, 2.84);
-      const p = g.getAttribute('position');
+      const cols = DETAIL ? 24 : 12;
+      const g = new THREE.CylinderGeometry(1, 1, 1, cols, rows.length - 1, true, Math.PI - 1.42, 2.84);
+      const p = g.getAttribute('position'), colors = [], dye = new THREE.Color();
       for (let i = 0; i < p.count; i++) {
-        const a = Math.atan2(p.getX(i), -p.getZ(i)), u = 0.5 - p.getY(i) / capeLen, fold = 1 + Math.cos(a * 9) * 0.055 * u;
-        p.setX(i, p.getX(i) * fold); p.setZ(i, p.getZ(i) * fold);
-        if (u > 0.95) p.setY(i, p.getY(i) + (Math.sin(a * 11 + 1) * 0.5 + Math.sin(a * 5) * 0.5) * 0.03 * s);
+        const a = Math.atan2(p.getX(i), -p.getZ(i)), u = rows[Math.floor(i / (cols + 1))];
+        const pleat = Math.cos(a * 9), point = Math.abs(Math.cos(a * 4.42));
+        const v = u + (point - 0.5) * 0.11 * smooth(0.45, 0.7, u) * smooth(1, 0.82, u);
+        const radius = bw * k * (0.84 + 0.66 * v) * (1 + pleat * 0.055 * v);
+        const hem = smooth(0.85, 1, u) * (Math.sin(a * 11 + 1) + Math.sin(a * 5)) * 0.015 * s;
+        p.setXYZ(i, p.getX(i) * radius, (0.5 - v) * capeLen + hem, p.getZ(i) * radius);
+        if (k === 1) {
+          const gold = DETAIL ? (u === 0.76 || u === 0.8 || u === 0.92) : u === 0.81;
+          dye.set(gold ? T.trim : u >= 0.74 ? T.dark : T.main);
+          dye.multiplyScalar((0.8 + 0.2 * pleat) * (0.68 + 0.32 * smooth(0, 0.46, u)));
+          colors.push(dye.r, dye.g, dye.b);
+        }
       }
+      if (colors.length) g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       g.computeVertexNormals();
       return g;
     };
-    rig.add(sheet(1), mixHex(T.dark, T.main, 0.55), cm, onCape);
+    rig.addPainted(sheet(1).applyMatrix4(cm), onCape);
     rig.add(flipped(sheet(0.975)), darken(T.dark, 0.1), cm, onCape, true);
     for (const sg of [-1, 1]) rig.add(SPH(N(10), N(8)), MAT.brass, trs(sg * bw * 0.52, top - 0.045 * s, bd * 0.5, 0, 0, 0, 0.032 * s), 'chest');
     rig.add(TOR(1, 0.04, Math.PI, N(14)), MAT.brass, trs(0, top - 0.045 * s, bd * 0.48, Math.PI / 2 + 1.15, 0, 0, bw * 0.5, 0.11 * s, 0.35), 'chest', true);
@@ -534,7 +548,7 @@ function buildIt(speciesId, teamId) {
     const z0 = base.z, z1 = pts[3].z;
     const onTail = (p) => { const u = Math.max(0, Math.min(2.999, ((p.z - z0) / (z1 - z0)) * 4 - 0.5)), j = Math.floor(u), f = smooth(0, 1, u - j); return [[TB[j], 1 - f], [TB[Math.min(3, j + 1)], f]]; };
     // Round in the fur at the root; a wide, flat, rounded blade beyond.
-    rig.addPainted(taperTube(pts.slice(0, 2), (t) => (0.07 - t * 0.02) * s, () => L.fur, 6, N(12)), onTail);
+    rig.addPainted(taperTube(pts.slice(0, 3), (t) => (0.077 - t * 0.055) * s, (t) => t < 0.5 ? L.fur : '#4e3b30', 10, N(12)), onTail);
     const blade = new THREE.SphereGeometry(1, N(44), N(22));
     const bp = blade.getAttribute('position');
     for (let i = 0; i < bp.count; i++) { const z = bp.getZ(i); bp.setX(i, bp.getX(i) * (1 - Math.max(0, -z) * 0.35)); }
@@ -715,7 +729,7 @@ function buildIt(speciesId, teamId) {
   }
 
   // Eyes set into the face, glinting, with brows that move. They squash shut to blink.
-  const eyeR = { wolf: 0.044, fox: 0.041, hare: 0.047, beaver: 0.04, badger: 0.039, mole: 0.042 }[L.id] * hs, eyeV = (eyeY - hy) / hs;
+  const eyeR = { wolf: 0.044, fox: 0.041, hare: 0.047, beaver: 0.04, badger: 0.039, mole: 0.042 }[L.id] * hs * 1.09, eyeV = (eyeY - hy) / hs;
   for (const [n, sg] of [['browR', -1], ['browL', 1]]) {
     const ex = sg * SKIN.eye, c = onFace(ex, eyeV), dd = 0.035;
     // (Laid against the face where it is, most of the way: turned out and tipped back with the skin, so that from the
@@ -725,9 +739,9 @@ function buildIt(speciesId, teamId) {
     const E = trs(c.x, eyeY, c.z - eyeR * 0.24, tip, yaw, 0), part = (x, y, z, sx, sy, sz) => E.clone().multiply(trs(x * eyeR, y * eyeR, z * eyeR, 0, 0, 0, sx * eyeR, sy * eyeR, sz * eyeR));
     // A dark rim, the brown of the eye, the black of it nearly filling that, and one clean glint up and to the left.
     rig.add(SPH(N(14), N(10)), '#1a100b', part(0, 0, -0.05, 1.14, 1.36, 0.5), 'eyes', true);
-    rig.add(SPH(N(14), N(10)), L.id === 'mole' ? '#1c120e' : '#55331c', part(0, 0, 0, 1, 1.22, 0.56), 'eyes', true);
+    rig.add(SPH(N(14), N(10)), L.id === 'mole' ? '#1c120e' : '#8c5125', part(0, 0, 0, 1, 1.22, 0.56), 'eyes', true);
     rig.add(SPH(N(12), N(8)), '#130c09', part(0, 0.09, 0.4, 0.74, 0.95, 0.22), 'eyes', true);
-    rig.add(SPH(8, 6), '#fffaf0', part(-0.3, 0.5, 0.56, 0.3, 0.32, 0.12), 'eyes', true);
+    rig.add(SPH(8, 6), '#fffaf0', part(-0.3, 0.5, 0.59, 0.34, 0.36, 0.12), 'eyes', true);
     rig.add(SPH(6, 4), '#bfae9c', part(0.36, -0.54, 0.5, 0.13, 0.13, 0.08), 'eyes', true);
     // The brow: a slim tuft of darker fur lying on the skin above the eye, clear of it, its inner end only a touch the
     // lower. (It was a thick, near-black bar tipped three times as far, and every creature scowled standing still. It
