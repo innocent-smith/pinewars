@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 115">
   <defs>
+    <clipPath id="horizon"><rect width="400" height="96"/></clipPath>
     <linearGradient id="sun" x2="0" y2="1">
       <stop stop-color="#ffeb99"/><stop offset=".56" stop-color="#ffb441"/><stop offset="1" stop-color="#dc6136"/>
     </linearGradient>
@@ -12,7 +13,7 @@
   </defs>
   <g stroke="#281b15" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
     <path fill="#ffd774" d="m145 71-28-20 31 9-17-23 30 15-10-35 26 28-2-24 15 20 7-38 11 36 14-23-1 25 24-27-7 36 27-19-12 28 27-9-23 25z"/>
-    <circle cx="198" cy="80" r="52" fill="url(#sun)"/>
+    <circle clip-path="url(#horizon)" cx="198" cy="80" r="52" fill="url(#sun)"/>
     <path stroke="#fff4bd" stroke-width="2.5" fill="none" d="M160 56q12-22 35-23m8 0 6 1"/>
     <path fill="#fff0b3" stroke="none" d="m151 60 47 3-52 1zm65-6 31 1 4 3zm-8 15 60-1-6 4zm-67 6 42-1-2 4z"/>
     <path fill="#263b2a" d="m25 96 37-7 36-14 62 7 45-11 41 5 53-6 48 9 31 13-27 13-298 6Z"/>

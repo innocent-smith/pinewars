@@ -6,6 +6,11 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-15',
+    title: 'Behind the hill',
+    items: ['The sun no longer peeks out below the hill on the loading screen and main menu.'],
+  },
+  {
     date: '2026-12-14',
     title: 'A closer look around the campfire',
     items: [
