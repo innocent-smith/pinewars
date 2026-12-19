@@ -216,6 +216,26 @@ tag in the field has a gold star before it, so friends can find each other among
 
 Controllers and phone touch controls work too.
 
+## N64 controller
+
+Choose **N64** beside Kid Gloves when picking a creature, or in **Settings**. Each couch seat remembers
+its choice. Selecting one of these two options switches the other off. Switch both off for twin sticks.
+
+- Push the **stick** forward or back to walk. Lean left or right to turn. **C left/right** strafe and **C up/down** aim vertically.
+- Pull **Z** to attack or throw. Hold and release to lunge or shoot an arrow. Each crossbow shot needs a new pull.
+- **R** blocks or kicks, **A** jumps, **B** uses a skill and **L** picks up, helps or mends.
+- **D-pad up** switches creature or side, **down** cheers or calls for help, **left** shows scores. **Start** pauses.
+  When knocked out, use left/right to pick a creature and **L/R** to choose a Conquest spawn.
+
+Aim assist eases the view toward visible foes near the crosshair. Turning or looking up or down takes
+priority on that axis. Choose **Off**, **Light** (default) or **Strong** in Settings. You handle every attack.
+
+The standard layout uses the left trigger for Z, the right stick for C and the bumpers for L/R. For adapters
+with different button numbers, use **Set up as N64** in Pines Arcade and launch Pine Wars there.
+The Arcade sends the taught layout by controller slot. The game reads the buttons directly, including in
+couch play. See `client/src/n64.js`, `input.js` and `ClientGame.aimAssist`. Run `npm test -- n64` for the
+controller, aiming and firing checks.
+
 ## Kid Gloves
 
 A setting for one player (its switch is on the choosing screen, in the lobby and in Settings; it's kept on that

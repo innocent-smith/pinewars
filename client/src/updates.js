@@ -6,6 +6,13 @@
 // A player who hasn't opened the notes since the top entry's date sees a dot on the button.
 export const UPDATES = [
   {
+    date: '2026-12-19',
+    title: 'One stick, your shot',
+    items: [
+      'Pick **N64** beside Kid Gloves or in Settings. Walk and turn with the stick, strafe and look up or down with C. Aim assist gives you a gentle nudge. You decide when to pull Z.',
+    ],
+  },
+  {
     date: '2026-12-15',
     title: 'A spring in their step',
     items: [

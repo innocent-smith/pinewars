@@ -1135,20 +1135,23 @@ export class ClientGame {
     this.r.fx.launchArrow(at, p.x + f[0] * 0.4, p.y + EYE_H + f[1] * 0.4 - 0.05, p.z + f[2] * 0.4, f[0] * v, f[1] * v, f[2] * v);
   }
 
-  // Help for aiming with a stick or a thumb (never the mouse). Two parts, both small:
+  // Help for aiming with a stick or a thumb (never the mouse). The usual controls have two parts:
   //  - slowdown: the view turns slower while the crosshair is on or near an enemy you can see, easing in as it closes;
   //  - tracking (controller only): while you're steering or moving, the view follows some of the enemy's drift across
-  //    the screen, so strafing past someone doesn't throw your aim off. It never turns the view on its own.
+  //    the screen, so strafing past someone doesn't throw your aim off. N64 replaces both with a gentle pull.
   // With a bow the spot it helps around is where the arrow would land: above the enemy for the drop, ahead of them for
   // the flight. The strength is the "Aim assist" setting (0 off, 1 light, 1.6 strong).
   aimAssist(inp, dt) {
     const none = { friction: 1, yaw: 0, pitch: 0 };
     const mode = this.input.mode, str = this.input.settings.assist ?? 1;
     const p = this.pred;
-    if (!p || mode === 'kbm' || str <= 0) { this.aimPrev = null; return none; }
+    const n64 = mode === 'pad' && inp.n64;
+    if (!p || mode === 'kbm' || str <= 0 || (n64 && (p.down || this.g?.[2] === 'end' || this.introCam))) {
+      this.aimPrev = null; return none;
+    }
     const cam = this.r.camera, myTeam = this.myTeam(), w = SPECIES[p.species].weapon;
     const bow = w.kind === 'bow', drawing = bow && p.draw > 0;
-    const range = bow ? 50 : 9;
+    const range = n64 ? (bow ? 36 : w.kind === 'crossbow' ? 12 : 8.5) : bow ? 50 : 9;
     // Arrow speed for the drop: the draw so far, or a full draw if the string isn't back yet.
     const v = bow ? w.speedMin + (w.speedMax - w.speedMin) * (drawing ? Math.min(1, p.draw / w.draw) : 1) : 0;
     const cp = Math.cos(this.pitch);
@@ -1160,10 +1163,11 @@ export class ClientGame {
       let mv = vel.get(id);
       if (!mv || dt <= 0 || Math.hypot(g.x - mv.x, g.z - mv.z) > 3) { mv = { x: g.x, y: g.y, z: g.z, vx: 0, vz: 0 }; vel.set(id, mv); }
       else { const k = Math.min(1, dt * 8); mv.vx += ((g.x - mv.x) / dt - mv.vx) * k; mv.vz += ((g.z - mv.z) / dt - mv.vz) * k; mv.x = g.x; mv.y = g.y; mv.z = g.z; }
-      if (a.team === myTeam || !a.group.visible || a.downAt >= 0) continue;
+      if (a.team === myTeam || !a.group.visible || a.downAt >= 0 || (n64 && (id === this.me || a.deadAt >= 0))) continue;
       let tx = g.x - cam.position.x, ty = g.y + 0.9 - cam.position.y, tz = g.z - cam.position.z;
       const d = Math.hypot(tx, ty, tz);
       if (d > range || d < 0.6) continue;
+      const bodyY = ty;
       if (bow) {
         const t = Math.hypot(tx, tz) / v;
         tx += mv.vx * t; tz += mv.vz * t; ty += 4.9 * t * t;
@@ -1171,14 +1175,25 @@ export class ClientGame {
       const yawT = Math.atan2(-tx, -tz), pitchT = Math.atan2(ty, Math.hypot(tx, tz));
       let ey = yawT - this.yaw; ey -= Math.round(ey / (2 * Math.PI)) * 2 * Math.PI;
       const ex = ey * cp, ep = pitchT - this.pitch, err = Math.hypot(ex, ep);
-      // How wide "on target" is: the body's size at that distance, a bit wider with the string drawn.
-      const cone = Math.max(0.03, Math.atan(0.55 / d)) * (drawing ? 1.5 : 1.15);
-      if (err > cone * 2.2 || (best && err / cone >= best.e)) continue;
+      // N64 gives a little more room vertically (digital C buttons), but only near the
+      // crosshair. Even at arm's length there's no turning to face someone beside you.
+      const cone = n64 ? (d < 3 ? 0.34 : 0.24) : Math.max(0.03, Math.atan(0.55 / d)) * (drawing ? 1.5 : 1.15);
+      const e = n64 ? Math.hypot(ey, ep * 0.65) / cone : err / cone;
+      if (e > (n64 ? 1 : 2.2) || (best && e >= best.e)) continue;
       // Only someone you can actually see.
-      if (this.world.raycast(cam.position.x, cam.position.y, cam.position.z, (g.x - cam.position.x) / d, ty / d, (g.z - cam.position.z) / d, d - 0.6)) continue;
-      best = { id, e: err / cone, yawT, pitchT };
+      if (this.world.raycast(cam.position.x, cam.position.y, cam.position.z, (g.x - cam.position.x) / d, (n64 ? bodyY : ty) / d, (g.z - cam.position.z) / d, d - 0.6)) continue;
+      best = { id, e, yawT, pitchT, ey, ep };
     }
     if (!best) { this.aimPrev = null; return none; }
+    if (n64) {
+      // A soft pull, not Kid Gloves' lock. Each manual look axis takes priority, and a
+      // fresh visibility check every frame lets the player turn away immediately.
+      this.aimPrev = null;
+      const k = 1 - Math.exp(-dt * 3.5 * str * (1 - best.e * best.e));
+      const limit = 0.75 * str * dt;
+      const pull = (angle) => Math.max(-limit, Math.min(limit, angle * k));
+      return { friction: 1, yaw: inp.dyaw ? 0 : pull(best.ey), pitch: inp.dpitch ? 0 : pull(best.ep) };
+    }
     // Slowdown: full on the body, easing out to nothing at a little over twice its width.
     const u = Math.max(0, Math.min(1, (2.2 - best.e) / 1.6)), ease = u * u * (3 - 2 * u);
     const slow = Math.min(0.75, (mode === 'pad' ? 0.42 : 0.38) * str);
@@ -1204,7 +1219,7 @@ export class ClientGame {
   frame(dt) {
     if (!this.active) return;
     { const n = performance.now(), ms = n - (this.frameAt || n), s = this.stat; this.frameAt = n; s.frames++; if (ms > 50) s.slow++; if (ms > s.worst) s.worst = ms; }
-    let inp = this.input.sample(dt);
+    let inp = this.input.sample(dt, this.pred && SPECIES[this.pred.species].weapon.kind === 'crossbow');
     if (this.kid) inp = this.kidGloves.apply(inp, dt);
     const aim = this.kid ? { friction: 1, yaw: 0, pitch: 0 } : this.aimAssist(inp, dt), friction = aim.friction;
     this.yaw += inp.dyaw * friction + aim.yaw;
@@ -1222,6 +1237,7 @@ export class ClientGame {
     let steps = 0;
     while (this.acc >= SIM_DT && steps < 5) {
       this.acc -= SIM_DT; steps++;
+      this.input.zTap = false;
       if (!this.pred) { this.input.abTaps = 0; continue; } // (while you're out, E steps through where to come back, not the skill)
       const c = [++this.seq, +inp.mx.toFixed(3), +inp.mz.toFixed(3), +this.yaw.toFixed(4), +this.pitch.toFixed(4), b | (this.input.abilityStep() ? BTN.ability : 0), this.spawnN];
       this.prev = { x: this.pred.x, y: this.pred.y, z: this.pred.z };

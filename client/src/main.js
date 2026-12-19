@@ -4,6 +4,7 @@ import { World } from '../../shared/physics.js';
 import { MAP, setMap } from './map-instance.js';
 import { Renderer } from './render/renderer.js';
 import { Input } from './input.js';
+import { listenForLayouts } from './n64.js';
 import { UI } from './ui.js';
 import { TEAM_NAME } from './picker.js';
 import { ClientGame } from './game.js';
@@ -36,7 +37,8 @@ catch (e) { $('#loading p').textContent = "This browser can't draw the 3D forest
 renderer.capWide = coarse || !!SEAT; // (a couch panel can be much wider than it's tall: keep the sides of the view where they were)
 const ui = new UI();
 const input = new Input(canvas, $('#touch'));
-if (SEAT) { input.padFrom = () => couch.pad(SEAT); input.mode = 'pad'; setQuiet(true); }
+if (SEAT) { input.padFrom = (useLayout) => couch.pad(SEAT, useLayout); input.mode = 'pad'; setQuiet(true); }
+else listenForLayouts();
 // One look speed became three (mouse, controller, touch): each starts from the old one.
 for (const k of ['sensMouse', 'sensPad', 'sensTouch']) if (settings[k] == null) settings[k] = settings.sens;
 Reflect.deleteProperty(settings, 'sens');
@@ -59,15 +61,30 @@ const net = {
 const game = new ClientGame({ renderer, world, net, input, hud: ui });
 game.fovBase = settings.fov;
 game.motion = settings.motion;
-// Kid Gloves: this player's own setting (kept on this device), shown and switched on every screen that has its switch.
-function setKid(on) {
-  settings.kid = !!on; input.kid = game.kid = ui.kid = settings.kid;
+// Each player (including each couch seat) gets one choice. N64 must never run Kid Gloves' automatic actions.
+function setControls(choice) {
+  for (const key of ['kid', 'n64']) {
+    settings[key] = input[key] = choice === key;
+    document.querySelectorAll(`.${key}-toggle`).forEach((b) => b.setAttribute('aria-pressed', String(settings[key])));
+  }
+  game.kid = ui.kid = settings.kid;
   document.body.classList.toggle('kid', settings.kid);
-  document.querySelectorAll('.kid-toggle').forEach((b) => b.setAttribute('aria-pressed', String(settings.kid)));
+  document.body.classList.toggle('n64', settings.n64);
+  input.abTaps = 0; input.zTap = false;
+  game.aimPrev = null;
+  clearTimeout(ui.tipT);
+  ui.setInputMode(input.mode, settings.n64);
   store.set('settings', settings);
 }
-setKid(settings.kid);
-document.querySelectorAll('.kid-toggle').forEach((b) => b.addEventListener('click', () => { play('ui'); setKid(!settings.kid); if (settings.kid && game.active) ui.kidTip(true); }));
+setControls(settings.n64 ? 'n64' : settings.kid ? 'kid' : null);
+for (const key of ['kid', 'n64']) $$(`.${key}-toggle`).forEach((b) => b.addEventListener('click', () => {
+  play('ui');
+  setControls(settings[key] ? null : key);
+  if (game.active && game.pred) {
+    if (settings.kid) { ui.coach.stop(); ui.kidTip(true); }
+    else ui.coach.start(game.pred.species, input.mode);
+  }
+}));
 const wake = () => { initAudio(); if (!game.active) startMusic(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); };
 addEventListener('pointerdown', wake); addEventListener('keydown', wake);
 ui.onReady = () => { if (game.active && game.pred) play('ready', null, 0.7); };
@@ -665,7 +682,7 @@ function padMenus() {
     for (const b of pressed) {
       if (b === 14 || b === 15) ui.stepBack(b === 15 ? 1 : -1);
       if ((b === 4 || b === 5) && game.mode === 'conquest' && !$('#dead-spawn').hidden) ui.cycleSpawn(b === 5 ? 1 : -1, game.spawnAt ?? -1);
-      if (b === 3) { openSwitch(); return; }
+      if (b === (settings.n64 ? 12 : 3)) { openSwitch(); return; }
     }
     return;
   }
@@ -701,7 +718,7 @@ const cast = new TitleCast(renderer);
 renderer.setTimeOfDay(TITLE_TOD, true);
 function frame(now) {
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now; // (a first frame can be stamped before the page was ready)
-  ui.setInputMode(input.mode);
+  ui.setInputMode(input.mode, settings.n64);
   if (game.active) {
     cast.close();
     if (input.mode === 'pad') {

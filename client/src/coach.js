@@ -12,10 +12,10 @@ const SKILL = { wolf: 'horn', badger: 'ram', hare: 'ff', fox: 'cloud', mole: 'ke
 
 // What to press, by what's in hand.
 const PRESS = {
-  attack: { kbm: () => ic('mouse-l'), pad: () => key('RT'), touch: (sp) => ic(WEAPON[sp] || 'sword') },
-  block: { kbm: () => ic('mouse-r'), pad: () => key('LT'), touch: () => ic('shield') },
-  kick: { kbm: () => ic('mouse-r'), pad: () => key('LT'), touch: () => ic('boot') },
-  skill: { kbm: () => key('E'), pad: () => key('X'), touch: (sp) => ic(SKILL[sp] || 'star') },
+  attack: { kbm: () => ic('mouse-l'), pad: () => key('RT'), n64: () => key('Z'), touch: (sp) => ic(WEAPON[sp] || 'sword') },
+  block: { kbm: () => ic('mouse-r'), pad: () => key('LT'), n64: () => key('R'), touch: () => ic('shield') },
+  kick: { kbm: () => ic('mouse-r'), pad: () => key('LT'), n64: () => key('R'), touch: () => ic('boot') },
+  skill: { kbm: () => key('E'), pad: () => key('X'), n64: () => key('B'), touch: (sp) => ic(SKILL[sp] || 'star') },
   cheer: { kbm: () => key('C'), pad: () => key('\u25BC'), touch: () => ic('cheer') },
 };
 const MOVES = {
@@ -50,7 +50,7 @@ export class Coach {
     this.cur = null; this.hide(); this.nextAt = performance.now() + FIRST;
   }
   stop() { this.queue = []; this.cur = null; this.hide(); }
-  setMode(mode) { this.mode = mode; if (this.cur) this.draw(); }
+  setMode(mode, n64) { this.mode = mode; this.n64 = n64; if (this.cur) this.draw(); }
 
   // The player did a move: it's learned, whether or not it was the one on show.
   did(what) {
@@ -89,7 +89,10 @@ export class Coach {
     const m = id.startsWith('skill:') ? { press: ['skill'], text: SPECIES[this.sp].ability.name } : MOVES[id];
     const mode = PRESS.attack[this.mode] ? this.mode : 'kbm';
     el.className = mode;
-    el.innerHTML = m.press.map((k) => `<span class="g">${PRESS[k][mode](this.sp)}</span>`).join('') + `<b>${m.text}</b>`;
+    el.innerHTML = m.press.map((k) => {
+      const button = mode === 'pad' && this.n64 ? PRESS[k].n64 || PRESS[k].pad : PRESS[k][mode];
+      return `<span class="g">${button(this.sp)}</span>`;
+    }).join('') + `<b>${m.text}</b>`;
     el.hidden = false;
   }
   hide() { const el = this.el; if (el) { el.hidden = true; el.classList.remove('done'); } }

@@ -117,20 +117,22 @@ body:has(#results:not([hidden])) #lobby { visibility: hidden; }
 @keyframes hmpop { from { transform: scale(1.9); } }
 #hitmarker.head path:last-child { stroke: var(--gold); }
 /* Kid Gloves: its switch in Settings (on the choosing screens it's a round door), the mitten on the HUD, and a plainer screen. */
-.kid-toggle.row { display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 4px; text-align: left; background: var(--paper-2); border: 2.5px solid var(--ink);
+.play-options-row { display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 4px; text-align: left; background: var(--paper-2); border: 2.5px solid var(--ink);
   border-radius: var(--wobble-2); box-shadow: 2px 3px 0 rgba(42,29,21,.35); padding: 8px 12px; min-height: 56px; }
-.kid-toggle.row .kid-icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px 6px 11px 7px; border: 2.5px solid var(--ink); background: #fbf4e2; color: var(--paper-3); }
-.kid-toggle.row .kid-icon svg { width: 28px; height: 28px; }
-.kid-toggle.row span { flex: 1; }
-.kid-toggle.row b { display: block; font-family: var(--display); font-size: 22px; line-height: 1; }
-.kid-toggle.row small { display: block; margin-top: 3px; font-size: 14px; line-height: 1.25; color: var(--ink-soft); }
-.kid-toggle.row em { flex: none; font-style: normal; font-weight: 800; font-size: 15px; min-width: 52px; text-align: center; padding: 4px 10px; border: 2px solid var(--ink); border-radius: 999px; background: #fbf4e2; }
-.kid-toggle.row em::after { content: "Off"; }
-.kid-toggle.row[aria-pressed="true"] { background: #fbf4e2; outline: 3px solid var(--gold); outline-offset: 1px; }
-.kid-toggle.row[aria-pressed="true"] .kid-icon { background: var(--gold); color: #fbe1b2; }
-.kid-toggle.row[aria-pressed="true"] em { background: var(--ink); color: var(--paper); }
-.kid-toggle.row[aria-pressed="true"] em::after { content: "On"; }
-#settings .kid-toggle { margin: 4px 0 10px; }
+.play-options-row .kid-icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px 6px 11px 7px; border: 2.5px solid var(--ink); background: #fbf4e2; color: var(--paper-3); }
+.play-options-row .kid-icon svg { width: 28px; height: 28px; }
+.play-options-row span { flex: 1; }
+.play-options-row b { display: block; font-family: var(--display); font-size: 22px; line-height: 1; }
+.play-options-row small { display: block; margin-top: 3px; font-size: 14px; line-height: 1.25; color: var(--ink-soft); }
+.play-options-row em { flex: none; font-style: normal; font-weight: 800; font-size: 15px; min-width: 52px; text-align: center; padding: 4px 10px; border: 2px solid var(--ink); border-radius: 999px; background: #fbf4e2; }
+.play-options-row em::after { content: "Off"; }
+.play-options-row[aria-pressed="true"] { background: #fbf4e2; outline: 3px solid var(--gold); outline-offset: 1px; }
+.play-options-row[aria-pressed="true"] .kid-icon { background: var(--gold); color: #fbe1b2; }
+.play-options-row[aria-pressed="true"] em { background: var(--ink); color: var(--paper); }
+.play-options-row[aria-pressed="true"] em::after { content: "On"; }
+#settings .play-options-row { margin: 0; }
+#settings .play-options-row:focus-visible, #settings .play-options-row.vfocus { outline: 3px solid var(--russet); outline-offset: 3px; }
+body:not(.n64) .n64-guide, body.touch .n64-toggle:not([aria-pressed="true"]) { display: none; }
 
 body.kid #hud-kid { display: block; }
 body.kid #mend-key, body.kid .keys-hint, body.kid #hud-ab-key { display: none; }
@@ -576,8 +578,8 @@ button.plank:disabled { opacity: .6; transform: none; }
 .door > svg { box-sizing: content-box; width: 34px; height: 34px; padding: 18px; border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); box-shadow: 0 4px 0 rgba(42,29,21,.4); color: var(--ink); transition: transform .12s; }
 .door:hover > svg { transform: rotate(-7deg) scale(1.06); }
 .door:active { transform: none; box-shadow: none; } .door:active > svg { transform: translateY(3px); box-shadow: 0 1px 0 rgba(42,29,21,.4); }
-.kid-toggle.door > svg { color: var(--paper-3); }
-.kid-toggle.door[aria-pressed="true"] > svg { background: var(--gold); color: #fbe1b2; box-shadow: 0 0 0 3px var(--ink), 0 4px 0 3px rgba(42,29,21,.4); }
+.play-options .door > svg { color: var(--paper-3); }
+.play-options .door[aria-pressed="true"] > svg { background: var(--gold); color: #fbe1b2; box-shadow: 0 0 0 3px var(--ink), 0 4px 0 3px rgba(42,29,21,.4); }
 
 /* ---- face tokens ---- */
 .tok { flex: none; display: block; width: 56px; height: 56px; border-radius: 50%; border: 3px solid var(--ink); background: #d98a66; overflow: hidden; }
@@ -641,7 +643,7 @@ body.touch .face kbd, body.pad .face kbd { display: none; }
 .pickscreen { background: linear-gradient(transparent 72%, #2613046b); display: grid; grid-template-columns: auto auto 1fr auto; grid-template-rows: auto 1fr auto; grid-template-areas: "back faces faces kid" "plate plate . ." "modes sides note go"; align-items: start; justify-items: start; gap: 16px 22px; overflow: hidden;
   padding: max(16px, env(safe-area-inset-top, 0px)) max(22px, var(--gutter-r)) max(20px, env(safe-area-inset-bottom, 0px)) max(22px, var(--gutter-l)); }
 .pickscreen > .rb:first-child { grid-area: back; }
-.pickscreen > .kid-toggle { grid-area: kid; justify-self: end; }
+.play-options { grid-area: kid; justify-self: end; display: flex; gap: 12px; }
 .pick-stage { display: none; }
 .picker { display: contents; --side: var(--russet-dark); }
 .picker[data-team="1"] { --side: var(--bluebell-dark); }
@@ -697,7 +699,7 @@ body.touch .face kbd, body.pad .face kbd { display: none; }
   .sides { align-self: start; gap: 6px; }
   .pickscreen .side b, .pickscreen .door b { padding: 2px 4px; }
   .side { min-width: 62px; gap: 3px; font-size: 11.5px; } .side .side-icon { width: 46px; height: 46px; } .side .side-icon svg { width: 24px; height: 24px; } .side small { font-size: 10.5px; }
-  .kid-toggle.door { gap: 3px; font-size: 11.5px; } .kid-toggle.door > svg { width: 24px; height: 24px; padding: 8.5px; }
+  .play-options .door { gap: 3px; font-size: 11.5px; } .play-options .door > svg { width: 24px; height: 24px; padding: 8.5px; }
   .plate { width: 208px; padding: 12px 12px 10px; } .plate h3 { font-size: 26px; } .plate h3 small { font-size: 11px; margin-left: 6px; }
   .p-blurb, .p-desc { display: none; } .p-stat { margin-top: 5px; font-size: 14px; gap: 5px; } .dots i { width: 13px; height: 13px; } .p-abl { margin-top: 7px; padding-top: 6px; font-size: 15px; }
   .modes { gap: 8px; } .modes button { padding: 6px 12px 7px; gap: 4px; } .modes button b { font-size: 20px; }
@@ -706,6 +708,7 @@ body.touch .face kbd, body.pad .face kbd { display: none; }
 }
 @media (max-width: 720px) and (max-height: 520px) {
   .pickscreen { column-gap: 6px; }
+  .play-options { gap: 5px; }
   .pickscreen .face .tok { width: clamp(32px, 6.3vw, 44px); height: clamp(32px, 6.3vw, 44px); }
   .pickscreen .faces { gap: 7px; }
   .pickscreen .side { min-width: 0; }
@@ -713,6 +716,21 @@ body.touch .face kbd, body.pad .face kbd { display: none; }
   .pickscreen .mini { display: none; }
   .pickscreen .modes button { min-height: 48px; justify-content: center; }
   .pickscreen > .plank > span { font-size: 24px; padding-inline: 14px; }
+}
+/* A small couch panel: keep the side buttons below the two control options, clear of the faces. */
+@media (max-width: 595px) and (max-height: 520px) {
+  .pickscreen { grid-template-columns: auto auto 1fr auto; grid-template-areas: "back faces faces kid" "plate plate . sides" "modes modes note go"; padding-inline: 8px; }
+  .pickscreen .sides { grid-column: 3 / 5; justify-self: end; }
+  .pickscreen .faces { gap: 5px; }
+  .pickscreen .face .tok { width: clamp(25px, 6.4vw, 37px); height: clamp(25px, 6.4vw, 37px); }
+  .pickscreen .face kbd { display: none; }
+  .pickscreen .rb { width: 36px; height: 36px; }
+  .pickscreen .plank > span { padding-inline: 8px; font-size: 21px; }
+  .pickscreen .plate { width: 180px; }
+}
+@media (max-height: 280px) {
+  .pickscreen .plate { padding: 8px; }
+  .pickscreen .p-abl, .pickscreen .p-stat .ic { display: none; }
 }
 /* One strip of faces. The middle row is kept clear for the creature, above the field guide. */
 @media (min-height: 521px) and ((max-width: 760px) or (orientation: portrait)) {
@@ -745,10 +763,15 @@ body.touch .face kbd, body.pad .face kbd { display: none; }
 }
 @media (min-height: 521px) and (max-width: 480px) {
   .pickscreen { grid-template-columns: auto 1fr auto; }
+  body:not(.touch) .pickscreen .sides, body.n64 .pickscreen .sides { grid-column: 2; }
+  .play-options { gap: 5px; }
   .pickscreen .modes button b { font-size: 18px; }
   .pickscreen .modes button { padding-inline: 7px; }
 }
 @media (min-height: 521px) and (max-width: 370px) {
+  .pickscreen { padding-inline: 8px; }
+  .pickscreen .side { min-width: 0; }
+  .pickscreen .side b, .pickscreen .door b { font-size: 10px; }
   .pickscreen .plank > span { padding-inline: 9px; font-size: 21px; }
   .p-stat .ic { display: none; }
 }

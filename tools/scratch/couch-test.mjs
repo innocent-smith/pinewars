@@ -83,14 +83,16 @@ await shot('2-title');
 await press(0, 13);
 ok('P1 is on Make a room', (await inSeat(1, () => document.activeElement.id)) === 'btn-create');
 await press(0, 0);
-// P2 picks a side first: up past Kid Gloves to Bluebell, A, back down to the button, A.
+// P2 uses the N64 layout. After picking a side, step back past Kid Gloves and N64 to join.
 await picking(2);
 ok("player 2 picks a side first (no kind of battle, no Back, the button joins player 1)", await inSeat(2, () => !document.querySelector('#mu-mode').offsetParent && !document.querySelector('#btn-mu-back').offsetParent && document.querySelector('#btn-mu-go').textContent.trim() === 'Join Player 1'));
 ok("the sides say where player 1 is", await sidesSay(2, [[0, 'Player 1'], [1, '']]), await sides(2));
+await press(1, 12); await press(1, 0);
+ok('only P2 plays with N64 controls', await inSeat(2, () => __pw.input.n64 && !__pw.game.kid) && await inSeat(1, () => !__pw.input.n64));
 await press(1, 12); await press(1, 12);
-ok('up twice: on Bluebell', (await onNow(2)) === '1', await onNow(2));
-await press(1, 0); await press(1, 13); await press(1, 13);
-ok('down twice: back on the button', (await onNow(2)) === 'btn-mu-go', await onNow(2));
+ok('up past the control options: on Bluebell', (await onNow(2)) === '1', await onNow(2));
+await press(1, 0); await press(1, 13); await press(1, 13); await press(1, 13);
+ok('down three times: back on the button', (await onNow(2)) === 'btn-mu-go', await onNow(2));
 await press(1, 0);
 await p.waitForFunction(() => { const w = (n) => document.querySelector(`.cell[data-seat="${n}"] iframe`).contentWindow.__pw.room; return w(1) && w(2) && w(1).code === w(2).code; }, null, { timeout: 30000, polling: 200 });
 ok('player 2 follows player 1 into the room', true);

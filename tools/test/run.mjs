@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '')
 const allPass = /all \d+ checks pass\s*$/;
 const BAD = /\bFAIL|FAILED|PROBLEMS|THREW|NONE finished|[1-9]\d* wrong/;
 const T = [
+  { name: 'n64', file: 'tools/test/n64-check.mjs', noRoot: true, pass: allPass },
   // The rules, one creature or skill at a time.
   { name: 'bow', file: 'tools/netsim/bow-test.mjs', pass: allPass },
   { name: 'kick', file: 'tools/netsim/kick-test.mjs', pass: allPass },

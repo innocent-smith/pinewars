@@ -1,5 +1,7 @@
 // One place that turns keyboard + mouse, controllers and touch into the same few actions:
 // move, look, attack, block, jump, ability (+ scoreboard and pause).
+import { mappedPad } from './n64.js';
+
 export class Input {
   constructor(canvas, touchRoot) {
     this.canvas = canvas;
@@ -20,6 +22,7 @@ export class Input {
     // stick: a finger on the picture marks where to go (kidTouch: where it is, whether it's still down, and a count of
     // touches so a quick tap between two frames isn't missed). The steering, aiming and the rest are done in kidgloves.js.
     this.kid = false;
+    this.n64 = false;
     this.kidTouch = null;
     // Couch play (seat.js): a panel on a shared screen plays by the controller the couch page gives it, and nothing else.
     this.padFrom = null;
@@ -149,10 +152,10 @@ export class Input {
   }
 
   // ---------- controllers ----------
-  pad() {
-    if (this.padFrom) return this.padFrom();
+  pad(useLayout = true) {
+    if (this.padFrom) return this.padFrom(useLayout);
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const p of pads) if (p && p.connected) return p;
+    for (const p of pads) if (p && p.connected) return useLayout ? mappedPad(p) : p;
     return null;
   }
 
@@ -169,6 +172,7 @@ export class Input {
     if (dir >= 0 && this.stickDir !== dir) out.push(dir);
     this.stickDir = dir;
     this.padPrev = now;
+    this.backHeld = now[1]; // Back closes a menu, so don't count it as a fresh B skill on returning.
     // Steering the menus with a controller means you'll play with it: show its buttons from the first moment.
     if (out.length) this.mode = 'pad';
     return out;
@@ -184,8 +188,8 @@ export class Input {
   }
 
   // ---------- per-step sample ----------
-  sample(dt) {
-    if (this.paused) { this.lookX = this.lookY = this.touchX = this.touchY = 0; this.abTaps = 0; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
+  sample(dt, crossbow = false) {
+    if (this.paused) { this.lookX = this.lookY = this.touchX = this.touchY = 0; this.abTaps = 0; this.zTap = false; return { mx: 0, mz: 0, dyaw: 0, dpitch: 0, attack: false, block: false, jump: false, ability: false, build: false }; }
     const k = this.keys;
     let mx = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
     let mz = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
@@ -205,21 +209,35 @@ export class Input {
     if (this.kid) { attack = attack || !!k.Space || !!k.Enter || !!k.NumpadEnter; block = jump = build = false; abSrc.length = 0; }
 
     // Controller.
-    const p = this.pad();
+    const p = this.pad(this.n64 || this.kid);
+    if (!p || !this.n64) this.zHeld = this.zTap = false;
     if (p) {
       const dz = (x, y) => { const l = Math.hypot(x, y); if (l < 0.16) return [0, 0]; const s = (l - 0.16) / 0.84 / l; return [x * s, y * s]; };
       const [lx, ly] = dz(p.axes[0] || 0, p.axes[1] || 0);
       const [rx, ry] = dz(p.axes[2] || 0, p.axes[3] || 0);
       const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.35));
-      if (lx || ly || rx || ry || p.buttons.some((x) => x.pressed)) this.mode = 'pad';
+      const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
+      if (lx || ly || rx || ry || p.buttons.some((x) => x.pressed) || (this.n64 && b(6))) this.mode = 'pad';
       if (this.kid) {
         // Either stick moves (whichever is pushed further); any face button, bumper, trigger or stick click attacks.
         const [ux, uy] = Math.hypot(rx, ry) > Math.hypot(lx, ly) ? [rx, ry] : [lx, ly];
         mx += ux; mz -= uy;
         attack = attack || [0, 1, 2, 3, 4, 5, 6, 7, 10, 11].some(b);
+      } else if (this.n64) {
+        // Single stick: push to walk, lean to turn. The C buttons strafe and look up/down.
+        mz -= ly; mx += rx;
+        dyaw -= curve(lx) * 3.3 * S.sensPad * dt;
+        dpitch -= ry * 1.45 * S.sensPad * dt;
+        // Keep a Z tap until a simulation step sees it. Even across a reload the crossbow
+        // needs a fresh pull. A bow or a lunge instead needs the whole hold and release.
+        const z = b(6);
+        if (z && !this.zHeld) this.zTap = true;
+        this.zHeld = z;
+        attack = attack || !!this.zTap || (z && !crossbow);
+        if (!b(1)) this.backHeld = false;
+        block = block || b(5); jump = jump || b(0); abSrc.push(b(1) && !this.backHeld); build = build || b(4);
       } else {
         mx += lx; mz -= ly;
-        const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
         dyaw -= curve(rx) * 3.3 * S.sensPad * dt;
         dpitch -= curve(ry) * 2.3 * S.sensPad * dt;
         attack = attack || b(7); block = block || b(6); jump = jump || b(0); abSrc.push(b(2), b(5), b(4)); build = build || b(3);
@@ -232,7 +250,7 @@ export class Input {
     // (The presses are handed out one per game step, by abilityStep.)
     if (this.settings.invertY) dpitch = -dpitch;
     this.lookX = this.lookY = this.touchX = this.touchY = 0;
-    return { mx: Math.max(-1, Math.min(1, mx)), mz: Math.max(-1, Math.min(1, mz)), dyaw, dpitch, attack, block, jump, ability, build };
+    return { mx: Math.max(-1, Math.min(1, mx)), mz: Math.max(-1, Math.min(1, mz)), dyaw, dpitch, attack, block, jump, ability, build, n64: !!p && this.n64 && this.mode === 'pad' };
   }
 
   // A shake you can feel: controller rumble, or a phone buzz on touch screens.
@@ -255,6 +273,6 @@ export class Input {
     const cheer = b(13) && !this.prevCheer; this.prevCheer = b(13);
     const pause = b(9) && !this.prevPause; this.prevPause = b(9);
     const sw = b(12) && !this.prevSwitch && !this.kid; this.prevSwitch = b(12);
-    return { board: b(8), pause, switch: sw, cheer };
+    return { board: b(this.n64 ? 14 : 8), pause, switch: sw, cheer };
   }
 }

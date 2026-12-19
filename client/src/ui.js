@@ -460,24 +460,28 @@ export class UI {
     clearTimeout(this.tipT); this.tipT = setTimeout(() => this.toast(say, 6000), now ? 200 : 1500);
   }
 
-  setInputMode(mode) {
-    if (mode === this.mode) return;
-    this.mode = mode;
-    $('#hud-ab-key').textContent = mode === 'pad' ? 'X' : 'E';
+  setInputMode(mode, n64) {
+    if (mode === this.mode && n64 === this.n64) return;
+    this.mode = mode; this.n64 = n64;
+    $('#hud-ab-key').textContent = mode === 'pad' ? (n64 ? 'B' : 'X') : 'E';
+    for (const key of $$('[data-n64]')) {
+      key.dataset.standard ??= key.textContent;
+      key.textContent = n64 ? key.dataset.n64 : key.dataset.standard;
+    }
     $('#down-key').textContent = mode === 'pad' ? 'A' : 'Space';
     $('#down-call-key').textContent = mode === 'pad' ? '\u25BC' : 'C';
     document.body.classList.toggle('touch', mode === 'touch');
     document.body.classList.toggle('pad', mode === 'pad');
     $('#touch').hidden = mode !== 'touch';
-    this.coach.setMode(mode);
+    this.coach.setMode(mode, n64);
   }
 
   // A player's first few battles: the words ride along with the pictures.
   setNovice(v) { this.novice = !!v; document.body.classList.toggle('novice', this.novice); }
 
-  helpKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Help' : 'F'; }
+  attackKey() { return this.mode === 'pad' ? (this.n64 ? 'Z' : 'RT') : this.mode === 'touch' ? 'Attack' : 'Click'; }
+  mendKey(touch = 'Mend') { return this.mode === 'pad' ? (this.n64 ? 'L' : 'Y') : this.mode === 'touch' ? touch : 'F'; }
   cheerKey() { return this.mode === 'pad' ? 'D-pad down' : this.mode === 'touch' ? 'Cheer' : 'C'; }
-  mendKey() { return this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Mend' : 'F'; }
 
   // Back in the fight: the page fades in from paper.
   fadeIn() {
@@ -623,7 +627,7 @@ export class UI {
   // My swing (or draw) knocked away by a blow that landed first.
   cutShort(sp) {
     const m = this.mode, what = sp.weapon?.kind === 'bow' ? 'shot' : 'swing';
-    const next = sp.block ? `${m === 'touch' ? 'Hold Block' : m === 'pad' ? 'Hold LT' : 'Hold right click'} to stop the next blow.` : sp.kick ? 'Kick them back, or get clear.' : 'Get clear of them.';
+    const next = sp.block ? `${m === 'touch' ? 'Hold Block' : m === 'pad' ? (this.n64 ? 'Hold R' : 'Hold LT') : 'Hold right click'} to stop the next blow.` : sp.kick ? 'Kick them back, or get clear.' : 'Get clear of them.';
     this.teach('pw-cut', `They hit first: your ${what} is knocked away. ${next}`, 3800);
   }
   // A rule said in words: the first few times it comes up on this device, whoever is playing; after that, only to a
@@ -769,7 +773,7 @@ export class UI {
     set('#mend', 'mendOn', !!(m || h || pk), (e, v) => { e.hidden = !v; });
     set('#mend', 'mendBtn', !!(m || h || (pk && pk.take)), (e, v) => { document.body.classList.toggle('canmend', v); });
     set('.tb.build', 'helpBtn', h ? 'Help' : pk ? 'Grab' : 'Mend', (e, v) => { e.querySelector('b').textContent = v; useIc(e, v === 'Help' ? 'heart' : v === 'Grab' ? 'paw' : 'hammer'); });
-    set('#mend-key', 'mendKey', h ? this.helpKey() : pk ? (pk.carry ? (this.mode === 'pad' ? 'RT' : this.mode === 'touch' ? 'Attack' : 'Click') : this.mode === 'pad' ? 'Y' : this.mode === 'touch' ? 'Grab' : 'F') : this.mendKey(), (e, v) => { e.textContent = v; });
+    set('#mend-key', 'mendKey', pk?.carry ? this.attackKey() : this.mendKey(h ? 'Help' : pk ? 'Grab' : 'Mend'), (e, v) => { e.textContent = v; });
     if (pk) {
       set('#mend-text', 'mendT', pk.carry ? `Throw the ${pk.carry}` : `Pick up the ${pk.take}`, (e, v) => { e.textContent = v; });
       set('#mend-bar', 'mendP', 0, (e, v) => { e.style.width = v + '%'; });
@@ -878,11 +882,11 @@ export class UI {
       set('#rip', 'rip', ripOn, (e, v) => {
         e.classList.toggle('on', v); $('.tb.attack')?.classList.toggle('rip', v);
         if (!v) return;
-        $('#rip-key').textContent = this.mode === 'touch' ? 'Attack!' : this.mode === 'pad' ? 'RT!' : 'Click!';
+        $('#rip-key').textContent = this.attackKey() + '!';
         const f = $('#rip-flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
         if (this.onRiposte) this.onRiposte();
         let told = true; try { told = !!localStorage.getItem('pw-riposte'); localStorage.setItem('pw-riposte', '1'); } catch {}
-        if (!told) this.toast(`Your guard held! ${this.mode === 'touch' ? 'Tap Attack' : this.mode === 'pad' ? 'Press RT' : 'Click'} now to hit straight back.`, 3200);
+        if (!told) this.toast(`Your guard held! ${this.mode === 'touch' ? 'Tap Attack' : this.mode === 'pad' ? 'Press ' + this.attackKey() : 'Click'} now to hit straight back.`, 3200);
       });
       if (ripOn) set('#rip-ring', 'ripK', Math.round(Math.min(1, p.ripT / RIPOSTE.window) * 40), (e, v) => { e.setAttribute('stroke-dashoffset', String(194.8 * (1 - v / 40))); });
       // A guard just raised glints for as long as a blow met on it would be a perfect block.

@@ -5,6 +5,8 @@
 // - keeps everyone together: the lowest-numbered player leads (picks the battle on their title screen) and the others
 //   follow them into their room;
 // - gives the sound to the leader's panel only (four panels would play every noise four times).
+import { listenForLayouts, mappedPad } from './n64.js';
+listenForLayouts();
 const $ = (s) => document.querySelector(s);
 const seats = new Map(); // seat number -> { n, pad, cell, frame, tag, api, room, team, lead, leadNo, sound, tried, mates }
 const wasA = new Map(); // controller index -> was A down at the last look
@@ -15,7 +17,7 @@ const padOf = (s) => { const p = s.pad == null ? null : pads()[s.pad]; return p 
 
 // What the panels call (they're on this site, so they can reach this page directly).
 window.__couch = {
-  pad(n) { const s = seats.get(n); return s ? padOf(s) : null; },
+  pad(n, useLayout) { const s = seats.get(n), p = s && padOf(s); return p && useLayout ? mappedPad(p) : p; },
   report(n, r) { const s = seats.get(n); if (s) { s.room = r.room || null; s.team = s.room && (r.team === 0 || r.team === 1) ? r.team : null; } },
   leave(n) { setTimeout(() => drop(n), 0); },
 };
@@ -77,7 +79,7 @@ function tick() {
   requestAnimationFrame(tick); // (first, so nothing going wrong below can stop the couch listening)
   for (const p of pads()) {
     if (!p || !p.connected) continue;
-    const a = !!(p.buttons[0] && p.buttons[0].pressed), was = wasA.get(p.index);
+    const a = !!mappedPad(p).buttons[0]?.pressed, was = wasA.get(p.index);
     wasA.set(p.index, a);
     if (!a || was) continue;
     const all = [...seats.values()].sort((x, y) => x.n - y.n);
